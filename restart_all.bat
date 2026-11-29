@@ -17,6 +17,12 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem keys shipped inside an update archive (env.add) go into .env: only empty or missing keys, nothing is overwritten
+if exist "%~dp0env.add" (
+  echo     Novye klyuchi iz env.add zapisyvayu v .env...
+  python "%~dp0setup_env.py" --add
+)
+
 echo [2/5] Ostanavlivayu starye processy Nova...
 rem the .bat windows restart python when it exits, so they must go first
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -ne 'powershell.exe' -and ($_.CommandLine -like '*start_bot.bat*' -or $_.CommandLine -like '*start_server.bat*' -or $_.CommandLine -like '*start_wa.bat*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"

@@ -106,4 +106,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--add" in sys.argv:  # restart_all.bat: only fill keys from a shipped env.add, nothing else
+        if ENV.exists():
+            apply_add()
+        sys.exit(0)
     sys.exit(main())
