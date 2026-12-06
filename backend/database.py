@@ -5,12 +5,15 @@ synchronous; FastAPI runs sync path operations in a threadpool, which is more
 than enough for a single-property operations dashboard.
 """
 import json
+import logging
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterable
 
 from . import config, util
+
+logger = logging.getLogger("nova.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bookings (
@@ -449,6 +452,88 @@ def replace_window_bookings(bookings: list[dict], d0: str, d1: str) -> dict:
     return {"written": len(rows), "removed": removed, "missing": missing}
 
 
+SHADOW_MIN = 30  # a copy is stale when the calendar re-sent another booking for its nights this much later
+
+
+def _archive(conn, row: dict, reason: str, now: str) -> None:
+    data = dict(row)
+    data["_reason"] = reason
+    conn.execute("INSERT OR REPLACE INTO bookings_cancelled (id, data, cancelled_at) VALUES (?, ?, ?)",
+                 (row["id"], json.dumps(data, ensure_ascii=False, default=str), now))
+    conn.execute("DELETE FROM bookings WHERE id = ?", (row["id"],))
+    conn.execute("DELETE FROM bookings_missing WHERE id = ?", (row["id"],))
+
+
+def drop_ids(ids: Iterable[int], reason: str = "cancelled in RC") -> int:
+    """Bookings the calendar itself reported as cancelled / deleted: archived whatever their dates
+    (a stay cancelled after check-in must not keep counting as revenue and debt)."""
+    ids = [i for i in ids if i is not None]
+    if not ids:
+        return 0
+    now = datetime.now().isoformat(timespec="seconds")
+    n = 0
+    with get_conn() as conn:
+        for i in ids:
+            r = conn.execute("SELECT * FROM bookings WHERE id = ?", (i,)).fetchone()
+            if r:
+                _archive(conn, dict(r), reason, now)
+                n += 1
+    return n
+
+
+def _ts(v) -> datetime:
+    try:
+        return datetime.fromisoformat(str(v).replace(" ", "T")[:19])
+    except (TypeError, ValueError):
+        return datetime.min
+
+
+def stale_copies(rows: list[dict]) -> dict:
+    """{id: row} of stale copies among booking rows (see drop_shadowed): of two bookings sharing nights on one
+    apartment, the one whose last sync is SHADOW_MIN older than the other's is an old copy."""
+    by_apt: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("begin_date") and r.get("end_date"):
+            by_apt.setdefault(r.get("apartment_name") or "", []).append(r)
+    gap = timedelta(minutes=SHADOW_MIN)
+    stale: dict[int, dict] = {}
+    for lst in by_apt.values():
+        lst.sort(key=lambda r: str(r["begin_date"])[:10])
+        for i, a in enumerate(lst):
+            a0, a1 = str(a["begin_date"])[:10], str(a["end_date"])[:10]
+            for b in lst[i + 1:]:
+                b0, b1 = str(b["begin_date"])[:10], str(b["end_date"])[:10]
+                if b0 >= a1:
+                    break  # sorted by begin: nothing later overlaps a
+                if not (a0 < b1 and b0 < a1):
+                    continue
+                ta, tb = _ts(a.get("synced_at")), _ts(b.get("synced_at"))
+                if tb - ta > gap:
+                    stale[a["id"]] = a
+                elif ta - tb > gap:
+                    stale[b["id"]] = b
+    return stale
+
+
+def drop_shadowed() -> int:
+    """Remove stale copies of a booking. When a stay is moved or re-created in RealtyCalendar the old version
+    keeps its row here (a started stay is never dropped for being absent — see replace_window_bookings), and
+    the apartment then holds two or more bookings on the same nights: revenue, debts and the chessboard counted
+    every copy. Of bookings overlapping on one apartment the ones the calendar re-sent recently are current;
+    a row whose last sync is SHADOW_MIN older than an overlapping row is an old copy and goes to the archive.
+    Two bookings synced together (a real overbooking) both stay."""
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM bookings WHERE COALESCE(is_delete, 0) = 0").fetchall()]
+        stale = stale_copies(rows)
+        if not stale:
+            return 0
+        now = datetime.now().isoformat(timespec="seconds")
+        for r in stale.values():
+            _archive(conn, r, "old copy (newer booking on the same nights)", now)
+    logger.info("bookings: %d stale copies archived", len(stale))
+    return len(stale)
+
+
 def restore_started_cancelled() -> int:
     """One-off repair: bookings archived as «cancelled» while the stay had already begun were almost always
     victims of the old status filter (RC stopped returning a checked-in guest). Put them back as history,
@@ -467,6 +552,8 @@ def restore_started_cancelled() -> int:
                 b = json.loads(r["data"])
             except (TypeError, ValueError):
                 continue
+            if b.get("_reason"):
+                continue  # archived on purpose (cancelled in RC / old copy), not by the old status filter
             if (b.get("begin_date") or "") <= (r["cancelled_at"] or "")[:10] and not conn.execute("SELECT 1 FROM bookings WHERE id = ?", (r["id"],)).fetchone():
                 back.append(b)
         if back:
@@ -1256,4 +1343,11 @@ def last_sync() -> str | None:
             "SELECT synced_at FROM sync_log WHERE success = 1 ORDER BY id DESC LIMIT 1"
         )
         row = cur.fetchone()
-        return row["synced_at"] if row else None
+    if not row or not row["synced_at"]:
+        return None
+    # CURRENT_TIMESTAMP is UTC; every reader (CRM cards, «давно не обновлялся») expects local time
+    try:
+        utc = datetime.fromisoformat(str(row["synced_at"]).replace(" ", "T")[:19]).replace(tzinfo=timezone.utc)
+        return utc.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    except ValueError:
+        return str(row["synced_at"])

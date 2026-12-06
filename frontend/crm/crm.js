@@ -582,30 +582,40 @@
     try { c = await get(`/clients/${id}`); await loadFields(); await loadStatuses(); } catch (err) { if (asPage) throw err; toast(err.message); return; }
     if (asPage && stale(seq)) return;
     const fieldRowsHtml = fieldRows("client", c.fields);
-    const html = `<h2>${esc(c.name)}</h2>
-      <div class="muted small" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${c.phone ? `<a href="tel:+${esc(c.phone)}">+${esc(c.phone)}</a>` : ""}${c.email ? " · " + esc(c.email) : ""}${c.source ? " · " + esc(c.source) : ""}</span><select class="field sm" id="c-status" style="width:auto" title="Статус клиента">${statusOptions(c.status)}</select></div>
-      <div class="grid c2">
-        <div>
-          <div class="card__title">Профиль гостя</div>
-          <dl class="kv">${profileRows(c)}${fieldRowsHtml}${c.notes ? `<dt>Заметки</dt><dd style="white-space:pre-wrap">${esc(c.notes)}</dd>` : ""}</dl>
-          ${!profileRows(c) && !fieldRowsHtml && !c.notes ? `<div class="muted small">Пока только имя и телефон — нажмите «Изменить», чтобы добавить email, соцсети, паспорт и т. д.</div>` : ""}
-          <div class="card__title" style="margin-top:12px">Каналы связи</div>
-          ${c.chats && c.chats.length ? c.chats.map((ch) => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--sep)"><span class="chat-pill" style="margin:0;padding:3px 8px"><i class="ch ${esc(ch.channel)}"></i><a href="#messages/${ch.id}" data-close>${esc(ch.channel_name)} · ${esc(ch.title)}</a></span> <span class="muted">${esc((ch.last_text || "").slice(0, 50))}${ch.unread ? ` <b class="pill">${ch.unread}</b>` : ""}</span></div>`).join("") : `<div class="muted small">Переписки ещё не было — кнопки WhatsApp / Telegram внизу откроют чат</div>`}
-          ${c.documents && c.documents.length ? `<div class="card__title" style="margin-top:12px">Документы</div>${c.documents.slice(0, 6).map((d) => `<div class="small" style="padding:3px 0"><a href="${d.url}" target="_blank">📄 ${esc(d.title)} ${esc(d.number)}</a> <span class="muted">${money(d.amount)} · ${esc(dShort(d.created_at))}</span></div>`).join("")}` : ""}
-        </div>
-        <div>
-          <div class="card__title">Брони</div>
-          ${c.bookings.length ? c.bookings.slice(0, 6).map((b) => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--sep)"><b>${esc(b.apartment)}</b> · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))} · ${money(b.amount)} <span class="muted">${esc(b.source)}</span></div>`).join("") : `<div class="muted small">Броней не найдено</div>`}
-          <div class="card__title" style="margin-top:12px">Сделки</div>
-          ${c.deals.length ? c.deals.map((d) => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--sep)"><a href="#" data-deal="${d.id}">${esc(d.title)}</a> ${money(d.amount)}</div>`).join("") : `<div class="muted small">Нет сделок</div>`}
-          <div class="card__title" style="margin-top:12px">Задачи</div>
-          ${c.tasks.length ? c.tasks.slice(0, 6).map((t) => `<div class="small ${t.status === "done" ? "muted" : ""}">${t.status === "done" ? "✓" : "○"} ${esc(t.title)} <span class="muted">${esc(dtShort(t.due))}</span></div>`).join("") : `<div class="muted small">Нет задач</div>`}
-        </div></div>
-      <div class="row-actions">${S.me.role === "admin" ? `<button class="btn danger" id="c-del">Удалить</button>` : ""}<span style="flex:1"></span>
+    const t = todayIso();
+    const bks = c.bookings || [];
+    const visits = bks.filter((b) => b.checkin <= t).length, nights = bks.reduce((n, b) => n + (b.nights || dayDiff(b.checkin, b.checkout) || 0), 0);
+    const total = bks.reduce((n, b) => n + Number(b.amount || 0), 0);
+    const next = bks.filter((b) => b.checkout >= t).sort((p, q) => p.checkin < q.checkin ? -1 : 1)[0];
+    const initials = (c.name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+    const CHL = { wa: ["W", "#25D366"], wac: ["W", "#25D366"], wz: ["W", "#25D366"], tg: ["T", "#2AABEE"], tgbot: ["T", "#2AABEE"], wztg: ["T", "#2AABEE"], ig: ["I", "#D62976"], wzig: ["I", "#D62976"], bk: ["B", "#003580"], fb: ["f", "#0084FF"] };
+    const chb = (ch) => { const x = CHL[ch] || ["•", "#8A8FA3"]; return `<span class="chb" style="background:${x[1]}">${x[0]}</span>`; };
+    const sec = (title, body, extra) => `<section class="cl-sec"><div class="cl-h"><h4>${title}</h4>${extra || ""}</div>${body}</section>`;
+    const empty = (t2) => `<div class="cl-empty">${t2}</div>`;
+    const chatsHtml = c.chats && c.chats.length ? c.chats.map((ch) => `<a class="cl-row" href="#messages/${ch.id}" data-close>${chb(ch.channel)}<span class="t"><b>${esc(ch.channel_name)}${ch.title && ch.title !== c.name ? ` · ${esc(ch.title)}` : ""}</b><small>${esc((ch.last_text || "").slice(0, 80)) || "—"}</small></span><span class="r">${ch.unread ? `<b class="pill">${ch.unread}</b>` : ""}<small>${esc(ago(ch.last_at))}</small></span></a>`).join("") : empty("Переписки ещё не было — кнопки внизу откроют чат");
+    const bkHtml = bks.length ? bks.slice(0, 8).map((b) => `<a class="cl-row" href="#" data-bk="${b.id}"><span class="th ${aptCls(b.apartment)}">${esc(b.apartment || "—")}</span><span class="t"><b>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}</b><small>${esc(b.source || "")} · ${b.nights || dayDiff(b.checkin, b.checkout)} н${b.checkin <= t && b.checkout >= t ? " · живёт сейчас" : b.checkin > t ? " · будущая" : ""}</small></span><span class="r"><b>${usd(b.amount)}</b>${b.checkout >= t ? payBadge(b.pay) : ""}</span></a>`).join("") : empty("Броней по телефону и имени не найдено");
+    const prof = profileRows(c) + fieldRowsHtml;
+    const profHtml = (prof ? `<dl class="cl-kv">${prof}</dl>` : "") + (c.notes ? `<div class="cl-notes">${esc(c.notes)}</div>` : "") || empty("Пока только имя и телефон — «Изменить» добавит email, соцсети, паспорт");
+    const dealsHtml = c.deals.length ? c.deals.map((d) => `<a class="cl-row" href="#" data-deal="${d.id}"><span class="t"><b>${esc(d.title)}</b><small>${esc(d.stage_name || d.stage || "")}</small></span><span class="r"><b>${d.amount ? usd(d.amount) : ""}</b></span></a>`).join("") : empty("Нет сделок");
+    const tasksHtml = c.tasks.length ? c.tasks.slice(0, 6).map((tk) => `<div class="cl-row ${tk.status === "done" ? "done" : ""}"><span class="tk">${tk.status === "done" ? "✓" : "○"}</span><span class="t"><b>${esc(tk.title)}</b><small>${esc(dtShort(tk.due)) || "без срока"}</small></span></div>`).join("") : empty("Нет задач");
+    const docsHtml = c.documents && c.documents.length ? c.documents.slice(0, 6).map((d) => `<a class="cl-row" href="${d.url}" target="_blank"><span class="tk">📄</span><span class="t"><b>${esc(d.title)} ${esc(d.number)}</b><small>${esc(dShort(d.created_at))}</small></span><span class="r"><b>${usd(d.amount)}</b></span></a>`).join("") : "";
+    const html = `<div class="cl">
+      <div class="cl-top">
+        <div class="cl-av">${esc(initials)}</div>
+        <div class="cl-id"><h2>${esc(c.name)}</h2>
+          <div class="cl-contacts">${c.phone ? `<a href="tel:+${esc(c.phone)}">+${esc(c.phone)}</a>` : ""}${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ""}${c.source ? `<span>${esc(c.source)}</span>` : ""}</div></div>
+        <select class="field sm" id="c-status" title="Статус клиента">${statusOptions(c.status)}</select>
+      </div>
+      <div class="cl-kpis"><div><b>${visits}</b><small>визитов</small></div><div><b>${nights}</b><small>ночей</small></div><div><b>${usd(total)}</b><small>всего</small></div><div><b>${next ? esc(dShort(next.checkin)) : "—"}</b><small>${next && next.checkin <= t ? "живёт сейчас" : "следующий заезд"}</small></div></div>
+      <div class="cl-msg"><button class="btn" id="c-chat">${chb("wa")} WhatsApp</button><button class="btn" id="c-tg">${chb("tg")} Telegram</button>${c.email ? `<button class="btn" id="c-mail" ${S.features.smtp === false ? `disabled title="SMTP не настроен — Интеграции"` : ""}>✉ Email</button>` : ""}<button class="btn" id="c-edit">Изменить</button></div>
+      <div class="cl-grid">
+        <div>${sec("Брони", bkHtml)}${sec("Переписки", chatsHtml)}</div>
+        <div>${sec("Профиль", profHtml)}${sec("Сделки", dealsHtml)}${sec("Задачи", tasksHtml)}${docsHtml ? sec("Документы", docsHtml) : ""}</div>
+      </div>
+      <div class="row-actions cl-foot">${S.me.role === "admin" ? `<button class="btn ghost danger" id="c-del">Удалить</button>` : ""}<span style="flex:1"></span>
         <button class="btn" id="c-task">+ Задача</button><button class="btn" id="c-deal">+ Сделка</button>
-        <button class="btn" id="c-rc" title="Отправить карточку гостя в RealtyCalendar: имя, телефон, email, доп. телефон — в гостя; язык, соцсети, особенности — в примечание брони">→ Календарь</button>
-        <button class="btn" id="c-chat" title="WhatsApp"><i class="ch wa"></i> WhatsApp</button><button class="btn" id="c-tg" title="Telegram"><i class="ch tg"></i> Telegram</button>${c.email ? `<button class="btn" id="c-mail" ${S.features.smtp === false ? `disabled title="SMTP не настроен — Интеграции"` : ""}>✉ Email</button>` : ""}
-        <button class="btn" id="c-edit">Изменить</button>${asPage ? `<a class="btn primary" href="#clients">К списку</a>` : `<button class="btn primary" data-close>Закрыть</button>`}</div>`;
+        <button class="btn" id="c-rc" title="Отправить карточку гостя в RealtyCalendar: имя, телефон, email, доп. телефон — в гостя; язык, соцсети, особенности — в примечание брони">→ В календарь</button>
+        ${asPage ? `<a class="btn primary" href="#clients">К списку</a>` : `<button class="btn primary" data-close>Закрыть</button>`}</div></div>`;
     if (asPage) { $("main").innerHTML = `<div class="card">${html}</div>`; } else modal(html, true);
     const root = asPage ? $("main") : $("modal-card");
     // the card the form was opened from comes back after saving (the list behind a modal card is refreshed too)
@@ -619,6 +629,7 @@
     root.querySelector("#c-rc").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post(`/clients/${id}/push`); toast(r.bookings ? `В календарь: обновлено ${r.ok} из ${r.bookings} броней${r.errors.length ? " · " + r.errors[0] : ""}` : "У гостя нет текущих или будущих броней"); }));
     const cm = root.querySelector("#c-mail"); if (cm) cm.addEventListener("click", () => emailForm({ to: c.email, client_id: c.id, subject: "", text: `${c.name ? c.name.split(" ")[0] + ", " : ""}здравствуйте!\n\n`, after: asPage ? null : () => openClient(id, false) }));
     root.querySelectorAll("[data-deal]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openDeal(parseInt(a.dataset.deal, 10)); }));
+    root.querySelectorAll("[data-bk]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openBooking(parseInt(a.dataset.bk, 10)); }));
     const dl = root.querySelector("#c-del");
     if (dl) dl.addEventListener("click", (e) => { if (!confirm("Удалить клиента?")) return; busy(e.currentTarget, async () => { await del(`/clients/${id}`); closeModal(); if (location.hash === "#clients") navigate(); else location.hash = "#clients"; }); });
   }
@@ -869,13 +880,20 @@
     });
     $("main").innerHTML = `<div class="cz-head"><div><h1>Шахматка</h1><p>${sub}</p></div>${tools(blocks)}</div>${banner}
       <div class="cz" id="cz"><div class="cz-in" id="cz-in">${h}</div></div>
-      <div class="legend"><span><i style="background:#16162A"></i>живёт сейчас</span><span><i style="border:1.5px solid #D7DAE6"></i>оплачено</span><span><i style="border:1.5px solid #F0C98E"></i>предоплата</span><span><i style="background:#FDECEA;border:1.5px dashed #E0433A"></i>не оплачено</span><span><i style="background:#F1F2F6"></i>выехал</span><span>цифра между бронями — свободные ночи</span></div>`;
+      <div class="legend"><span><i style="background:#16162A"></i>живёт сейчас</span><span><i style="border:1.5px solid #D7DAE6"></i>оплачено</span><span><i style="border:1.5px solid #F0C98E"></i>предоплата</span><span><i style="background:#FDECEA;border:1.5px dashed #E0433A"></i>не оплачено</span><span><i style="background:#F1F2F6"></i>выехал</span><span>цифра между бронями — свободные ночи</span><span><i style="border:2px solid #E0433A"></i>две брони на одни даты</span></div>`;
     // bars: check-in and check-out at the middle of their day cells, measured from the painted grid
     const inner = $("cz-in"), rows = inner.querySelectorAll(".cz-row:not(.hd)");
     if (!rows.length) { inner.insertAdjacentHTML("beforeend", `<div class="empty">Квартир нет</div>`); return; }
     const c0 = rows[0].children[1], W = c0.getBoundingClientRect().width, X0 = c0.offsetLeft, XN = X0 + W * g.days;
+    const BH = phone ? 34 : 36, LANE = BH + 6;
     rows.forEach((row) => {
       const l = byApt[row.dataset.apt] || [];
+      // bookings that share nights (a double booking) go to separate lines of the row instead of covering each other
+      const lanesEnd = [], lane = {};
+      l.forEach((b) => { let i = lanesEnd.findIndex((end) => end <= b.checkin); if (i < 0) { i = lanesEnd.length; lanesEnd.push(""); } lanesEnd[i] = b.checkout; lane[b.id] = i; });
+      const nl = Math.max(1, lanesEnd.length);
+      if (nl > 1) row.style.height = `${nl * LANE + 10}px`;
+      const ovl = new Set(); if (nl > 1) l.forEach((b) => l.forEach((o) => { if (o !== b && o.checkin < b.checkout && b.checkin < o.checkout) ovl.add(b.id); }));
       l.forEach((b, k) => {
         let x1 = X0 + (dayDiff(g.start, b.checkin) + 0.5) * W, x2 = X0 + (dayDiff(g.start, b.checkout) + 0.5) * W;
         if (x2 > X0 && x1 < XN) {
@@ -883,10 +901,11 @@
           const live = liveNow(b), past = !live && b.checkout <= today;
           const cls = live ? "live" + (Number(b.debt) > 0 && b.pay !== "paid" ? " debt" : "") : past ? "past" : (b.pay || "unpaid");
           const wpx = x2 - x1 - 4, n = b.nights || dayDiff(b.checkin, b.checkout);
-          row.insertAdjacentHTML("beforeend", `<div class="cz-b ${cls}" style="left:${x1 + 2}px;width:${Math.max(6, wpx)}px" data-bar="${b.id}" title="${esc(b.guest || "Гость")} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))}"><b>${esc(b.guest || "Гость")}</b>${wpx > 84 ? `<small>${new Date(b.checkin + "T00:00").getDate()}–${esc(dShort(b.checkout))} · ${n} н</small>` : ""}${wpx > 56 ? `<i class="src s-${SRC1(b.source)}">${SRC1(b.source)}</i>` : ""}</div>`);
+          const top = nl > 1 ? `top:${8 + lane[b.id] * LANE}px;` : "";
+          row.insertAdjacentHTML("beforeend", `<div class="cz-b ${cls}${ovl.has(b.id) ? " ovl" : ""}" style="${top}left:${x1 + 2}px;width:${Math.max(6, wpx)}px" data-bar="${b.id}" title="${esc(b.guest || "Гость")} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))}${ovl.has(b.id) ? " · пересекается с другой бронью" : ""}"><b>${esc(b.guest || "Гость")}</b>${wpx > 84 ? `<small>${new Date(b.checkin + "T00:00").getDate()}–${esc(dShort(b.checkout))} · ${n} н</small>` : ""}${wpx > 56 ? `<i class="src s-${SRC1(b.source)}">${SRC1(b.source)}</i>` : ""}</div>`);
         }
-        const nx = l[k + 1];
-        if (nx && nx.checkin > b.checkout) {
+        const nx = l.slice(k + 1).find((o) => lane[o.id] === lane[b.id]);
+        if (nx && nx.checkin > b.checkout && nl === 1) {
           const gap = dayDiff(b.checkout, nx.checkin), gx = X0 + (dayDiff(g.start, b.checkout) + gap / 2 + 0.5) * W;
           if (gx > X0 + 8 && gx < XN - 8) row.insertAdjacentHTML("beforeend", `<div class="cz-gap ${gap === 1 && b.checkout >= today ? "warn" : ""}" style="left:${gx}px">${gap} н</div>`);
         }
@@ -1750,6 +1769,8 @@
       if (yv != null) svg += `<circle cx="${cx}" cy="${y(yv)}" r="3.5" fill="#fff" stroke="#E8890C" stroke-width="2"/>`;
       svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="${x.current ? "lbl-cur" : ""}">${esc(x.label)}</text>`;
     });
+    // a transparent column per period: hover (tap on a phone) shows its numbers
+    ser.forEach((x, i) => { svg += `<rect class="hit" data-ci="${i}" x="${P + cw * i}" y="0" width="${cw}" height="${H}" fill="transparent"/>`; });
     const yoyPts = ser.map((x, i) => (x.yoy || {})[metric] == null ? null : `${P + cw * i + cw / 2},${y(x.yoy[metric])}`).filter(Boolean);
     if (yoyPts.length > 1) svg = svg.replace(/(<circle)/, `<polyline fill="none" stroke="#E8890C" stroke-width="1.5" stroke-dasharray="4 3" points="${yoyPts.join(" ")}"/>$1`);
     const d = (v) => v == null ? "" : `<span class="d ${v > 0 ? "up" : v < 0 ? "dn" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${comma(Math.abs(v))}%</span>`;
@@ -1771,7 +1792,7 @@
       <div class="note" style="margin:-4px 0 12px">${esc(r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to))} · сравнение: <b>${esc(r.prev.label)}</b> (${cn[0]}) и <b>${esc(r.yoy.label)}</b> (год назад)${note ? " · " + note : ""}</div>
       <div class="st-kpis">${["revenue", "occupancy", "adr", "revpar", "bookings", "alos", "lead", "repeat_pct"].map(card).join("")}</div>
       <div class="card"><div class="ch"><h3>${r.kind === "week" ? "13 недель" : "13 месяцев"}</h3><div class="metric-tabs">${["revenue", "occupancy", "adr", "revpar", "bookings"].map((k) => `<button data-metric="${k}" class="${metric === k ? "is-on" : ""}">${{ revenue: "Выручка", occupancy: "Загрузка", adr: "ADR", revpar: "RevPAR", bookings: "Брони" }[k]}</button>`).join("")}</div></div>
-        <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Динамика">${svg}</svg>
+        <div class="chart-wrap" id="ch-wrap"><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Динамика">${svg}</svg><div class="ch-tip hidden" id="ch-tip"></div></div>
         <div class="ch-legend"><span><i style="background:#A99DF0"></i>этот год</span><span><i style="background:#5B47E0"></i>выбранный период</span><span><i style="background:#fff;border:2px solid #E8890C;border-radius:50%"></i>тот же период год назад</span></div></div>
       <div class="grid c2" style="margin-top:16px">
         <div class="card"><div class="ch"><h3>По квартирам</h3><span class="note">${apts.length} кв. · YoY к ${esc(r.yoy.label)}</span></div>
@@ -1787,11 +1808,33 @@
           <div class="ch" style="margin:18px 0 8px"><h3>Длительность броней</h3></div>
           <div class="scroll-x"><table class="stbl"><tbody>${(c.los || []).map((x) => `<tr><td>${esc(x.label)}</td><td>${x.bookings}</td><td class="barc"><i style="width:${Math.round(100 * x.bookings / maxLos)}%"></i></td></tr>`).join("")}</tbody></table></div></div>
       </div>
-      <div class="card" style="margin-top:16px"><div class="note"><b>Как считается.</b> Всё — из шахматки RealtyCalendar. Сумма брони делится поровну на её ночи, ночь относится к своей дате (бронь на стыке месяцев делится между ними). Загрузка = занятые ночи / доступные; квартира доступна с первой брони и выпадает, если 60 дней без броней. ADR = выручка / ночи с ценой, RevPAR = выручка / доступные ночи. Брони, средний срок, «бронируют заранее» и повторные гости — по броням с заездом в периоде. Отменённые не считаются. Загрузка и повторные сравниваются в процентных пунктах (п.), остальное — в процентах. Неделя год назад — те же дни недели 52 недели назад. ${c.unpriced_nights ? `Без цены: ${c.unpriced_nights} ноч. — они в загрузке, но не в ADR.` : ""} ${r.last_sync ? "Обновлено " + esc(dtShort(r.last_sync)) + "." : ""}</div></div>`;
+      <div class="card" style="margin-top:16px"><div class="note"><b>Как считается.</b> Всё — из шахматки RealtyCalendar. Сумма брони делится поровну на её ночи, ночь относится к своей дате (бронь на стыке месяцев делится между ними). Загрузка = занятые ночи / доступные; квартира доступна с первой брони, удалённые из RealtyCalendar квартиры не считаются. Если на одну ночь одной квартиры пришлось несколько броней (старая копия перенесённой брони), считается одна — самая свежая. ADR = выручка / ночи с ценой, RevPAR = выручка / доступные ночи. Брони, средний срок, «бронируют заранее» и повторные гости — по броням с заездом в периоде. Отменённые не считаются. Загрузка и повторные сравниваются в процентных пунктах (п.), остальное — в процентах. Неделя год назад — те же дни недели 52 недели назад. ${c.unpriced_nights ? `Без цены: ${c.unpriced_nights} ноч. — они в загрузке, но не в ADR.` : ""} ${r.last_sync ? "Обновлено " + esc(dtShort(r.last_sync)) + "." : ""}</div></div>`;
     onMain((e) => {
       const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; if (st.kind !== "custom") st.date = todayIso(); navigate(); return; }
       const sh = e.target.closest("[data-shift]"); if (sh) { shiftAnchor(st, parseInt(sh.dataset.shift, 10)); navigate(); return; }
       const m = e.target.closest("[data-metric]"); if (m) { st.metric = m.dataset.metric; navigate(); }
+    });
+    const tip = $("ch-tip"), wrap = $("ch-wrap");
+    let tipI = -1;
+    const showTip = (i, ev) => {
+      const x = ser[i]; if (!x) return;
+      tipI = i;
+      const y = x.yoy || {};
+      const row = (k) => { const v = x[k], b = y[k]; const dd = v != null && b != null ? (k === "occupancy" ? v - b : b ? 100 * (v - b) / Math.abs(b) : null) : null;
+        return `<tr class="${k === metric ? "on" : ""}"><td>${esc(MET[k].t.split(" · ")[0])}</td><td><b>${MET[k].f(v)}</b></td><td>${b != null ? MET[k].f(b) : "—"}</td><td>${dd == null ? "" : `<span class="d ${dd > 0 ? "up" : dd < 0 ? "dn" : ""}">${dd > 0 ? "+" : dd < 0 ? "−" : ""}${comma(Math.abs(Math.round(dd * 10) / 10))}${k === "occupancy" ? " п." : "%"}</span>`}</td></tr>`; };
+      tip.innerHTML = `<div class="t">${esc(x.label)}${x.current ? " · идёт сейчас" : x.future ? " · уже забронировано" : ""}</div>
+        <table><tr><th></th><th>период</th><th>год назад</th><th></th></tr>${["revenue", "occupancy", "adr", "revpar", "bookings"].map(row).join("")}</table>
+        <button class="btn sm" data-goto="${esc(x.from)}">Открыть ${st.kind === "week" ? "неделю" : "месяц"}</button>`;
+      tip.classList.remove("hidden");
+      const wr = wrap.getBoundingClientRect(), tw = tip.offsetWidth;
+      const px = (ev && ev.clientX != null ? ev.clientX : wr.left + wr.width / 2) - wr.left;
+      tip.style.left = `${Math.max(4, Math.min(wr.width - tw - 4, px - tw / 2))}px`;
+    };
+    wrap.addEventListener("mousemove", (e) => { const h = e.target.closest(".hit"); if (h) { const i = +h.dataset.ci; if (i !== tipI) showTip(i, e); } });
+    wrap.addEventListener("mouseleave", () => { tip.classList.add("hidden"); tipI = -1; });
+    wrap.addEventListener("click", (e) => {
+      const go = e.target.closest("[data-goto]"); if (go) { st.kind = st.kind === "week" ? "week" : "month"; st.date = go.dataset.goto; navigate(); return; }
+      const h = e.target.closest(".hit"); if (h) showTip(+h.dataset.ci, e);
     });
     $("st-apt").addEventListener("change", (e) => { st.apt = e.target.value; navigate(); });
     const f = $("st-from"), t = $("st-to");

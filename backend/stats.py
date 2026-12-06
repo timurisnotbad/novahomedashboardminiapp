@@ -133,7 +133,11 @@ class Data:
         with database.get_conn() as conn:
             rows = [dict(r) for r in conn.execute(
                 "SELECT id, apartment_name, begin_date, end_date, days_count, amount, source_id, client_name, client_phone, "
-                "created_at, first_seen, status FROM bookings WHERE COALESCE(is_delete, 0) = 0").fetchall()]
+                "created_at, first_seen, status, synced_at FROM bookings WHERE COALESCE(is_delete, 0) = 0").fetchall()]
+            rows = [r for r in rows if str(r.get("status") or "").lower() not in CANCELLED]
+        stale = database.stale_copies([dict(r) for r in rows])  # old copies of moved bookings (normally archived by the sync already)
+        self.copies = len(stale)
+        rows = [r for r in rows if r["id"] not in stale]
         first_seen_min = min((str(r["first_seen"])[:10] for r in rows if r.get("first_seen")), default="")
         tracked_from = _d(first_seen_min) + timedelta(days=3) if first_seen_min else None
         self.bookings: list[dict] = []
@@ -157,7 +161,22 @@ class Data:
                 "id": r["id"], "apartment": apt, "begin": b0, "end": b1, "nights": n, "amount": round(amount, 2),
                 "nightly": amount / n if amount > 0 else None, "source": config.SOURCE_NAMES.get(r.get("source_id"), "Другое"),
                 "guest": r.get("client_name") or "", "phone": _digits(r.get("client_phone")), "lead": lead, "created": created,
+                "synced": str(r.get("synced_at") or ""),
             })
+        # One apartment-night belongs to ONE booking. When the calendar mirror holds several bookings on the same
+        # night (an old copy of a moved stay, a re-created booking), the one RealtyCalendar sent most recently wins,
+        # then the newer id; a booking left with no night of its own is a copy and is not counted at all.
+        owner: dict[tuple, int] = {}
+        for b in sorted(self.bookings, key=lambda b: (b["synced"], b["id"]), reverse=True):
+            d, kept = b["begin"], 0
+            while d < b["end"]:
+                if (d, b["apartment"]) not in owner:
+                    owner[(d, b["apartment"])] = b["id"]
+                    kept += 1
+                d += timedelta(days=1)
+            b["kept"] = kept
+        self.copies += sum(1 for b in self.bookings if not b["kept"])
+        self.bookings = [b for b in self.bookings if b["kept"]]
         self.bookings.sort(key=lambda b: (b["begin"], b["apartment"]))
         # repeat guest: the same phone had an earlier stay
         seen: dict[str, date] = {}
@@ -171,12 +190,8 @@ class Data:
         for b in self.bookings:
             d = b["begin"]
             while d < b["end"]:
-                cell = self.nights[d].get(b["apartment"])
-                if cell is None:
+                if owner.get((d, b["apartment"])) == b["id"]:
                     self.nights[d][b["apartment"]] = [1, b["nightly"] or 0.0, 1 if b["nightly"] else 0, b["source"]]
-                else:  # two bookings on one night (a calendar glitch): the night is occupied once, the money counts
-                    cell[1] += b["nightly"] or 0.0
-                    cell[2] = 1 if (cell[2] or b["nightly"]) else 0
                 d += timedelta(days=1)
         # when each apartment is in the portfolio
         first: dict[str, date] = {}
@@ -184,9 +199,17 @@ class Data:
         for b in self.bookings:
             first[b["apartment"]] = min(first.get(b["apartment"], b["begin"]), b["begin"])
             last[b["apartment"]] = max(last.get(b["apartment"], b["end"]), b["end"])
+        # the units RealtyCalendar lists now; a unit no longer there stops counting after its last stay / today
+        from . import services
+        current = set(services.current_apartments()) or (set(config.APARTMENTS.values()) if (config.APARTMENTS and not config.DEMO_MODE) else set())
         self.active: dict[str, tuple[date, date | None]] = {}
         for a, f in first.items():
-            gone = last[a] if last[a] < self.today - timedelta(days=GONE_AFTER_DAYS) else None
+            if current and a not in current:
+                gone = min(last[a], self.today)
+                if gone <= f:
+                    continue
+            else:
+                gone = last[a] if last[a] < self.today - timedelta(days=GONE_AFTER_DAYS) else None
             self.active[a] = (f, gone)
         self.apartments = sorted(self.active)
 
@@ -198,6 +221,11 @@ class Data:
         if f in self.active:
             return [f]
         return [a for a in self.apartments if a.split("-")[0].upper() == f.upper()]
+
+    def on(self, apt: str, d: date) -> bool:
+        """The unit is in the portfolio on this night."""
+        f, gone = self.active.get(apt, (None, None))
+        return f is not None and f <= d and (gone is None or d < gone)
 
     def available(self, apt: str, d0: date, d1: date) -> int:
         f, gone = self.active.get(apt, (None, None))
@@ -234,7 +262,7 @@ def metrics(data: Data, d0: date, d1: date, flt: str = "", detail: bool = False)
                 if f <= d and (gone is None or d < gone):
                     w["available"] += 1
         for a, (o, rev, pr, src) in cells.items():
-            if a not in aset:
+            if a not in aset or not data.on(a, d):
                 continue
             occ += o
             paid += pr
@@ -252,7 +280,7 @@ def metrics(data: Data, d0: date, d1: date, flt: str = "", detail: bool = False)
                 w["paid"] += pr
                 w["revenue"] += rev
         d += timedelta(days=1)
-    arrivals = [b for b in data.bookings if d0 <= b["begin"] < d1 and b["apartment"] in aset]
+    arrivals = [b for b in data.bookings if d0 <= b["begin"] < d1 and b["apartment"] in aset and data.on(b["apartment"], b["begin"])]
     for b in arrivals:
         per_src.setdefault(b["source"], {"source": b["source"], "occupied": 0, "paid": 0, "revenue": 0.0, "bookings": 0})["bookings"] += 1
         if detail:
@@ -264,9 +292,9 @@ def metrics(data: Data, d0: date, d1: date, flt: str = "", detail: bool = False)
     out = {
         "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(), "days": (d1 - d0).days, "apartments": len([a for a in apts if data.available(a, d0, d1)]),
         "available": avail, "occupied": occ, "free": max(0, avail - occ), "paid_nights": paid, "unpriced_nights": occ - paid,
-        "revenue": _r(revenue), "occupancy": _r(100 * occ / avail, 1) if avail else None,
+        "revenue": _r(revenue) if avail else None, "occupancy": _r(100 * occ / avail, 1) if avail else None,
         "adr": _r(revenue / paid) if paid else None, "revpar": _r(revenue / avail) if avail else None,
-        "bookings": len(arrivals), "alos": _r(sum(b["nights"] for b in arrivals) / len(arrivals), 1) if arrivals else None,
+        "bookings": len(arrivals) if avail else None, "alos": _r(sum(b["nights"] for b in arrivals) / len(arrivals), 1) if arrivals else None,
         "lead": _r(sum(leads) / len(leads), 1) if leads else None, "lead_n": len(leads),
         "avg_booking": _r(sum(b["amount"] for b in valued) / len(valued)) if valued else None,
         "repeat_pct": _r(100 * sum(1 for b in with_phone if b["repeat"]) / len(with_phone), 1) if with_phone else None,

@@ -79,6 +79,11 @@ def refresh_apartments() -> None:
     config.APARTMENTS.clear()
     config.APARTMENTS.update(found)
     config.TOTAL_APARTMENTS = len(found)
+    try:  # the bot process and every page use this list: units removed in RC disappear everywhere
+        from . import crm
+        crm.set_setting("rc_apartments", json.dumps(sorted(set(found.values())), ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not store the RC apartment list: %s", exc)
     if added:
         logger.info(
             "RC apartments: %d total, NEW: %s",
@@ -207,6 +212,8 @@ def probe_statuses(days_back: int = 45) -> dict:
 # statuses that mean «no booking»; everything else (checked-in, checked-out, whatever RC adds) is a booking
 CANCELLED_STATUSES = {"cancelled", "canceled", "declined", "rejected", "deleted", "removed", "canceled_by_guest", "no_show"}
 _status_seen: dict = {}
+# ids the calendar itself returned as deleted / cancelled during the last fetches (archived by the sync)
+cancelled_seen: set = set()
 
 
 def fetch_bookings(date_from: date, date_to: date, apartment_ids: list | None = None) -> list[dict]:
@@ -242,12 +249,14 @@ def fetch_bookings(date_from: date, date_to: date, apartment_ids: list | None = 
         apt_id = item.get("apartment_id")
         apt_name = config.APARTMENTS.get(apt_id, str(apt_id))
         for event in item.get("events") or []:
-            if not isinstance(event, dict) or event.get("is_delete"):
+            if not isinstance(event, dict):
                 continue
             st = str(event.get("status") or "").lower()
-            _status_seen[st] = _status_seen.get(st, 0) + 1
-            if st in CANCELLED_STATUSES:
+            if event.get("is_delete") or st in CANCELLED_STATUSES:
+                if isinstance(event.get("id"), int):
+                    cancelled_seen.add(event["id"])
                 continue
+            _status_seen[st] = _status_seen.get(st, 0) + 1
             if st and st not in KNOWN_STATUSES and _status_seen[st] == 1:
                 logger.info("RC status «%s» seen for the first time (booking %s) — kept as a booking", st, event.get("id"))
             if not event.get("begin_date") or not event.get("end_date"):
@@ -307,6 +316,7 @@ def sync_to_db() -> int:
                 logger.info("sync: %d started stays restored from the cancelled archive", restored)
         except Exception as exc:  # noqa: BLE001
             logger.warning("restore of archived stays failed: %s", exc)
+        clean_up()
         try:
             from . import inbox
             inbox._phone_cache["at"] = 0.0  # noqa: SLF001 — phone → booking index follows the calendar at once
@@ -322,6 +332,19 @@ def sync_to_db() -> int:
     except Exception:  # noqa: BLE001 - log failure, keep the app alive
         database.log_sync(0, False)
         raise
+
+
+def clean_up() -> None:
+    """Cancelled-in-RC bookings and stale copies out of the mirror (see database.drop_shadowed)."""
+    try:
+        ids = list(cancelled_seen)
+        cancelled_seen.clear()
+        n = database.drop_ids(ids)
+        if n:
+            logger.info("sync: %d bookings cancelled in RC archived", n)
+        database.drop_shadowed()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("booking clean-up failed: %s", exc)
 
 
 HISTORY_DAYS = 1100   # three years: every past guest becomes a client card
@@ -355,6 +378,7 @@ def _sync_history(today: date) -> None:
             rows = fetch_bookings(cur, nxt)
             if rows:
                 database.upsert_bookings(rows)
+                clean_up()
             total += len(rows)
         except Exception as exc:  # noqa: BLE001
             ok = False

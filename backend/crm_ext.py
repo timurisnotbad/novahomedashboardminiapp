@@ -401,10 +401,15 @@ def debts(past: bool = False) -> dict:
         cm = {}
         for r in conn.execute("SELECT id, phone FROM crm_clients WHERE phone != ''").fetchall():
             cm[r["phone"][-9:]] = r["id"]
+    from . import services
+    units = set(services.current_apartments())  # a unit removed from RealtyCalendar owes nothing here
+    stale = database.stale_copies(rows)  # old copies of moved bookings (normally archived by the sync already)
     items = []
     for r in rows:
+        if r["id"] in stale or (units and r.get("apartment_name") not in units):
+            continue
         b = crm._booking_out(r)  # noqa: SLF001
-        if b.get("pay") not in ("unpaid", "prepaid") or not (float(b.get("debt") or 0) > 0):
+        if b.get("pay") not in ("unpaid", "prepaid") or not (float(b.get("debt") or 0) >= 1):  # under $1 = currency rounding
             continue
         t = today.isoformat()
         b["when"] = "now" if b["checkin"] <= t <= b["checkout"] else "next" if b["checkin"] > t else "past"

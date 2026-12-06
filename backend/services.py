@@ -1,4 +1,5 @@
 """Business logic: turns raw bookings into the aggregates the frontend needs."""
+import json
 from datetime import date, datetime, timedelta
 
 from . import config, database, util
@@ -23,12 +24,28 @@ def apartment_names() -> list[str]:
     """All known units: the static map (refreshed from RC inside the backend
     process) plus names seen in synced bookings — so the bot process, which
     never sees the in-memory refresh, still counts every unit."""
+    cur = current_apartments()
+    if cur:
+        return cur
     names = set(config.APARTMENTS.values())
     try:
         names.update(database.distinct_apartments())
     except Exception:  # noqa: BLE001
         pass
     return sorted(n for n in names if n)
+
+
+def current_apartments() -> list[str]:
+    """The units RealtyCalendar lists right now (stored by every successful sync); [] when unknown / demo."""
+    if config.DEMO_MODE:
+        return []
+    try:
+        from . import crm
+        raw = crm.get_setting("rc_apartments", "")
+        names = [n for n in json.loads(raw) if isinstance(n, str) and n] if raw else []
+    except Exception:  # noqa: BLE001
+        names = []
+    return sorted(set(names))
 
 
 def _booking_view(b: dict) -> dict:

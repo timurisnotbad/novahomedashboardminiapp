@@ -821,7 +821,33 @@ def clients(q: str = "", limit: int = 500, status: str | None = None) -> list[di
     return rows
 
 
+GENERIC_NAMES = ("", "гость", "guest", "booking.com", "booking", "airbnb", "ostrovok", "telegram", "instagram", "whatsapp", "facebook", "messenger")
+
+
+def fix_generic_names(cid: int | None = None) -> int:
+    """A card named after the channel («Booking.com», «WhatsApp»…) gets the guest's name from its conversation."""
+    n = 0
+    with database.get_conn() as conn:
+        rows = conn.execute("SELECT id, name, chat_id FROM crm_clients WHERE chat_id IS NOT NULL" + (" AND id = ?" if cid else ""),
+                            (cid,) if cid else ()).fetchall()
+        for r in rows:
+            if (r["name"] or "").strip().lower() not in GENERIC_NAMES:
+                continue
+            ch = conn.execute("SELECT name, push_name FROM inbox_chats WHERE id = ?", (r["chat_id"],)).fetchone()
+            if not ch:
+                continue
+            title = next((t.strip() for t in (ch["name"], ch["push_name"]) if t and t.strip().lower() not in GENERIC_NAMES), "")
+            if title:
+                conn.execute("UPDATE crm_clients SET name = ?, updated_at = ? WHERE id = ?", (title, _now(), r["id"]))
+                n += 1
+    return n
+
+
 def get_client(cid: int) -> dict | None:
+    try:
+        fix_generic_names(cid)
+    except Exception:  # noqa: BLE001
+        pass
     with database.get_conn() as conn:
         r = conn.execute("SELECT * FROM crm_clients WHERE id = ?", (cid,)).fetchone()
     if not r:
@@ -929,7 +955,7 @@ def ensure_client_for_chat(chat_id: int, name: str = "", source: str = "") -> in
             return r["id"]
         return conn.execute(
             "INSERT INTO crm_clients (name, phone, source, fields, chat_id, created_at, updated_at) VALUES (?, '', ?, '{}', ?, ?, ?)",
-            (name.strip() or source or "Гость", source, chat_id, _now(), _now())).lastrowid
+            (name.strip() or "Гость", source, chat_id, _now(), _now())).lastrowid  # never the channel as a name
 
 
 def register_lead(chat_id: int, phone: str = "", name: str = "", source: str = "", channel: str = "", username: str = "") -> int | None:
@@ -952,7 +978,7 @@ def register_lead(chat_id: int, phone: str = "", name: str = "", source: str = "
         elif mine and not byphone:
             cid = mine["id"]
             with database.get_conn() as conn:
-                conn.execute("UPDATE crm_clients SET phone = ?, name = CASE WHEN name IN ('', 'Гость', 'Telegram', 'Instagram', 'WhatsApp') OR name LIKE '@%' THEN COALESCE(NULLIF(?, ''), name) ELSE name END, updated_at = ? WHERE id = ?",
+                conn.execute("UPDATE crm_clients SET phone = ?, name = CASE WHEN name IN ('', 'Гость', 'Telegram', 'Instagram', 'WhatsApp', 'Booking.com', 'Booking', 'Airbnb', 'Facebook') OR name LIKE '@%' THEN COALESCE(NULLIF(?, ''), name) ELSE name END, updated_at = ? WHERE id = ?",
                              (phone, name, _now(), cid))
         else:
             cid = ensure_client(phone, name, source, chat_id)
@@ -1684,7 +1710,9 @@ def _paid_amount(b: dict) -> float:
     prog = float(b.get("prepayment_progress") or 0)
     st = (b.get("status") or "").lower()
     paid = 0.0
-    if prep > 0:
+    if st == "paid":
+        paid = amount  # the calendar itself marked the booking as paid: whatever the prepayment field says, nothing is owed
+    elif prep > 0:
         paid = prep
     elif 0 < debt < amount:
         paid = amount - debt
@@ -1863,7 +1891,11 @@ def refresh_arrivals_report(bid: int, old: dict | None, new: dict | None, who: s
 
 
 def bookings_day(day: str) -> dict:
-    rows = [_booking_out(b) for b in database.get_bookings(day, day)]
+    from . import services
+    raw = database.get_bookings(day, day)
+    stale = database.stale_copies(raw)  # old copies of moved bookings (normally archived by the sync already)
+    units = set(services.current_apartments())
+    rows = [_booking_out(b) for b in raw if b["id"] not in stale and (not units or b.get("apartment_name") in units)]
     with database.get_conn() as conn:
         deals_map = {r["booking_id"]: r["id"] for r in conn.execute(
             "SELECT id, booking_id FROM crm_deals WHERE booking_id IS NOT NULL").fetchall()}
@@ -1910,7 +1942,10 @@ def bookings_grid(start: str, days: int = 30) -> dict:
     from . import services
     d0 = date.fromisoformat(start)
     d1 = d0 + timedelta(days=days)
-    rows = [_booking_out(b) for b in database.get_bookings(d0.isoformat(), d1.isoformat())]
+    raw = database.get_bookings(d0.isoformat(), d1.isoformat())
+    stale = database.stale_copies(raw)
+    units = set(services.current_apartments())
+    rows = [_booking_out(b) for b in raw if b["id"] not in stale and (not units or b.get("apartment_name") in units)]
     with database.get_conn() as conn:
         deals_map = {r["booking_id"]: r["id"] for r in conn.execute(
             "SELECT id, booking_id FROM crm_deals WHERE booking_id IS NOT NULL").fetchall()}

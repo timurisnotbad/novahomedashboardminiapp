@@ -28,6 +28,7 @@ async def _initial_sync() -> None:
     previous data between restarts, so the app is populated immediately while
     fresh data loads in the background."""
     loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, rc_sync.clean_up)  # stale booking copies go even if RC is unreachable
     try:
         count = await loop.run_in_executor(None, rc_sync.sync_to_db)
         logger.info("Initial sync: %s bookings (demo=%s)", count, config.DEMO_MODE)
@@ -63,6 +64,10 @@ async def lifespan(app: FastAPI):
     database.init_db()
     inbox.init_db()
     crm.init_db()
+    try:
+        crm.fix_generic_names()  # cards named «Booking.com» / «WhatsApp» get the guest's name
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("client name repair failed: %s", exc)
     crm_ext.init_db()
     crm_amo.init_db()
     rc_push.init_db()
