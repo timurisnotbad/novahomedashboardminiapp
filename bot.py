@@ -1283,12 +1283,17 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _process_report(context, msg, user, apt, phase, [(kind, file_id)])
         return
 
-    # number not known yet: hold the media and ask for it (once per album)
+    # number not known yet: hold the media and answer every кружок with a reaction only
+    # (owner's rule, v117: no «Принял! Теперь напишите номер…» message — the text comes
+    # only after the number). The instructions go out in words just once if this chat
+    # does not allow reactions at all.
     if len(_pending_media) > 200:
         _pending_media.clear()
     lst = [m for m in _pending_media.get(uid, []) if now_ts - m[2] < _REPORT_TTL]
     lst.append((kind, file_id, now_ts))
     _pending_media[uid] = lst[-10:]
+    if await _react_waiting(context, msg):
+        return
     if mgid:
         if mgid in _album_prompted:
             return
@@ -1297,12 +1302,34 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _album_prompted.add(mgid)
     try:
         await msg.reply_text(
-            "Принял! Теперь напишите номер квартиры:\n"
+            "Напишите номер квартиры:\n"
             "• «до Б-051» / «do 051» / «oldin 051» — если это видео ДО уборки\n"
-            "• «Б-051» / «051» — если уборка закончена"
+            "• «Б-051» / «051» — если уборка закончена",
+            disable_notification=True,
         )
     except Exception:  # noqa: BLE001
         pass
+
+
+# A кружок waiting for its apartment number gets a green check. Telegram lets bots react
+# only with its standard set; if ✅ is refused there, 👌 is used from then on.
+_WAIT_REACTIONS = ["✅", "👌"]
+
+
+async def _react_waiting(context, msg) -> bool:
+    for emoji in list(_WAIT_REACTIONS):
+        try:
+            await context.bot.set_message_reaction(chat_id=msg.chat_id, message_id=msg.message_id, reaction=emoji)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            text = str(exc).lower()
+            if "reaction_invalid" in text or "reaction invalid" in text:
+                if len(_WAIT_REACTIONS) > 1 and _WAIT_REACTIONS[0] == emoji:
+                    _WAIT_REACTIONS.pop(0)  # this emoji is not allowed for bots: stop trying it
+                continue
+            logger.info("reaction unavailable (%s) — asking in words", exc)
+            return False
+    return False
 
 
 async def on_text_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

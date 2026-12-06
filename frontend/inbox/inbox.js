@@ -353,6 +353,8 @@
   // Phones: the chat is a full screen of its own, so it gets a history entry —
   // the OS/browser Back closes it (popstate) instead of leaving the section.
   const isPhone = () => window.innerWidth <= 760;
+  // inside the CRM on a phone an open conversation takes the whole screen (the shell hides its header and tab bar)
+  function tellConv(open) { if (/[?&]embed=1/.test(location.search) && window.parent !== window) { try { window.parent.postMessage({ nh: "conv", open }, location.origin); } catch (e) { /* ignore */ } } }
   let histPushed = false;  // the open chat's history entry is ours: ← does history.back()
 
   async function openChat(id) {
@@ -364,6 +366,7 @@
     $("empty").classList.add("hidden");
     $("conv").classList.remove("hidden");
     $("ib").classList.add("show-conv");
+    tellConv(true);
     renderHead();
     renderList();
     $("msgs").innerHTML = "";
@@ -426,6 +429,7 @@
     histPushed = false;
     S.open = null;
     $("ib").classList.remove("show-conv");
+    tellConv(false);
     $("conv").classList.add("hidden");
     $("empty").classList.remove("hidden");
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* ignore */ }
@@ -1233,11 +1237,22 @@
   }
   // Phone keyboard: the page lives in the visible box (js/keyboard.js); inside the CRM the
   // shell sizes the frame and this page only tells it about focus and keeps the thread at the bottom
-  const toBottom = () => { const m = $("msgs"); if (m && S.open) m.scrollTop = m.scrollHeight; };
+  // When the visible box changes (keyboard, rotation): the keyboard opening brings the thread to the latest
+  // message; otherwise someone reading older messages keeps their place instead of being thrown to the bottom.
+  let distBottom = 0, wasKb = false;
+  document.addEventListener("scroll", (e) => { const m = $("msgs"); if (m && e.target === m) distBottom = m.scrollHeight - m.scrollTop - m.clientHeight; }, true);
+  const keepPlace = (st) => {
+    if (EMBED && st) document.body.classList.toggle("kb", !!st.kb);
+    const m = $("msgs"); if (!m || !S.open) return;
+    const kb = st ? !!st.kb : wasKb;
+    if ((kb && !wasKb) || distBottom < 120) m.scrollTop = m.scrollHeight;
+    else m.scrollTop = Math.max(0, m.scrollHeight - m.clientHeight - distBottom);
+    wasKb = kb;
+  };
   if (EMBED) {
-    if (NH.keyboard) NH.keyboard.embed(() => toBottom());
+    if (NH.keyboard) NH.keyboard.embed((st) => keepPlace(st));
   } else if (NH.keyboard) {
-    NH.keyboard.watch({ onFit: () => toBottom() });
+    NH.keyboard.watch({ onFit: (st) => keepPlace(st) });
     const brand = document.querySelector(".ib-brand h1"); if (brand) NH.keyboard.tapToDebug(brand);
   }
   start();

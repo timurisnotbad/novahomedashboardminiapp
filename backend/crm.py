@@ -1724,12 +1724,16 @@ def _contact_states(rows: list[dict]) -> None:
     by_phone: dict[str, list] = {}
     for cid, (phone, out) in chats.items():
         if len(phone) >= 7:
-            by_phone.setdefault(phone[-9:], []).append(out)
+            by_phone.setdefault(phone[-9:], []).append((out, cid))
     for b in rows:
-        outs = [chats[c][1] for c in pinned.get(b["id"], []) if c in chats]
+        found = [(chats[c][1], c) for c in pinned.get(b["id"], []) if c in chats]
         if b.get("phone") and len(b["phone"]) >= 7:
-            outs += by_phone.get(b["phone"][-9:], [])
+            found += by_phone.get(b["phone"][-9:], [])
+        outs = [o for o, _ in found]
         b["contact"] = "none" if not outs else ("contacted" if any(outs) else "incoming")
+        # the chat to open from «Написать» (v117): a pinned one first, else the phone match we wrote to
+        pin = [c for c in pinned.get(b["id"], []) if c in chats]
+        b["chat_id"] = pin[0] if pin else next((c for o, c in found if o), found[0][1] if found else None)
 
 
 RU_MONTHS_GEN = util.RU_MONTHS_GEN

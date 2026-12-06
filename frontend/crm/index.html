@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#2563EB" />
+  <meta name="theme-color" content="#FFFFFF" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Nova CRM" />
@@ -11,13 +11,39 @@
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Nova Home CRM</title>
-  <link rel="stylesheet" href="crm.css?v=116" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="crm.css?v=117" />
 </head>
 <body>
+  <!-- icons (one sprite, used by the menu, the tab bar and the pages) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5v-5H9v5H4z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4.5 18.8l1.1-3.4A7.6 7.6 0 1 1 8.7 18z"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/></symbol>
+    <symbol id="i-cash" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="i-deal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="5" height="14" rx="1.5"/><rect x="9.5" y="5" width="5" height="9" rx="1.5"/><rect x="15.5" y="5" width="5" height="12" rx="1.5"/></symbol>
+    <symbol id="i-task" viewBox="0 0 24 24"><path d="M9.5 7h10M9.5 12h10M9.5 17h10M4 6.6l1 1 1.7-2.1M4 11.6l1 1 1.7-2.1M4 16.6l1 1 1.7-2.1"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5v4h4M9.5 12h6M9.5 15.5h6"/></symbol>
+    <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 18V7M3 13h18v5M21 13a3 3 0 0 0-3-3h-7v3"/><circle cx="7" cy="10.5" r="1.8"/></symbol>
+    <symbol id="i-in" viewBox="0 0 24 24"><path d="M10 7l5 5-5 5M15 12H3M14 4h5a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 19 20h-5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></symbol>
+    <symbol id="i-msg" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+  </svg>
+
   <!-- login / first-run setup -->
   <div id="auth" class="auth hidden">
     <form class="auth__card" id="auth-form" autocomplete="on">
-      <h1>Nova Home CRM</h1>
+      <div class="logo-row"><i class="logo">N</i><h1>Nova Home CRM</h1></div>
       <p id="auth-sub">Войдите, чтобы продолжить</p>
       <div id="auth-name-row" class="hidden">
         <label>Имя</label>
@@ -37,55 +63,59 @@
   </div>
 
   <div id="app" class="app hidden">
-    <aside class="side">
-      <div class="side__brand">Nova Home CRM</div>
+    <!-- desktop: the left menu; phones: the «Ещё» sheet over the tab bar -->
+    <aside class="side" id="side">
+      <div class="side__brand"><i class="logo">N</i><div><b>Nova Home</b><small id="brand-sub">CRM</small></div></div>
       <nav class="side__nav" id="nav">
-        <a href="#home" data-r="home">Главная</a>
-        <a href="#messages" data-r="messages">Сообщения <b class="pill hidden" id="nav-unread"></b></a>
-        <a href="#cash" data-r="cash">Оплаты</a>
-        <a href="#deals" data-r="deals">Сделки</a>
-        <a href="#clients" data-r="clients">Клиенты</a>
-        <a href="#tasks" data-r="tasks">Задачи <b class="pill soft hidden" id="nav-tasks"></b></a>
-        <a href="#bookings" data-r="bookings">Брони</a>
-        <a href="#revenue" data-r="revenue">Выручка</a>
-        <a href="#auto" data-r="auto">Автосообщения</a>
-        <a href="#analytics" data-r="analytics" class="admin-only">Аналитика</a>
-        <a href="#channels" data-r="channels">Каналы</a>
-        <a href="#integrations" data-r="integrations">Интеграции</a>
-        <a href="#commands" data-r="commands">Быстрые команды</a>
-        <a href="#fields" data-r="fields" class="admin-only">Поля карточек</a>
-        <a href="#pipelines" data-r="pipelines" class="admin-only">Воронки</a>
-        <a href="#users" data-r="users" class="admin-only">Пользователи</a>
+        <a href="#home" data-r="home"><svg><use href="#i-home"/></svg><span>Главная</span></a>
+        <a href="#messages" data-r="messages"><svg><use href="#i-chat"/></svg><span>Сообщения</span><b class="pill hidden" id="nav-unread"></b></a>
+        <a href="#bookings" data-r="bookings"><svg><use href="#i-cal"/></svg><span>Шахматка</span></a>
+        <a href="#cash" data-r="cash"><svg><use href="#i-cash"/></svg><span>Оплаты</span></a>
+        <a href="#clients" data-r="clients"><svg><use href="#i-user"/></svg><span>Гости</span></a>
+        <a href="#deals" data-r="deals"><svg><use href="#i-deal"/></svg><span>Сделки</span></a>
+        <a href="#tasks" data-r="tasks"><svg><use href="#i-task"/></svg><span>Задачи</span><b class="pill soft hidden" id="nav-tasks"></b></a>
+        <div class="side__sec">Управление</div>
+        <a href="#analytics" data-r="analytics"><svg><use href="#i-chart"/></svg><span>Аналитика</span></a>
+        <a href="#auto" data-r="auto"><svg><use href="#i-auto"/></svg><span>Автосообщения</span></a>
+        <a href="#connections" data-r="connections"><svg><use href="#i-plug"/></svg><span>Подключения</span></a>
+        <a href="#settings" data-r="settings"><svg><use href="#i-set"/></svg><span>Настройки</span></a>
       </nav>
       <div class="side__me">
-        <div class="side__me-name" id="me-name"></div>
-        <div class="side__me-mail" id="me-mail"></div>
-        <a href="#" id="me-pass">Сменить пароль</a> · <a href="#" id="me-tg">Telegram-уведомления</a> · <a href="#" id="logout">Выйти</a>
+        <div class="side__me-row"><i class="avatar" id="me-av"></i><div><div class="side__me-name" id="me-name"></div><div class="side__me-mail" id="me-mail"></div></div></div>
+        <div class="side__links"><a href="#" id="me-pass">Сменить пароль</a> · <a href="#" id="me-tg">Telegram-уведомления</a> · <a href="#" id="logout">Выйти</a></div>
         <div class="side__notif"><label><input type="checkbox" id="notif-sound" checked /> Звук</label> <a href="#" id="notif-allow">Уведомления на этом устройстве</a> <small id="notif-state" class="muted"></small></div>
       </div>
-      <button class="side__burger" id="burger" aria-label="Меню">☰</button>
     </aside>
-    <main class="main" id="main"></main>
+    <div class="side-back" id="side-back"></div>
+    <div class="col" id="col">
+      <header class="topbar" id="topbar">
+        <a class="topbar__brand" href="#home"><i class="logo">N</i><span id="top-title">Nova Home</span></a>
+        <div class="search" id="search"><svg><use href="#i-search"/></svg><input id="search-q" type="search" autocomplete="off" placeholder="Поиск: гость, телефон, квартира, № брони" /><div class="search__res hidden" id="search-res"></div></div>
+        <span class="topbar__grow"></span>
+        <button class="ib" id="top-search" aria-label="Поиск"><svg><use href="#i-search"/></svg></button>
+        <a class="ib" href="#messages" id="top-chats" aria-label="Сообщения"><svg><use href="#i-msg"/></svg><i class="dot hidden" id="top-dot"></i></a>
+      </header>
+      <main class="main" id="main"></main>
+    </div>
   </div>
   <!-- phones: bottom tab bar (hidden on desktop by CSS) -->
   <nav class="tabbar hidden" id="tabbar">
-    <a href="#home" data-r="home"><svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 9.5V20h4v-5h4v5h4V9.5"/></svg>Главная</a>
-    <a href="#messages" data-r="messages"><svg viewBox="0 0 24 24"><path d="M4.5 18.8l1.1-3.4A7.6 7.6 0 1 1 8.7 18z"/></svg>Чаты<b class="pill hidden" id="tab-unread"></b></a>
-    <a href="#deals" data-r="deals"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="5" height="14" rx="1.5"/><rect x="9.5" y="5" width="5" height="9" rx="1.5"/><rect x="15.5" y="5" width="5" height="12" rx="1.5"/></svg>Сделки</a>
-    <a href="#clients" data-r="clients"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>Клиенты</a>
-    <a href="#tasks" data-r="tasks"><svg viewBox="0 0 24 24"><path d="M9.5 7h10M9.5 12h10M9.5 17h10"/><path d="M4 6.6l1 1 1.7-2.1M4 11.6l1 1 1.7-2.1M4 16.6l1 1 1.7-2.1"/></svg>Задачи<b class="pill hidden" id="tab-tasks"></b></a>
-    <a href="#bookings" data-r="bookings"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/></svg>Брони</a>
+    <a href="#home" data-r="home"><svg><use href="#i-home"/></svg>Главная</a>
+    <a href="#messages" data-r="messages"><svg><use href="#i-chat"/></svg>Чаты<b class="pill hidden" id="tab-unread"></b></a>
+    <a href="#bookings" data-r="bookings"><svg><use href="#i-cal"/></svg>Шахматка</a>
+    <a href="#cash" data-r="cash"><svg><use href="#i-cash"/></svg>Оплаты</a>
+    <a href="#" data-r="more" id="tab-more"><svg><use href="#i-more"/></svg>Ещё<b class="pill hidden" id="tab-tasks"></b></a>
   </nav>
 
+  <div id="sheet" class="sheet hidden"><div class="sheet__back" data-sclose></div><div class="sheet__card" id="sheet-card"></div></div>
   <div id="modal" class="modal hidden"><div class="modal__back" data-close></div><div class="modal__card" id="modal-card"></div></div>
-  <div id="push-bar" class="push-bar hidden"></div>
   <div id="toast" class="toast hidden"></div>
   <div id="popup" class="popup hidden"><button class="popup__x" id="popup-x" aria-label="Закрыть">✕</button><b id="popup-title"></b><span id="popup-text"></span><small id="popup-sub"></small></div>
 
-  <script src="/js/common.js?v=116"></script>
-  <script src="/js/keyboard.js?v=116"></script>
-  <script src="/js/phone.js?v=116"></script>
-  <script src="picker.js?v=116"></script>
-  <script src="crm.js?v=116"></script>
+  <script src="/js/common.js?v=117"></script>
+  <script src="/js/keyboard.js?v=117"></script>
+  <script src="/js/phone.js?v=117"></script>
+  <script src="picker.js?v=117"></script>
+  <script src="crm.js?v=117"></script>
 </body>
 </html>

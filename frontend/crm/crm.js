@@ -51,13 +51,16 @@
   // one click handler per rendered page (the <main> element itself survives renders)
   function onMain(fn) { $("main").onclick = fn; }
   function keepFocus(id) { const el = $(id); if (el && el.value) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+  const SRCH = { seq: 0, t: 0 }; // global search: debounce timer + request counter
   function modal(html, wide) {
+    closeSheet(); closePop(); $("side").classList.remove("open");
     $("modal-card").onclick = null;
     $("modal-card").innerHTML = html;
     $("modal-card").classList.toggle("wide", !!wide);
     $("modal").classList.remove("hidden");
+    // a phone keyboard popping up on its own would cover half the window: focus only with a real mouse/keyboard
     const f = $("modal-card").querySelector("input, textarea, select");
-    if (f) setTimeout(() => f.focus(), 50);
+    if (f && matchMedia("(hover: hover) and (pointer: fine)").matches) setTimeout(() => f.focus(), 50);
   }
   function closeModal() { $("modal").classList.add("hidden"); $("modal-card").onclick = null; }
   function val(id) { const el = $(id); return el ? el.value.trim() : ""; }
@@ -157,6 +160,8 @@
 
   // ---- routing --------------------------------------------------------------
   const ROUTES = {};
+  const TITLES = { home: "Nova Home", messages: "Сообщения", bookings: "Шахматка", cash: "Оплаты", clients: "Гости", deals: "Сделки", tasks: "Задачи", analytics: "Аналитика",
+    auto: "Автосообщения", connections: "Подключения", settings: "Настройки", channels: "Каналы", integrations: "Интеграции", commands: "Быстрые команды", fields: "Поля карточек", pipelines: "Воронки", users: "Пользователи" };
   // navigate(after): «after» runs once the page has painted (and only if no newer navigation happened meanwhile)
   function navigate(after) {
     const h = (location.hash || "#home").slice(1);
@@ -165,8 +170,16 @@
     const r = name;
     S.route = r;
     const seq = ++S.navSeq;
-    document.querySelectorAll("#nav a, #tabbar a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === r));
-    document.querySelector(".side").classList.remove("open");
+    const TAB4 = ["home", "messages", "bookings", "cash"];
+    const navR = ({ revenue: "analytics", debts: "analytics", channels: "connections", integrations: "settings", commands: "settings", fields: "settings", pipelines: "settings", users: "settings" })[r] || r;
+    document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === navR));
+    document.querySelectorAll("#tabbar a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === (TAB4.includes(r) ? r : "more")));
+    $("side").classList.remove("open");
+    closeSheet(); closePop();
+    SRCH.seq++; $("search-res").classList.add("hidden");
+    document.body.classList.toggle("frame-route", r === "messages" || r === "cash");
+    if (r !== "messages") document.body.classList.remove("conv-open");
+    $("top-title").textContent = TITLES[r] || "Nova Home";
     const main = $("main");
     main.classList.remove("hidden");
     if (inboxFrame && r !== "messages") inboxFrame.classList.add("hidden");
@@ -182,82 +195,200 @@
   window.addEventListener("hashchange", navigate);
   // the chats iframe asks to open a booking card
   window.addEventListener("message", (e) => {
-    if (e.origin === location.origin && e.data && e.data.nh === "booking" && e.data.id) openBooking(parseInt(e.data.id, 10));
+    if (e.origin !== location.origin || !e.data) return;
+    if (e.data.nh === "booking" && e.data.id) openBooking(parseInt(e.data.id, 10));
+    if (e.data.nh === "conv") document.body.classList.toggle("conv-open", !!e.data.open && S.route === "messages");
   });
   // client statuses («Без брони», «Постоянник»…), editable in «Поля карточек»
   async function loadStatuses(force) { if (!S.statuses || force) S.statuses = (await get("/clients/statuses").catch(() => ({ items: [] }))).items || []; return S.statuses; }
   function statusTag(name, extra) { if (!name) return ""; const s = (S.statuses || []).find((x) => x.name === name); const col = s ? s.color : "#6B7280"; return `<span class="tag st" style="background:${col}22;color:${col}" ${extra || ""}>${esc(name)}</span>`; }
   function statusOptions(sel) { const names = (S.statuses || []).map((s) => s.name); if (sel && !names.includes(sel)) names.push(sel); return `<option value="">— без статуса —</option>` + names.map((n) => `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join(""); }
-  $("burger").addEventListener("click", () => document.querySelector(".side").classList.toggle("open"));
+  // phones: «Ещё» opens the menu as a sheet over the tab bar; one floating thing at a time
+  $("tab-more").addEventListener("click", (e) => { e.preventDefault(); closeSheet(); $("side").classList.toggle("open"); });
+  $("side-back").addEventListener("click", () => $("side").classList.remove("open"));
+  $("side").addEventListener("click", (e) => { if (e.target.closest("#nav a")) $("side").classList.remove("open"); });
+  function sheet(html, top) { $("side").classList.remove("open"); const s = $("sheet"); $("sheet-card").onclick = null; $("sheet-card").innerHTML = html; s.classList.toggle("top", !!top); s.classList.remove("hidden"); }
+  function closeSheet() { const s = $("sheet"); if (s.classList.contains("hidden")) return; s.classList.add("hidden"); $("sheet-card").innerHTML = ""; $("sheet-card").onclick = null; closePop(); }
+  $("sheet").addEventListener("click", (e) => { if (e.target.closest("[data-sclose]")) closeSheet(); });
   $("modal").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeModal(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").classList.contains("hidden")) closeModal(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("modal").classList.contains("hidden")) closeModal(); else if (!$("sheet").classList.contains("hidden")) closeSheet(); else { closePop(); $("side").classList.remove("open"); }
+  });
+
+  // ---- shared bits of the v117 pages ------------------------------------------
+  const aptCls = (a) => /^A/i.test(a || "") ? "A" : /^B/i.test(a || "") ? "B" : "X";
+  const PAYB = { paid: ["оплачено", "b-green"], prepaid: ["предоплата", "b-orange"], unpaid: ["не оплачено", "b-red"], unconfirmed: ["не подтверждена", "b-grey"] };
+  const payBadge = (p) => { const x = PAYB[p] || PAYB.unpaid; return `<span class="badge ${x[1]}">${x[0]}</span>`; };
+  const usd = (v) => v == null || v === "" ? "—" : (Number(v) < 0 ? "−$" : "$") + Math.round(Math.abs(Number(v))).toLocaleString("ru-RU");
+  const usd2 = (v) => v == null || v === "" ? "—" : "$" + Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+  const comma = (v) => String(v).replace(".", ",");
+  const pct = (v) => v == null ? "—" : comma(v) + "%";
+  const minsH = (v) => v == null ? "—" : v < 60 ? `${Math.round(v)} мин` : v < 1440 ? `${comma((v / 60).toFixed(1))} ч` : `${comma((v / 1440).toFixed(1))} дн`;
+  const SRC1 = (s) => s === "Booking.com" ? "B" : s === "Airbnb" ? "A" : s === "Прямое" || s === "Сайт" || s === "Прямая" ? "D" : "O";
+  // ▲ 6% / ▼ 2 п. — `good` = which direction is good («down» for response time)
+  function dl(v, unit, good) {
+    if (v == null) return "";
+    const better = good === "down" ? v < 0 : v > 0;
+    return `<span class="dl ${v === 0 ? "flat" : better ? "up" : "dn"}">${v > 0 ? "▲" : v < 0 ? "▼" : "•"} ${comma(Math.abs(v))}${unit}</span>`;
+  }
+  function spark(vals, color) {
+    const v = (vals || []).filter((x) => x != null);
+    if (v.length < 2) return "";
+    const mx = Math.max(...v), mn = Math.min(...v), W = 96, H = 34;
+    const pts = vals.map((x, i) => x == null ? null : `${(i * W / (vals.length - 1)).toFixed(1)},${(H - 4 - (mx === mn ? 0.5 : (x - mn) / (mx - mn)) * (H - 8)).toFixed(1)}`).filter(Boolean).join(" ");
+    return `<svg class="sp" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg>`;
+  }
+  const ago = (s) => {
+    if (!s) return "";
+    const m = Math.round((Date.now() - new Date(s.length > 10 ? s : s + "T12:00")) / 60000);
+    if (m < 60) return m <= 1 ? "только что" : `${m} мин назад`;
+    if (m < 1440) return `${Math.round(m / 60)} ч назад`;
+    const d = Math.round(m / 1440); return d === 1 ? "вчера" : `${d} дн. назад`;
+  };
+  // «Написать» / «Документы» from the home timeline and the chessboard: the guest's chat if we know it, else the booking card
+  async function writeTo(bid, chatId) {
+    if (chatId) { location.hash = `#messages/${chatId}`; return; }
+    try { const b = await get(`/bookings/${bid}/card`); const c = (b.chats || [])[0]; if (c) { location.hash = `#messages/${c.id}`; return; } } catch (err) { toast(err.message); return; }
+    toast("Чат гостя не найден — привяжите его в карточке брони"); openBooking(bid);
+  }
+  async function docsFor(bid) {
+    let b; try { b = await get(`/bookings/${bid}/card`); } catch (err) { toast(err.message); return; }
+    const chats = [...(b.chats || []), ...(b.chat_candidates || []).filter((c) => !(b.chats || []).some((x) => x.id === c.id)).map((c) => Object.assign({}, c, { pinned: false }))];
+    if (!chats.length) { toast("Сначала привяжите чат гостя"); openBooking(bid); return; }
+    docsToChatForm(b, chats);
+  }
 
   // ---- home -----------------------------------------------------------------
   ROUTES.home = async () => {
     const seq = S.navSeq;
-    // debts come from a separate endpoint; when it fails the stat shows «—» and the rest of the page still paints
-    const [d, debts] = await Promise.all([get("/home"), get("/debts").catch(() => null)]);
+    const d = await get("/dashboard");
     if (stale(seq)) return;
     if (d.features) S.features = Object.assign({}, S.features, d.features);
-    const open = d.stages.filter((s) => s.kind === "open");
-    const needReply = d.need_reply != null ? d.need_reply : d.unread;
-    const unpaid = d.arrivals_unpaid || [], nocontact = d.arrivals_nocontact || [], unanswered = d.unanswered || [];
-    const debtTotal = debts ? Number(debts.total || (debts.items || []).reduce((a, x) => a + (Number(x.debt) || 0), 0)) : null;
+    S.home = d;
+    const n = d.numbers || {}, a = d.attention || {}, tk = d.tasks || {}, rp = d.reply || {};
+    const admin = S.me.role === "admin";
+    const now = new Date(), hh = now.getHours();
+    const hi = hh < 5 ? "Доброй ночи" : hh < 12 ? "Доброе утро" : hh < 18 ? "Добрый день" : "Добрый вечер";
+    const first = (S.me.name || "").split(/\s+/)[0];
+    const WDF = ["Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"];
+    const line = `${WDF[now.getDay()]}, ${now.getDate()} ${MONTHS_FULL[now.getMonth()]} · сегодня ${plural(d.arrivals, "заезд", "заезда", "заездов")} и ${plural(d.departures, "выезд", "выезда", "выездов")}${a.waiting ? `, ${plural(a.waiting, "гость ждёт", "гостя ждут", "гостей ждут")} ответа` : ""}`;
+    const unpaid = a.unpaid || [];
+    const rd = rp.median != null && rp.prev != null ? Math.round(rp.median - rp.prev) : null;
+    const kpis = `<div class="kpis">
+      <a class="kpi k1" href="#bookings"><div class="ic"><svg><use href="#i-bed"/></svg></div><small>Загрузка сегодня</small><b>${n.occupancy == null ? "—" : Math.round(n.occupancy) + "%"}</b>${dl(n.occupancy_d, " п.")}<span class="sub">${n.available ? `${n.occupied} из ${n.available} кв.` : ""}</span>${spark(n.spark_occupancy, "#5B47E0")}</a>
+      ${admin ? `<a class="kpi k2" href="#analytics"><div class="ic"><svg><use href="#i-cash"/></svg></div><small>Выручка · ${esc((n.month_label || "").toLowerCase())}</small><b>${usd(n.revenue)}</b>${dl(n.revenue_d, "%")}<span class="sub">${esc(n.revenue_base || "")}</span>${spark(n.spark_revenue, "#1E9E63")}</a>`
+        : `<a class="kpi k2" href="#bookings"><div class="ic"><svg><use href="#i-cal"/></svg></div><small>Свободно сегодня</small><b>${n.free == null ? "—" : n.free}</b><span class="sub">загрузка на неделю ${pct(n.week_ahead)}</span></a>`}
+      <a class="kpi k3" href="#" data-day="1"><div class="ic"><svg><use href="#i-in"/></svg></div><small>Заезды / выезды</small><b>${d.arrivals} / ${d.departures}</b>${unpaid.length ? `<span class="dl dn">${plural(unpaid.length, "с долгом", "с долгом", "с долгом")}</span><span class="sub">${usd(a.unpaid_sum)} к получению</span>` : `<span class="dl up">${d.arrivals ? "все оплачены" : "без заездов"}</span><span class="sub">живут ${d.staying}</span>`}</a>
+      <a class="kpi k4" href="#messages"><div class="ic"><svg><use href="#i-chat"/></svg></div><small>Ответ гостям</small><b>${minsH(rp.median)}</b>${rd != null ? dl(rd, " мин", "down") : ""}<span class="sub">медиана за 7 дн.${a.waiting ? ` · ${a.waiting} ждут` : ""}</span></a>
+    </div>`;
+    // today by the hour, with a «now» line between what is done and what is ahead
+    const nowHM = `${pad(hh)}:${pad(now.getMinutes())}`;
+    let nowPut = false;
+    const evRow = (e) => {
+      const past = e.time < nowHM;
+      let html = "";
+      if (!past && !nowPut) { nowPut = true; html += `<div class="now-row"><b>${nowHM}</b><i></i></div>`; }
+      const debt = Number(e.debt) > 0 && e.pay !== "paid";
+      let col, cls, title, sub, badge = "";
+      if (e.kind === "out") {
+        col = "#A3A7BA"; cls = "out";
+        title = `Выезд · ${esc(e.apartment)} · ${esc(e.guest || "Гость")}`;
+        const gap = e.gap_min != null ? `${e.gap_min >= 60 ? Math.floor(e.gap_min / 60) + " ч" : ""}${e.gap_min % 60 ? " " + (e.gap_min % 60) + " мин" : ""}`.trim() : "";
+        sub = e.turnover ? `следующий заезд в ${esc(e.next_time || "")}${e.tight ? " — впритык" : ""} · на уборку ${gap || "—"}` : "после выезда квартира свободна";
+        badge = e.turnover ? `<span class="badge ${e.tight ? "b-orange" : "b-grey"}">уборка ${gap || "—"}</span>` : debt ? `<span class="badge b-red">долг ${usd(e.debt)}</span>` : "";
+      } else {
+        cls = debt ? "warn" : e.pay === "prepaid" ? "pre" : "in"; col = debt ? "#E0433A" : e.pay === "prepaid" ? "#2F6FEB" : "#1E9E63";
+        title = `Заезд · ${esc(e.apartment)} · ${esc(e.guest || "Гость")}`;
+        const bits = [plural(e.nights || 0, "ночь", "ночи", "ночей"), esc(e.source || "")];
+        if (e.contact === "none") bits.push("связи не было"); else if (e.contact === "incoming") bits.push("гость писал, ответа нет");
+        bits.push(e.time_set ? (e.eta_note ? esc(e.eta_note) : "") : "время приезда не известно");
+        sub = bits.filter(Boolean).join(" · ");
+        badge = debt ? `<span class="badge b-red">долг ${usd(e.debt)}</span>` : payBadge(e.pay);
+      }
+      html += `<div class="ti ${past ? "past" : ""}" style="color:${col}"><div class="t ${e.time_set ? "" : "q"}">${esc(e.time)}</div><div class="ln"><i></i></div>
+        <div class="ev ${cls}" data-bopen="${e.id}"><div><b>${title}</b><p>${sub}</p></div>${badge}</div>
+        ${e.kind === "in" ? `<div class="btns"><button class="btn sm" data-write="${e.id}" data-chat="${e.chat_id || ""}">Написать</button><button class="btn sm" data-docs="${e.id}">Документы</button></div>` : "<div></div>"}</div>`;
+      return html;
+    };
+    const events = d.events || [];
+    let tl = events.map(evRow).join("");
+    if (events.length && !nowPut) tl += `<div class="now-row"><b>${nowHM}</b><i></i></div>`;
+    // attention
+    const att = [];
+    if (unpaid.length) att.push(`<a class="at" href="#" ${unpaid.length === 1 ? `data-bopen="${unpaid[0].id}"` : `data-go="#analytics/debts"`}><div class="n b-red">${unpaid.length}</div><div><b>Долг при заезде сегодня</b><small>${usd(a.unpaid_sum)} · ${unpaid.map((x) => esc(x.apartment)).join(", ")}</small></div></a>`);
+    if (a.waiting) att.push(`<a class="at" href="#messages${a.oldest ? "/" + a.oldest.id : ""}"><div class="n b-orange">${a.waiting}</div><div><b>Гости ждут ответа</b><small>${a.oldest ? `дольше всех — ${minsH(a.oldest.wait_min)} · ${esc(a.oldest.title || "")}` : ""}</small></div></a>`);
+    if ((a.nocontact || []).length) att.push(`<a class="at" href="#" data-bopen="${a.nocontact[0].id}"><div class="n b-acc">${a.nocontact.length}</div><div><b>Заезд сегодня, связи не было</b><small>${a.nocontact.map((x) => esc(x.apartment) + " · " + esc(x.guest || "Гость")).join(", ")}</small></div></a>`);
+    if ((a.tight || []).length) att.push(`<a class="at" href="#" data-day="1"><div class="n b-blue">${a.tight.length}</div><div><b>Уборка впритык</b><small>${a.tight.map((x) => `${esc(x.apartment)} · ${x.gap_min >= 60 ? Math.floor(x.gap_min / 60) + " ч " : ""}${x.gap_min % 60 ? (x.gap_min % 60) + " мин" : ""}`).join(", ")} между гостями</small></div></a>`);
+    if (tk.overdue) att.push(`<a class="at" href="#tasks"><div class="n b-red">${tk.overdue}</div><div><b>Просроченные задачи</b><small>за последнюю неделю</small></div></a>`);
+    const attHtml = att.length ? att.join("") : `<div class="at ok">✓ Всё в порядке: долгов при заезде нет, все гости с ответом</div>`;
+    // month calendar with occupancy per day
+    const cal = n.calendar || [];
+    let calHtml = "";
+    if (cal.length) {
+      const d0 = new Date(cal[0].date + "T00:00"); const lead = (d0.getDay() + 6) % 7; const t = todayIso();
+      calHtml = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((w) => `<div class="w">${w}</div>`).join("") + "<div></div>".repeat(lead) +
+        cal.map((x) => { const day = parseInt(x.date.slice(8), 10), o = x.occupancy; const k = x.date === t ? "tod" : x.date < t ? "past" : o >= 95 ? "full" : o >= 80 ? "hi" : o != null && o < 50 ? "lo" : "";
+          return `<div class="d0 ${k}" data-cal="${x.date}" title="${o == null ? "" : `загрузка ${o}% · свободно ${x.free}`}">${day}<em>${o == null ? "" : Math.round(o) + "%"}</em></div>`; }).join("");
+    }
+    const nb = d.new_bookings || [];
+    const pushNeed = await pushNeeded();
+    if (stale(seq)) return;
     $("main").innerHTML = `
-      <div class="page-head"><h1>Главная</h1><span class="muted">${esc(dLong(d.date))}</span></div>
-      <div class="grid c5" style="margin-bottom:16px">
-        <div class="stat" onclick="location.hash='#bookings'"><b>${d.arrivals}</b><span>заездов сегодня</span></div>
-        <div class="stat" onclick="location.hash='#bookings'"><b>${d.departures}</b><span>выездов сегодня · живут ${d.staying}</span></div>
-        <div class="stat ${needReply ? "warn" : ""}" onclick="location.hash='#messages'"><b>${needReply}</b><span>ждут ответа</span></div>
-        <div class="stat ${d.overdue_tasks ? "warn" : ""}" onclick="location.hash='#tasks'"><b>${d.my_open_tasks}</b><span>моих задач на сегодня${d.overdue_tasks ? " · просрочено " + d.overdue_tasks : ""}</span></div>
-        <div class="stat ${debtTotal ? "warn" : ""}" onclick="location.hash='#revenue'" title="Брони с долгом — подробности в «Выручке»"><b>${debtTotal == null ? "—" : money(debtTotal)}</b><span>долги${debts && debts.items ? " · " + plural(debts.items.length, "бронь", "брони", "броней") : ""}</span></div>
-      </div>
-      <div class="card" style="margin-bottom:16px"><div class="card__title">Требует внимания</div>
-        ${!unpaid.length && !nocontact.length && !unanswered.length ? `<div class="ok">✓ Всё в порядке</div>` : `<div class="attn">
-          ${unpaid.length ? `<div><div class="attn__h">Заезд сегодня, не оплачено · ${unpaid.length}</div>${unpaid.map((x) => `<div class="attn__row"><a href="#" data-bopen="${x.id}"><b>${esc(x.apartment)}</b> · ${esc(x.guest || "Гость")}</a><span class="bad">долг ${money(x.debt != null ? x.debt : Math.max(0, (Number(x.amount) || 0) - (Number(x.paid) || 0)))}</span></div>`).join("")}</div>` : ""}
-          ${nocontact.length ? `<div><div class="attn__h">Заезд сегодня, связи не было · ${nocontact.length}</div>${nocontact.map((x) => `<div class="attn__row"><a href="#" data-bopen="${x.id}"><b>${esc(x.apartment)}</b> · ${esc(x.guest || "Гость")}</a><span class="muted small">открыть бронь →</span></div>`).join("")}</div>` : ""}
-          ${unanswered.length ? `<div><div class="attn__h">Ждут ответа · ${unanswered.length}${needReply > unanswered.length ? ` <a href="#messages" class="muted small">все ${needReply} →</a>` : ""}</div>${unanswered.map((c) => `<div class="attn__row"><a href="#messages/${c.id}" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(c.title || "Чат")}</b> <span class="muted small">${esc(c.channel_name || "")}${c.last_text ? " · " + esc(c.last_text) : ""}</span></a><span class="muted small" style="white-space:nowrap">${esc(dtShort(c.last_at))}${c.unread ? ` <b class="pill">${c.unread}</b>` : ""}</span></div>`).join("")}</div>` : ""}
-        </div>`}</div>
-      ${(() => { const r = d.report || { rows: [], departures: [] }; const last = (d.report_last_sent || "").split("|"); return `
-      <div class="card" style="margin-bottom:16px"><div class="card__title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>Заезды сегодня · список для горничных</span>
-        <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" id="rep-copy">Копировать</button><button class="btn sm primary" id="rep-send" ${S.features.bot === false ? `disabled title="Telegram-бот не настроен"` : ""}>Отправить в рабочий чат</button></span></div>
-        ${r.rows.length ? `<div class="rep">${r.rows.map((x, i) => `<div class="rep__row"><b class="rep__n">${i + 1}</b><button class="rep__t ${x.eta_src === "chat" ? "ok" : x.eta_src === "calendar" ? "" : "ask"}" data-eta-bk="${x.booking_id}" data-eta="${esc(x.eta)}" data-note="${esc(x.note)}" title="Нажмите, чтобы указать время">${esc(x.eta)}${x.eta_src === "default" ? " (не уточнено)" : ""}</button><span class="rep__apt"><a href="#" data-bopen="${x.booking_id}">${esc(x.apartment)}</a></span><span class="rep__g">${esc(x.guest || "Гость")}${x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : ""}${x.turnover ? ` <span class="tag">уборка после выезда в ${esc(x.departure_time)}</span>` : ""}</span></div>`).join("")}</div>` : `<div class="muted">Сегодня заездов нет</div>`}
-        ${r.departures.length ? `<div class="muted small" style="margin-top:8px">🚪 Выезды: ${r.departures.map((x) => `${esc(x.apartment)} до ${esc(x.time)}`).join(", ")}</div>` : ""}
-        <div class="muted small" style="margin-top:6px">${r.unknown ? `❓ Без подтверждённого времени: ${r.unknown}. ` : ""}Время берётся из пометки «приедет в…» в чате гостя, иначе из брони. ${last[0] === d.date ? "Сегодня отправлено в " + esc((last[1] || "").slice(11, 16)) + "." : "Утром (09:00) уходит в рабочий чат автоматически; если время меняется после отправки, сообщение в чате редактируется и приходит короткое уведомление об изменении."}${S.features.bot === false ? " <span class=\"warn\">Рабочий Telegram-бот не настроен — отправка в чат недоступна (Каналы).</span>" : ""}</div>
-        <pre id="rep-text" class="rep__text">${esc(r.text || "")}</pre></div>`; })()}
-      <div class="grid c2">
-        <div class="card"><div class="card__title">Воронка</div>
-          ${open.length ? open.map((s) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--sep)">
-            <span><i class="kcol__dot" style="background:${esc(s.color || "#999")}"></i>${esc(s.name)} <small class="muted">${esc(s.pipeline)}</small></span>
-            <span><b>${s.n}</b> ${s.amount ? `<span class="muted small">· ${money(s.amount)}</span>` : ""}</span></div>`).join("") : `<div class="muted">Сделок пока нет</div>`}
-          <div style="margin-top:10px"><a href="#deals">Открыть сделки →</a></div>
+      <div class="hello"><div><h1>${hi}${first ? ", " + esc(first) : ""}</h1><p>${line}</p></div></div>
+      ${kpis}
+      <div class="home">
+        <div>
+          ${pushNeed ? `<div class="card push-card"><div class="small">${pushNeed === "ios" ? "Уведомления о сообщениях гостей на этот iPhone: Поделиться → «На экран “Домой”», затем откройте CRM с экрана «Домой»." : "Уведомления о сообщениях гостей на это устройство выключены."}</div><div class="btns">${pushNeed === "ios" ? "" : `<button class="btn sm primary" id="push-on">Включить</button>`}<button class="btn sm" id="push-tg">Telegram</button><button class="btn sm" id="push-x" title="Скрыть на неделю">✕</button></div></div>` : ""}
+          <div class="card"><div class="ch"><h3>Быстрые действия</h3></div>
+            <div class="qa"><a href="#cash"><span><svg><use href="#i-cash"/></svg></span>Записать оплату</a><button id="qa-task"><span><svg><use href="#i-plus"/></svg></span>Новая задача</button><button id="qa-report"><span><svg><use href="#i-doc"/></svg></span>Список горничным</button><a href="#bookings"><span><svg><use href="#i-cal"/></svg></span>Шахматка</a></div></div>
+          <div class="card"><div class="ch"><h3>Сегодня по часам</h3><a href="#" data-day="1">Все брони дня</a></div>
+            ${events.length ? `<div class="tl">${tl}</div>` : `<div class="muted">Сегодня заездов и выездов нет · живут ${d.staying}</div>`}</div>
+          <div class="card"><div class="ch"><h3>Новые брони</h3><a href="#bookings">Шахматка</a></div>
+            ${nb.length ? `<div class="bl">${nb.map((b) => `<div class="br" data-bopen="${b.id}"><div class="th ${aptCls(b.apartment)}">${esc(b.apartment)}</div><div><b>${esc(b.guest || "Гость")}</b><small>${b.phone ? "+" + esc(b.phone) + " · " : ""}${esc(b.source || "")}</small></div><div><b>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}</b><small>${plural(b.nights || 0, "ночь", "ночи", "ночей")}</small></div><div><b>${usd(b.amount)}</b><small>${esc(ago(b.created))}</small></div>${payBadge(b.pay)}</div>`).join("")}</div>` : `<div class="muted">Новых броней нет</div>`}</div>
         </div>
-        <div class="card"><div class="card__title">Задачи на сегодня</div>
-          ${d.today_tasks.length ? d.today_tasks.map((t) => `<div style="padding:6px 0;border-bottom:1px solid var(--sep)">${esc(t.title)}<div class="muted small">${esc(dtShort(t.due))} · ${esc(t.assignee_name || "")}</div></div>`).join("") : `<div class="muted">На сегодня задач нет</div>`}
-          <div style="margin-top:10px"><a href="#tasks">Все задачи →</a></div>
-        </div>
-        <div class="card"><div class="card__title">Последние чаты</div>
-          ${d.recent_chats.length ? d.recent_chats.map((c) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--sep)">
-            <a href="#messages/${c.id}" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b style="color:var(--label)">${esc(c.name || c.push_name || "+" + c.phone)}</b> <span class="muted small">${esc(c.last_text || "")}</span></a>
-            ${c.unread ? `<b class="pill">${c.unread}</b>` : ""}</div>`).join("") : `<div class="muted">WhatsApp ${d.wa === "connected" ? "подключён, сообщений пока нет" : "не подключён — раздел «Каналы»"}</div>`}
-        </div>
-        <div class="card"><div class="card__title">Система</div>
-          <dl class="kv"><dt>WhatsApp</dt><dd class="${d.wa === "connected" ? "ok" : "bad"}">${d.wa === "connected" ? "подключён" : d.wa === "offline" ? "мост не запущен" : d.wa || "—"}</dd>
-          <dt>RealtyCalendar</dt><dd>${d.last_sync ? "синхронизация " + esc(dtShort(d.last_sync)) : "ещё не синхронизировано"}</dd>
-          <dt>Клиентов</dt><dd>${d.clients}</dd></dl>
-          <div style="margin-top:10px"><a href="#revenue">Выручка по каналам →</a> · <a href="#auto">Автосообщения →</a></div>
+        <div>
+          <div class="card"><div class="ch"><h3>Требует внимания</h3></div><div class="att">${attHtml}</div></div>
+          ${cal.length ? `<div class="card"><div class="ch"><h3>${esc(n.month_label || "")} ${now.getFullYear()}</h3>${admin ? `<a href="#analytics">Статистика</a>` : ""}</div><div class="cal">${calHtml}</div>
+            <div class="note" style="margin-top:8px">Загрузка по дням из шахматки. Нажмите на день — откроется шахматка с этой даты.</div></div>` : ""}
+          <div class="card"><div class="ch"><h3>Задачи</h3><a href="#tasks">Эта неделя</a></div>
+            <div class="ts"><a href="#tasks" class="b-green"><b>${tk.done || 0}</b><small>сделано</small></a><a href="#tasks" class="b-orange"><b>${tk.open || 0}</b><small>в работе</small></a><a href="#tasks" class="b-red"><b>${tk.overdue || 0}</b><small>просрочено</small></a></div>
+            ${tk.mine_today ? `<div class="note" style="margin-top:8px">Ваших на сегодня: ${tk.mine_today}</div>` : ""}</div>
+          <div class="note" style="padding:0 4px">RealtyCalendar: ${d.last_sync ? "обновлено " + esc(dtShort(d.last_sync)) : "ещё не синхронизировано"} · WhatsApp: ${d.wa === "connected" ? "на связи" : "через Wazzup / не подключён по QR"}</div>
         </div>
       </div>`;
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
-    on("rep-copy", async () => {
+    on("qa-task", () => taskForm({ title: "" }, () => navigate()));
+    on("qa-report", () => reportModal(d));
+    on("push-on", (e) => busy(e.currentTarget, async () => { await enablePush(); navigate(); }));
+    on("push-tg", () => telegramLink());
+    on("push-x", () => { try { localStorage.setItem("nh_pushbar_off", String(Date.now() + 7 * 86400000)); } catch (err) { /* ignore */ } navigate(); });
+    onMain((e) => {
+      const w = e.target.closest("[data-write]"); if (w) { e.preventDefault(); writeTo(parseInt(w.dataset.write, 10), parseInt(w.dataset.chat, 10) || 0); return; }
+      const dc = e.target.closest("[data-docs]"); if (dc) { e.preventDefault(); docsFor(parseInt(dc.dataset.docs, 10)); return; }
+      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
+      const dy = e.target.closest("[data-day]"); if (dy) { e.preventDefault(); S.cache.bk = Object.assign(S.cache.bk || {}, { view: "day", date: todayIso() }); location.hash = "#bookings"; if (S.route === "bookings") navigate(); return; }
+      const cd = e.target.closest("[data-cal]"); if (cd) { const st = S.cache.bk || {}; st.view = "chess"; st.start = cd.dataset.cal; S.cache.bk = st; location.hash = "#bookings"; return; }
+      const go = e.target.closest("[data-go]"); if (go) { e.preventDefault(); location.hash = go.dataset.go; }
+    });
+  };
+  // the morning list for the housekeepers (was a card on the old home page): times, copy, send to the work chat
+  function reportModal(d) {
+    const r = d.report || { rows: [], departures: [] }; const last = (d.report_last_sent || "").split("|");
+    modal(`<h2>Список для горничных</h2><div class="muted small" style="margin-bottom:8px">Заезды сегодня по времени. Нажмите на время, чтобы уточнить.</div>
+      ${r.rows.length ? `<div class="rep">${r.rows.map((x, i) => `<div class="rep__row"><b class="rep__n">${i + 1}</b><button class="rep__t ${x.eta_src === "chat" ? "ok" : x.eta_src === "calendar" ? "" : "ask"}" data-eta-bk="${x.booking_id}" data-eta="${esc(x.eta)}" data-note="${esc(x.note)}">${esc(x.eta)}${x.eta_src === "default" ? " (не уточнено)" : ""}</button><span class="rep__apt"><b>${esc(x.apartment)}</b></span><span class="rep__g">${esc(x.guest || "Гость")}${x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : ""}${x.turnover ? ` <span class="tag">уборка после выезда в ${esc(x.departure_time)}</span>` : ""}</span></div>`).join("")}</div>` : `<div class="muted">Сегодня заездов нет</div>`}
+      ${r.departures.length ? `<div class="muted small" style="margin-top:8px">🚪 Выезды: ${r.departures.map((x) => `${esc(x.apartment)} до ${esc(x.time)}`).join(", ")}</div>` : ""}
+      <div class="muted small" style="margin-top:6px">${last[0] === d.date ? "Сегодня отправлено в " + esc((last[1] || "").slice(11, 16)) + ". " : "Утром уходит в рабочий чат автоматически. "}Если время меняется после отправки, сообщение в чате редактируется.</div>
+      <pre id="rep-text" class="rep__text">${esc(r.text || "")}</pre>
+      <div class="row-actions"><button class="btn" id="rep-copy">Копировать</button><button class="btn primary" id="rep-send" ${S.features.bot === false ? `disabled title="Telegram-бот не настроен"` : ""}>Отправить в рабочий чат</button></div>`, true);
+    $("rep-copy").addEventListener("click", async () => {
       const text = $("rep-text").textContent;
       try { await navigator.clipboard.writeText(text); toast("Скопировано — вставьте в WhatsApp-группу"); }
-      catch (e) { try { const rg = document.createRange(); rg.selectNodeContents($("rep-text")); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch (e2) { /* ignore */ } toast("Выделено — нажмите Ctrl+C"); }
+      catch (e) { try { const rg = document.createRange(); rg.selectNodeContents($("rep-text")); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch (e2) { /* ignore */ } toast("Выделено — скопируйте"); }
     });
-    on("rep-send", (e) => busy(e.currentTarget, async () => { const r = await post("/report/arrivals/send", { date: d.date }); toast(`Отправлено в ${r.chats} чат(а)`); navigate(); }));
-    $("main").querySelectorAll("[data-eta-bk]").forEach((btn) => btn.addEventListener("click", () => etaModal(parseInt(btn.dataset.etaBk, 10), btn.dataset.eta, btn.dataset.note)));
-    onMain((e) => { const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); } });
-  };
+    $("rep-send").addEventListener("click", (e) => busy(e.currentTarget, async () => { const res = await post("/report/arrivals/send", { date: d.date }); toast(`Отправлено в ${res.chats} чат(а)`); closeModal(); }));
+    $("modal-card").querySelectorAll("[data-eta-bk]").forEach((btn) => btn.addEventListener("click", () => etaModal(parseInt(btn.dataset.etaBk, 10), btn.dataset.eta, btn.dataset.note)));
+  }
 
   // ---- messages (embedded inbox) ----------------------------------------
   // the chats iframe is created once and kept alive (no reload, no lost
@@ -269,7 +400,7 @@
       inboxFrame.className = "inbox-frame";
       inboxFrame.title = "Чаты";
       inboxFrame.src = "/inbox/?v=" + (window.NH_VERSION || "0") + "&embed=1" + (chatId ? "#chat=" + chatId : "");
-      document.getElementById("app").appendChild(inboxFrame);
+      $("col").appendChild(inboxFrame);
     } else if (chatId) {
       try { inboxFrame.contentWindow.postMessage({ nh: "open", chat: parseInt(chatId, 10) }, location.origin); } catch (e) { /* ignore */ }
     }
@@ -286,7 +417,7 @@
       cashFrame.className = "inbox-frame";
       cashFrame.title = "Оплаты";
       cashFrame.src = "/cash/?v=" + (window.NH_VERSION || "0") + "&embed=1" + (sub ? "#" + sub : "");
-      document.getElementById("app").appendChild(cashFrame);
+      $("col").appendChild(cashFrame);
     }
     $("main").innerHTML = "";
     $("main").classList.add("hidden");
@@ -627,84 +758,71 @@
     }));
   }
 
-  // ---- bookings ---------------------------------------------------------------
+  // ---- bookings: chessboard (default) and the day list ---------------------------------
+  const addDays = (s, n) => { const d = new Date(s + "T00:00"); d.setDate(d.getDate() + n); return iso(d); };
+  const dayDiff = (a, b) => Math.round((new Date(b + "T00:00") - new Date(a + "T00:00")) / 86400000);
   ROUTES.bookings = async (id) => {
     if (id) setTimeout(() => openBooking(parseInt(id, 10)), 50);
     const seq = S.navSeq;
-    const st = S.cache.bk || { view: "day", date: todayIso(), start: todayIso() };
+    const phone = window.innerWidth <= 760;
+    const st = S.cache.bk || {};
+    st.view = st.view || "chess"; st.date = st.date || todayIso();
+    st.span = st.span || (phone ? 7 : 14); st.flt = st.flt || "";
+    st.start = st.start || addDays(todayIso(), st.span === 7 ? -1 : -2);
     S.cache.bk = st;
-    const head = `<div class="page-head"><h1>Брони</h1></div><div class="page-sub">Из RealtyCalendar. Создавать и менять брони — в RealtyCalendar, CRM обновится сама.</div>
-      <div class="toolbar"><div class="seg"><button data-view="day" class="${st.view === "day" ? "is-on" : ""}">День</button><button data-view="chess" class="${st.view === "chess" ? "is-on" : ""}">Шахматка</button></div>
-        <button class="btn" data-step="-4" title="${st.view === "day" ? "На неделю назад" : "На месяц назад"}">«</button><button class="btn" data-step="-1">←</button><input class="field" type="date" id="bk-date" value="${st.view === "day" ? st.date : st.start}" style="width:auto" /><button class="btn" data-step="1">→</button><button class="btn" data-step="4" title="${st.view === "day" ? "На неделю вперёд" : "На месяц вперёд"}">»</button><button class="btn link" id="bk-today">Сегодня</button>
-        <span style="flex:1"></span><button class="btn sm" id="bk-sync">Обновить из RC</button></div>`;
-    const PAY = { paid: ["Оплачено", "green"], prepaid: ["Предоплата", "orange"], unpaid: ["Не оплачено", "red"], unconfirmed: ["Не подтверждена", ""] };
-    const CONTACT = { contacted: ["✓ связь есть", "green"], incoming: ["✉ гость писал, без ответа", "orange"], none: ["○ связи не было", "red"] };
-    const payTag = (b) => { const p = PAY[b.pay] || PAY.unpaid; const part = b.pay === "prepaid" && Number(b.amount) ? ` ${money(b.paid)} из ${money(b.amount)}` : ""; return `<span class="tag ${p[1]}">${p[0]}${part}</span>`; };
-    const contactTag = (b) => { const c = CONTACT[b.contact] || CONTACT.none; return `<span class="tag ${c[1]}" style="font-weight:500">${c[0]}</span>`; };
-    const taskTag = (b) => { const t = b.tasks; if (!t) return `<span class="tag" style="font-weight:500">☐ без задач</span>`; const total = t.open + t.done; return `<span class="tag ${t.overdue ? "red" : t.open ? "blue" : "green"}" style="font-weight:500" title="Задачи по брони">${t.open ? "☐" : "☑"} ${t.done}/${total}${t.overdue ? " · просрочено " + t.overdue : ""}</span>`; };
-    const timeBadge = (b, kind) => { const t = kind === "in" ? b.arrival_time : b.departure_time; return `<button class="bk__time ${t ? "" : "unset"}" data-time="${b.id}" data-kind="${kind}" title="${t ? "Изменить время" : "Время не указано — нажмите, чтобы задать (уйдёт в календарь)"}">${kind === "in" ? "⏰ заезд" : "⏰ выезд"} ${esc((t || (kind === "in" ? S.times[0] : S.times[1])).slice(0, 5))}${t ? "" : "?"}</button>`; };
-    const bkCard = (b, kind) => `<div class="bk pay-${esc(b.pay || "unpaid")} contact-${esc(b.contact || "none")}"><div class="bk__top"><span class="bk__apt">${esc(b.apartment)}</span>${kind ? timeBadge(b, kind) : ""}<span class="bk__amt">${money(b.amount)}</span></div>
-      <div class="bk__sub">${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))} · ${plural(b.nights || nights(b.checkin, b.checkout) || 0, "ночь", "ночи", "ночей")}${b.arrival_time || b.departure_time ? ` · ${esc(b.arrival_time || "")}${b.arrival_time && b.departure_time ? "/" : ""}${esc(b.departure_time || "")}` : ""}</div>
-      <div class="bk__guest">${b.client_id ? `<a href="#clients/${b.client_id}">${esc(b.guest || "Гость")}</a>` : `<b>${esc(b.guest || "Гость")}</b>`}${b.phone ? ` · +${esc(b.phone)}` : ""} <span class="muted small">· ${esc(b.source)}</span></div>
-      <div class="bk__tags">${payTag(b)}${Number(b.debt) > 0 ? `<span class="tag red">долг ${money(b.debt)}</span>` : ""}${contactTag(b)}${taskTag(b)}</div>
-      ${b.notes ? `<div class="bk__notes">${esc(b.notes)}</div>` : ""}
-      <div class="bk__links"><a href="#" data-bopen="${b.id}">Открыть бронь</a><a href="#" data-bdeal="${b.id}">${b.deal_id ? "Сделка" : "+ Сделка"}</a></div></div>`;
+    const tools = (blocks) => `<div class="cz-tools">
+        <div class="seg"><button data-view="chess" class="${st.view === "chess" ? "is-on" : ""}">Шахматка</button><button data-view="day" class="${st.view === "day" ? "is-on" : ""}">День</button></div>
+        ${st.view === "chess" ? `<div class="seg">${[[7, "Неделя"], [14, "2 нед."], [30, "Месяц"]].map(([n, t]) => `<button data-span="${n}" class="${st.span === n ? "is-on" : ""}">${t}</button>`).join("")}</div>
+          ${blocks.length > 1 ? `<div class="seg"><button data-flt="" class="${!st.flt ? "is-on" : ""}">Все</button>${blocks.map((b) => `<button data-flt="${esc(b)}" class="${st.flt === b ? "is-on" : ""}">Блок ${esc(b)}</button>`).join("")}</div>` : ""}`
+          : `<input class="field" type="date" id="bk-date" value="${st.date}" style="width:auto" />`}
+        <span style="display:inline-flex;gap:6px"><button class="btn" data-step="-1" aria-label="Назад">‹</button><button class="btn" id="bk-today">Сегодня</button><button class="btn" data-step="1" aria-label="Вперёд">›</button></span>
+        <button class="btn dark sm" id="bk-sync" title="Обновить брони из RealtyCalendar">↻ RC</button></div>`;
     let dayData = { arrivals: [], departures: [] };
     if (st.view === "day") {
       const d = await get(`/bookings/day?date=${st.date}`);
       if (stale(seq)) return;
       dayData = d;
+      const PAY = { paid: ["Оплачено", "green"], prepaid: ["Предоплата", "orange"], unpaid: ["Не оплачено", "red"], unconfirmed: ["Не подтверждена", ""] };
+      const CONTACT = { contacted: ["✓ связь есть", "green"], incoming: ["✉ гость писал, без ответа", "orange"], none: ["○ связи не было", "red"] };
+      const payTag = (b) => { const p = PAY[b.pay] || PAY.unpaid; const part = b.pay === "prepaid" && Number(b.amount) ? ` ${money(b.paid)} из ${money(b.amount)}` : ""; return `<span class="tag ${p[1]}">${p[0]}${part}</span>`; };
+      const contactTag = (b) => { const c = CONTACT[b.contact] || CONTACT.none; return `<span class="tag ${c[1]}" style="font-weight:500">${c[0]}</span>`; };
+      const taskTag = (b) => { const t = b.tasks; if (!t) return `<span class="tag" style="font-weight:500">☐ без задач</span>`; const total = t.open + t.done; return `<span class="tag ${t.overdue ? "red" : t.open ? "blue" : "green"}" style="font-weight:500" title="Задачи по брони">${t.open ? "☐" : "☑"} ${t.done}/${total}${t.overdue ? " · просрочено " + t.overdue : ""}</span>`; };
+      const timeBadge = (b, kind) => { const t = kind === "in" ? b.arrival_time : b.departure_time; return `<button class="bk__time ${t ? "" : "unset"}" data-time="${b.id}" data-kind="${kind}" title="${t ? "Изменить время" : "Время не указано — нажмите, чтобы задать (уйдёт в календарь)"}">${kind === "in" ? "⏰ заезд" : "⏰ выезд"} ${esc((t || (kind === "in" ? S.times[0] : S.times[1])).slice(0, 5))}${t ? "" : "?"}</button>`; };
+      const bkCard = (b, kind) => `<div class="bk pay-${esc(b.pay || "unpaid")} contact-${esc(b.contact || "none")}"><div class="bk__top"><span class="bk__apt">${esc(b.apartment)}</span>${kind ? timeBadge(b, kind) : ""}<span class="bk__amt">${money(b.amount)}</span></div>
+        <div class="bk__sub">${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))} · ${plural(b.nights || nights(b.checkin, b.checkout) || 0, "ночь", "ночи", "ночей")}</div>
+        <div class="bk__guest">${b.client_id ? `<a href="#clients/${b.client_id}">${esc(b.guest || "Гость")}</a>` : `<b>${esc(b.guest || "Гость")}</b>`}${b.phone ? ` · +${esc(b.phone)}` : ""} <span class="muted small">· ${esc(b.source)}</span></div>
+        <div class="bk__tags">${payTag(b)}${Number(b.debt) > 0 ? `<span class="tag red">долг ${money(b.debt)}</span>` : ""}${contactTag(b)}${taskTag(b)}</div>
+        ${b.notes ? `<div class="bk__notes">${esc(b.notes)}</div>` : ""}
+        <div class="bk__links"><a href="#" data-bopen="${b.id}">Открыть бронь</a><a href="#" data-write="${b.id}" data-chat="${b.chat_id || ""}">Написать</a><a href="#" data-bdeal="${b.id}">${b.deal_id ? "Сделка" : "+ Сделка"}</a></div></div>`;
       const planHtml = d.plan && d.plan.length ? `<div class="card plan"><div class="card__title">План подготовки · что готовить первым</div>
         <div class="muted small" style="margin:-4px 0 8px">По времени заезда. Жёлтым — в квартире сегодня ещё выезд, уборка между гостями; красным — меньше 3 часов на уборку.</div>
         ${d.plan.map((p, i) => `<div class="plan__row ${p.turnover ? (p.tight ? "tight" : "turn") : ""}"><b class="plan__n">${i + 1}</b><b class="plan__t">${esc(p.arrival_time)}${p.time_set ? "" : "?"}</b><span class="plan__apt"><a href="#" data-bopen="${p.booking_id}">${esc(p.apartment)}</a></span><span class="muted small">${esc(p.guest || "Гость")} · ${plural(p.nights || 0, "ночь", "ночи", "ночей")}</span><span class="plan__note">${p.turnover ? `выезд в ${esc(p.departure_time)} → ${p.gap_min >= 60 ? Math.floor(p.gap_min / 60) + " ч " : ""}${p.gap_min % 60 ? (p.gap_min % 60) + " мин" : ""} на уборку` : "квартира свободна с ночи"}</span></div>`).join("")}</div>` : "";
-      $("main").innerHTML = head + `<div class="muted" style="margin:-8px 0 14px">${esc(dLong(st.date))} · живут ${d.staying.length}</div>${planHtml}<div class="bk-cols">
-        <div class="card"><div class="card__title">Заезды · ${d.arrivals.length} <span class="muted small" style="font-weight:400">· по времени заезда</span></div>${d.arrivals.map((b) => bkCard(b, "in")).join("") || `<div class="muted">Нет заездов</div>`}</div>
-        <div class="card"><div class="card__title">Выезды · ${d.departures.length} <span class="muted small" style="font-weight:400">· по времени выезда</span></div>${d.departures.map((b) => bkCard(b, "out")).join("") || `<div class="muted">Нет выездов</div>`}</div></div>`;
+      $("main").innerHTML = `<div class="cz-head"><div><h1>Брони дня</h1><p>${esc(dLong(st.date))} · живут ${d.staying.length}</p></div>${tools([])}</div>${planHtml}<div class="bk-cols" style="margin-top:16px">
+        <div class="card"><div class="card__title">Заезды · ${d.arrivals.length}</div>${d.arrivals.map((b) => bkCard(b, "in")).join("") || `<div class="muted">Нет заездов</div>`}</div>
+        <div class="card"><div class="card__title">Выезды · ${d.departures.length}</div>${d.departures.map((b) => bkCard(b, "out")).join("") || `<div class="muted">Нет выездов</div>`}</div></div>`;
     } else {
-      const g = await get(`/bookings/grid?start=${st.start}&days=30`);
+      const g = await get(`/bookings/grid?start=${st.start}&days=${st.span}`);
       if (stale(seq)) return;
-      const d0 = new Date(st.start + "T00:00");
-      const days = []; for (let i = 0; i < g.days; i++) { const d = new Date(d0); d.setDate(d0.getDate() + i); days.push(d); }
-      const today = todayIso();
-      const byApt = {}; g.bookings.forEach((b) => (byApt[b.apartment] = byApt[b.apartment] || []).push(b));
-      const apts = g.apartments.slice(); Object.keys(byApt).forEach((a) => { if (!apts.includes(a)) apts.push(a); });
-      const src = (b) => b.source === "Airbnb" ? "airbnb" : b.source === "Booking.com" ? "booking" : "direct";
-      const rows = apts.map((a) => {
-        const cells = days.map((d, i) => {
-          const di = iso(d);
-          const b = (byApt[a] || []).find((x) => x.checkin === di && x.checkout > di) || (i === 0 ? (byApt[a] || []).find((x) => x.checkin < di && x.checkout > di) : null);
-          let bar = "";
-          if (b) {
-            const startIdx = Math.max(0, Math.round((new Date(b.checkin + "T00:00") - d0) / 86400000));
-            const endIdx = Math.min(g.days, Math.round((new Date(b.checkout + "T00:00") - d0) / 86400000));
-            const span = Math.max(1, endIdx - startIdx) - (startIdx === i ? 0 : 0);
-            const w = `calc(${span * 100}% - 4px)`;
-            const left = startIdx === i ? "50%" : "2px";
-            bar = `<span class="bar pay-${esc(b.pay || "unpaid")} contact-${esc(b.contact || "none")}" style="left:${left};width:${w}" data-bk="${b.id}" title="${esc(b.guest || "")} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))} · ${money(b.amount)} · ${esc(b.source)} · ${(PAY[b.pay] || PAY.unpaid)[0]} · ${(CONTACT[b.contact] || CONTACT.none)[0]}${b.tasks ? ` · задачи ${b.tasks.done}/${b.tasks.open + b.tasks.done}${b.tasks.overdue ? " (просрочено " + b.tasks.overdue + ")" : ""}` : " · задач нет"}">${b.contact === "none" ? "○ " : b.contact === "incoming" ? "✉ " : ""}${b.tasks && b.tasks.overdue ? "⚠ " : ""}${esc(b.guest || "Гость")}</span>`;
-          }
-          return `<td class="${d.getDay() % 6 === 0 ? "we" : ""} ${di === today ? "today" : ""}">${bar}</td>`;
-        }).join("");
-        return `<tr><td class="apt">${esc(a)}</td>${cells}</tr>`;
-      }).join("");
-      $("main").innerHTML = head + `<div class="chess"><table><thead><tr><th class="apt">Объект</th>${days.map((d) => `<th class="${d.getDay() % 6 === 0 ? "we" : ""} ${iso(d) === today ? "today" : ""}">${d.getDate()}<br><small>${WD[d.getDay()]}</small></th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
-        <div class="muted small" style="margin-top:8px">Цвет — оплата как в календаре: <span class="tag" style="background:#22C55E;color:#fff">оплачено</span> <span class="tag" style="background:#F59E0B;color:#fff">предоплата</span> <span class="tag" style="background:#EF4444;color:#fff">не оплачено</span> <span class="tag" style="background:#9CA3AF;color:#fff">не подтверждена</span> · Связь с гостем: сплошная — писали ему, <b>✉ пунктир</b> — гость писал, без ответа, <b>○ бледная</b> — связи не было. Источник — в подсказке при наведении.</div>`;
-      $("main").querySelector(".chess").addEventListener("click", (e) => {
-        const bar = e.target.closest("[data-bk]");
-        if (!bar) return;
-        openBooking(parseInt(bar.dataset.bk, 10));
-      });
+      S.grid = g;
+      renderChess(g, st, tools);
     }
     onMain(async (e) => {
       const v = e.target.closest("[data-view]"); if (v) { st.view = v.dataset.view; navigate(); return; }
+      const sp = e.target.closest("[data-span]"); if (sp) { st.span = parseInt(sp.dataset.span, 10); st.start = addDays(todayIso(), st.span === 7 ? -1 : -2); navigate(); return; }
+      const fl = e.target.closest("[data-flt]"); if (fl) { st.flt = fl.dataset.flt; renderChess(S.grid, st, tools); return; }
       const s = e.target.closest("[data-step]");
-      if (s) { const k = st.view === "day" ? "date" : "start"; const d = new Date(st[k] + "T00:00"); const n = parseInt(s.dataset.step, 10); d.setDate(d.getDate() + (Math.abs(n) === 4 ? Math.sign(n) * (st.view === "day" ? 7 : 28) : n * (st.view === "day" ? 1 : 7))); st[k] = iso(d); navigate(); return; }
-      if (e.target.id === "bk-today") { st.date = st.start = todayIso(); navigate(); return; }
+      if (s) { const n = parseInt(s.dataset.step, 10); if (st.view === "day") st.date = addDays(st.date, n); else st.start = addDays(st.start, n * (st.span >= 30 ? 14 : 7)); navigate(); return; }
+      if (e.target.id === "bk-today") { st.date = todayIso(); st.start = addDays(todayIso(), st.span === 7 ? -1 : -2); navigate(); return; }
       if (e.target.id === "bk-sync") { busy(e.target, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }); return; }
+      const w = e.target.closest("[data-write]"); if (w) { e.preventDefault(); writeTo(parseInt(w.dataset.write, 10), parseInt(w.dataset.chat, 10) || 0); return; }
+      const dc = e.target.closest("[data-docs]"); if (dc) { e.preventDefault(); docsFor(parseInt(dc.dataset.docs, 10)); return; }
       const bd = e.target.closest("[data-bdeal]"); if (bd) { e.preventDefault(); try { await loadPipelines(); const d = await post(`/bookings/${bd.dataset.bdeal}/deal`); openDeal(d.id); } catch (err) { toast(err.message); } return; }
       const tm = e.target.closest("[data-time]"); if (tm) { e.preventDefault(); quickTime(parseInt(tm.dataset.time, 10), tm.dataset.kind); return; }
-      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); }
+      const bar = e.target.closest("[data-bar]"); if (bar) { e.preventDefault(); chessPop(parseInt(bar.dataset.bar, 10), bar); return; }
+      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); closePop(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
+      if (!e.target.closest(".pop")) closePop();
     });
-    $("bk-date").addEventListener("change", (e) => { if (e.target.value) { st[st.view === "day" ? "date" : "start"] = e.target.value; navigate(); } });
+    const bdEl = $("bk-date"); if (bdEl) bdEl.addEventListener("change", (e) => { if (e.target.value) { st.date = e.target.value; navigate(); } });
     // quick arrival / departure time → RealtyCalendar
     function quickTime(bid, kind) {
       const b = (dayData.arrivals.concat(dayData.departures)).find((x) => x.id === bid) || {};
@@ -716,6 +834,105 @@
       $("qt-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { await patch(`/bookings/${bid}`, { [kind === "in" ? "arrival_time" : "departure_time"]: val("qt-time") }); toast("Время обновлено"); closeModal(); navigate(); }));
     }
   };
+
+  function renderChess(g, st, tools) {
+    const phone = window.innerWidth <= 760;
+    const today = todayIso(), now = new Date();
+    const nowFrac = (now.getHours() * 60 + now.getMinutes()) / 1440;
+    const byApt = {}; g.bookings.forEach((b) => (byApt[b.apartment] = byApt[b.apartment] || []).push(b));
+    Object.values(byApt).forEach((l) => l.sort((p, q) => p.checkin < q.checkin ? -1 : 1));
+    let apts = g.apartments.slice(); Object.keys(byApt).forEach((a) => { if (!apts.includes(a)) apts.push(a); });
+    const blocks = [...new Set(apts.map((a) => (/^([A-ZА-Я])[-\s]?\d/i.exec(a) || [])[1]).filter(Boolean).map((x) => x.toUpperCase()))].sort();
+    if (st.flt) apts = apts.filter((a) => a.toUpperCase().startsWith(st.flt));
+    const days = []; for (let i = 0; i < g.days; i++) days.push(addDays(g.start, i));
+    const depMin = (() => { const [h, m] = (S.times[1] || "11:00").split(":").map(Number); return h * 60 + m; })();
+    const liveNow = (b) => b.checkin <= today && (b.checkout > today || (b.checkout === today && now.getHours() * 60 + now.getMinutes() < depMin));
+    const stayingTonight = (a) => (byApt[a] || []).some((b) => b.checkin <= today && b.checkout > today);
+    // the banner: free tonight, one-night windows ahead (hard to sell), tight turnovers today
+    const freeToday = apts.filter((a) => !stayingTonight(a));
+    const oneNight = [];
+    apts.forEach((a) => { const l = byApt[a] || []; for (let i = 0; i + 1 < l.length; i++) { const gap = dayDiff(l[i].checkout, l[i + 1].checkin); if (gap === 1 && l[i].checkout >= today) oneNight.push(`${a} ${dShort(l[i].checkout)}`); } });
+    const tight = apts.filter((a) => { const l = byApt[a] || []; const out = l.find((b) => b.checkout === today), inn = l.find((b) => b.checkin === today); if (!out || !inn) return false;
+      const t1 = (out.departure_time || S.times[1]).slice(0, 5), t2 = (inn.arrival_time || S.times[0]).slice(0, 5); const m = (s) => parseInt(s, 10) * 60 + parseInt(s.slice(3), 10); return m(t2) - m(t1) < 240; });
+    const cnt = apts.length;
+    const sub = `${esc(dShort(days[0]))} – ${esc(dShort(days[days.length - 1]))} · свободно сегодня ${freeToday.length} из ${cnt}`;
+    const banner = `<div class="banner"><span>${freeToday.length ? "✓" : "●"}</span><span>${freeToday.length ? `<b>Свободно сегодня: ${freeToday.map(esc).join(", ")}</b>` : `<b>Сегодня всё занято</b>`}${oneNight.length ? ` · окна в 1 ночь, которые трудно продать: <b>${oneNight.slice(0, 6).map(esc).join(", ")}</b>${oneNight.length > 6 ? ` и ещё ${oneNight.length - 6}` : ""}` : ""}${tight.length ? ` · уборка впритык (меньше 4 ч): <b>${tight.map(esc).join(", ")}</b>` : ""}</span></div>`;
+    const labW = phone ? 62 : 190, cellMin = phone ? 46 : (g.days > 20 ? 40 : 56);
+    const cols = `${labW}px repeat(${g.days}, minmax(${cellMin}px, 1fr))`;
+    const WDU = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+    let h = `<div class="cz-row hd" style="grid-template-columns:${cols}"><div class="cz-ap">${phone ? "" : "Квартира"}</div>${days.map((di) => { const d = new Date(di + "T00:00"); return `<div class="${di === today ? "tdy" : ""} ${d.getDay() === 1 ? "mon" : ""}"><b>${d.getDate()}</b>${WDU[d.getDay()]}</div>`; }).join("")}</div>`;
+    apts.forEach((a) => {
+      const l = byApt[a] || [];
+      const cur = l.find(liveNow);
+      const stTxt = cur ? (cur.checkin === today ? "заезд сегодня" : cur.checkout === today ? "выезд сегодня" : cur.checkout === addDays(today, 1) ? "выезд завтра" : "занята") : (l.find((b) => b.checkin === today) ? "заезд сегодня" : "свободна");
+      h += `<div class="cz-row" style="grid-template-columns:${cols}" data-apt="${esc(a)}"><div class="cz-ap"><div class="th ${aptCls(a)}">${esc(phone ? a : a.replace(/^[A-ZА-Я]-?/i, ""))}</div><div><b>${esc(a)}</b><small class="${stTxt === "свободна" ? "free" : ""}">${stTxt}</small></div></div>${days.map((di) => { const d = new Date(di + "T00:00"); return `<div class="cz-c ${d.getDay() % 6 === 0 ? "we" : ""} ${di === today ? "tdy" : ""}"></div>`; }).join("")}</div>`;
+    });
+    $("main").innerHTML = `<div class="cz-head"><div><h1>Шахматка</h1><p>${sub}</p></div>${tools(blocks)}</div>${banner}
+      <div class="cz" id="cz"><div class="cz-in" id="cz-in">${h}</div></div>
+      <div class="legend"><span><i style="background:#16162A"></i>живёт сейчас</span><span><i style="border:1.5px solid #D7DAE6"></i>оплачено</span><span><i style="border:1.5px solid #F0C98E"></i>предоплата</span><span><i style="background:#FDECEA;border:1.5px dashed #E0433A"></i>не оплачено</span><span><i style="background:#F1F2F6"></i>выехал</span><span>цифра между бронями — свободные ночи</span></div>`;
+    // bars: check-in and check-out at the middle of their day cells, measured from the painted grid
+    const inner = $("cz-in"), rows = inner.querySelectorAll(".cz-row:not(.hd)");
+    if (!rows.length) { inner.insertAdjacentHTML("beforeend", `<div class="empty">Квартир нет</div>`); return; }
+    const c0 = rows[0].children[1], W = c0.getBoundingClientRect().width, X0 = c0.offsetLeft, XN = X0 + W * g.days;
+    rows.forEach((row) => {
+      const l = byApt[row.dataset.apt] || [];
+      l.forEach((b, k) => {
+        let x1 = X0 + (dayDiff(g.start, b.checkin) + 0.5) * W, x2 = X0 + (dayDiff(g.start, b.checkout) + 0.5) * W;
+        if (x2 > X0 && x1 < XN) {
+          x1 = Math.max(x1, X0 + 1); x2 = Math.min(x2, XN - 1);
+          const live = liveNow(b), past = !live && b.checkout <= today;
+          const cls = live ? "live" + (Number(b.debt) > 0 && b.pay !== "paid" ? " debt" : "") : past ? "past" : (b.pay || "unpaid");
+          const wpx = x2 - x1 - 4, n = b.nights || dayDiff(b.checkin, b.checkout);
+          row.insertAdjacentHTML("beforeend", `<div class="cz-b ${cls}" style="left:${x1 + 2}px;width:${Math.max(6, wpx)}px" data-bar="${b.id}" title="${esc(b.guest || "Гость")} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))}"><b>${esc(b.guest || "Гость")}</b>${wpx > 84 ? `<small>${new Date(b.checkin + "T00:00").getDate()}–${esc(dShort(b.checkout))} · ${n} н</small>` : ""}${wpx > 56 ? `<i class="src s-${SRC1(b.source)}">${SRC1(b.source)}</i>` : ""}</div>`);
+        }
+        const nx = l[k + 1];
+        if (nx && nx.checkin > b.checkout) {
+          const gap = dayDiff(b.checkout, nx.checkin), gx = X0 + (dayDiff(g.start, b.checkout) + gap / 2 + 0.5) * W;
+          if (gx > X0 + 8 && gx < XN - 8) row.insertAdjacentHTML("beforeend", `<div class="cz-gap ${gap === 1 && b.checkout >= today ? "warn" : ""}" style="left:${gx}px">${gap} н</div>`);
+        }
+      });
+    });
+    const ti = dayDiff(g.start, today);
+    if (ti >= 0 && ti < g.days) {
+      inner.insertAdjacentHTML("beforeend", `<div class="cz-now" style="left:${X0 + (ti + nowFrac) * W}px;top:0"><span>${pad(now.getHours())}:${pad(now.getMinutes())}</span></div>`);
+      // open on today: scroll the board so today sits near the left edge on a phone
+      if (phone) $("cz").scrollLeft = Math.max(0, (ti - 1) * W);
+    }
+  }
+  function closePop() { const p = document.querySelector(".pop"); if (p) p.remove(); document.querySelectorAll(".cz-b.sel").forEach((x) => x.classList.remove("sel")); }
+  // one tap on a bar: the short card (desktop: a popover next to the bar; phone: a bottom sheet)
+  function chessPop(bid, bar) {
+    const b = ((S.grid || {}).bookings || []).find((x) => x.id === bid); if (!b) return;
+    closePop(); bar.classList.add("sel");
+    const CONTACT = { contacted: "связь есть", incoming: "гость писал, ответа нет", none: "связи не было" };
+    const n = b.nights || dayDiff(b.checkin, b.checkout);
+    const debt = Number(b.debt) > 0 && b.pay !== "paid";
+    const html = `<div class="hd"><div class="th ${aptCls(b.apartment)}" style="width:56px;height:36px">${esc(b.apartment)}</div><div><b>${esc(b.guest || "Гость")}</b><small>${esc(b.source || "")} · № ${b.id}</small></div>${payBadge(b.pay)}</div>
+      <dl class="pkv"><dt>Даты</dt><dd>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))} · ${plural(n, "ночь", "ночи", "ночей")}</dd>
+        <dt>Сумма</dt><dd>${usd2(b.amount)}${Number(b.paid) > 0 && b.pay !== "paid" ? ` · оплачено ${usd2(b.paid)}` : ""}</dd>
+        ${debt ? `<dt>Долг</dt><dd class="bad">${usd2(b.debt)}</dd>` : ""}
+        <dt>Заезд / выезд</dt><dd>${esc((b.arrival_time || S.times[0]).slice(0, 5))}${b.arrival_time ? "" : "?"} / ${esc((b.departure_time || S.times[1]).slice(0, 5))}${b.departure_time ? "" : "?"}</dd>
+        ${b.phone ? `<dt>Телефон</dt><dd>+${esc(b.phone)}</dd>` : ""}
+        <dt>Чат</dt><dd>${CONTACT[b.contact] || "—"}</dd>
+        ${b.notes ? `<dt>Заметка</dt><dd class="muted">${esc(b.notes.length > 120 ? b.notes.slice(0, 120) + "…" : b.notes)}</dd>` : ""}</dl>
+      <div class="btns"><button class="btn dark" data-bopen="${b.id}">Открыть бронь</button><button class="btn" data-write="${b.id}" data-chat="${b.chat_id || ""}">Написать</button><button class="btn" data-docs="${b.id}">📄 Документы</button></div>`;
+    if (window.innerWidth <= 760) {
+      sheet(`<div class="bsheet">${html}</div>`);
+      $("sheet-card").onclick = (e) => {
+        const w = e.target.closest("[data-write]"); if (w) { closeSheet(); writeTo(bid, parseInt(w.dataset.chat, 10) || 0); return; }
+        const dc = e.target.closest("[data-docs]"); if (dc) { closeSheet(); docsFor(bid); return; }
+        if (e.target.closest("[data-bopen]")) { closeSheet(); openBooking(bid); }
+      };
+      return;
+    }
+    const inner = $("cz-in"), cz = $("cz");
+    const left = Math.min(Math.max(bar.offsetLeft, cz.scrollLeft + 8), cz.scrollLeft + cz.clientWidth - 320);
+    const row = bar.parentElement; let top = row.offsetTop + row.offsetHeight + 4;
+    inner.insertAdjacentHTML("beforeend", `<div class="pop" style="left:${left}px;top:${top}px">${html}</div>`);
+    const pop = inner.querySelector(".pop");
+    // near the bottom of the board: open upwards
+    if (top + pop.offsetHeight > cz.scrollTop + cz.clientHeight && row.offsetTop - pop.offsetHeight - 4 > cz.scrollTop) pop.style.top = (row.offsetTop - pop.offsetHeight - 4) + "px";
+  }
 
   // ---- channels ---------------------------------------------------------------
   let chTimer = null;
@@ -832,7 +1049,7 @@
   // ---- integrations -------------------------------------------------------------
   const ratesLine = (r) => !r ? "" : r.rows ? `Тарифы из шахматки: ${r.apartments} кв. по ${esc(dShort(r.to))} · обновлено ${r.synced ? esc(dtShort(r.synced)) : "—"} · ИИ считает стоимость по ним`
     : r.endpoint === null && r.probe && r.probe.length ? "Тарифы не загружены: календарь не отдал цены — нажмите «Загрузить тарифы», чтобы увидеть подробности" : "Тарифы ещё не загружены — ИИ не сможет называть цены";
-  ROUTES.integrations = async () => {
+  ROUTES.integrations = async (argTab) => {
     const seq = S.navSeq;
     const [d, company, email, push] = await Promise.all([get("/integrations"),
       get("/company").catch(() => ({ name: "", phone: "", email: "", website: "", address: "", inn: "", bank: "", note: "", currency: "USD" })),
@@ -909,7 +1126,7 @@
       $("itabs").querySelectorAll("[data-itab]").forEach((b) => b.classList.toggle("is-on", b.dataset.itab === name));
       try { sessionStorage.setItem("crm_itab", name); } catch (e) { /* ignore */ }
     };
-    let tab = "conn"; try { tab = sessionStorage.getItem("crm_itab") || "conn"; } catch (e) { /* ignore */ }
+    let tab = argTab || "conn"; if (!argTab) { try { tab = sessionStorage.getItem("crm_itab") || "conn"; } catch (e) { /* ignore */ } }
     showTab(tab);
     $("itabs").addEventListener("click", (e) => { const b = e.target.closest("[data-itab]"); if (b) showTab(b.dataset.itab); });
     const lb = $("i-leads"); if (lb) lb.addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/leads/backfill"); const t = r.telegram || {}; toast(`Чатов: ${r.chats}, телефонов найдено в переписках: ${r.phones_found}${t.ok ? `, Telegram-профилей обновлено: ${t.updated} из ${t.checked}` : t.error ? ` · Telegram: ${t.error}` : ""}`); }));
@@ -1471,48 +1688,117 @@
     });
   }
 
-  // ---- revenue by channel (RealtyCalendar mirror) ----------------------------------
-  ROUTES.revenue = async () => {
-    const st = S.cache.rev || { month: todayIso().slice(0, 7) };
-    S.cache.rev = st;
-    const seq = S.navSeq;
-    const [d, debts] = await Promise.all([get(`/revenue?month=${st.month}`), get("/debts").catch(() => null)]);
-    if (stale(seq)) return;
-    const t = d.total;
-    const max = Math.max(1, ...d.by_source.map((x) => x.amount));
-    const maxT = Math.max(1, ...d.trend.map((x) => x.amount));
-    const [y, m] = st.month.split("-").map(Number);
-    const title = `${MONTHS_NOM[m - 1]} ${y}`;
-    const PAYN = { paid: ["Оплачено", "green"], prepaid: ["Предоплата", "orange"], unpaid: ["Не оплачено", "red"], unconfirmed: ["Не подтверждена", ""] };
-    const dItems = debts ? debts.items || [] : [];
-    const dTotal = debts ? Number(debts.total != null ? debts.total : dItems.reduce((a, x) => a + (Number(x.debt) || 0), 0)) : 0;
-    $("main").innerHTML = `<div class="page-head"><h1>Выручка</h1><span class="muted small">по данным RealtyCalendar · обновлено ${esc(dtShort(d.last_sync))}</span></div>
-      <div class="toolbar"><button class="btn" data-m="-1">←</button><input class="field" type="month" id="rev-m" value="${st.month}" style="width:auto" /><button class="btn" data-m="1">→</button><span class="muted small">Брони по дате заезда · ${title}</span></div>
-      <div class="grid c4" style="margin-bottom:16px">
-        <div class="stat"><b>${money(t.amount)}</b><span>выручка за месяц${t.debt ? ` · долг ${money(t.debt)}` : ""}</span></div>
-        <div class="stat"><b>${t.bookings}</b><span>броней · ${t.nights} ночей</span></div>
-        <div class="stat"><b>${t.occupancy}%</b><span>загрузка (${d.apartments} объектов)</span></div>
-        <div class="stat"><b>${money(t.adr)}</b><span>средняя цена ночи</span></div></div>
-      <div class="grid c2">
-        <div class="card"><div class="card__title">По каналам</div>${d.by_source.map((s) => `<div class="bar-row"><span>${esc(s.source)} <small class="muted">${s.bookings} · ${s.nights} н.</small></span><div class="bar" style="width:${Math.round(100 * s.amount / max)}%"></div><span class="amt">${money(s.amount)}</span></div>`).join("") || `<div class="muted">Нет броней в этом месяце</div>`}</div>
-        <div class="card"><div class="card__title">По объектам</div><div style="max-height:320px;overflow:auto">${d.by_apartment.map((a) => `<div class="bar-row"><span>${esc(a.apartment)} <small class="muted">${a.bookings} · ${a.nights} н.</small></span><div class="bar" style="width:${Math.round(100 * a.amount / Math.max(1, d.by_apartment[0].amount))}%;background:#60A5FA"></div><span class="amt">${money(a.amount)}</span></div>`).join("") || `<div class="muted">—</div>`}</div></div>
-      </div>
-      <div class="card" style="margin-top:16px"><div class="card__title">12 месяцев</div><div class="trend">${d.trend.map((x) => `<div class="trend__col ${x.month === st.month ? "cur" : ""}" title="${esc(Object.entries(x.by_source).map(([k, v]) => k + ": " + money(v)).join("\n"))}"><b>${Math.round(x.amount / 1000) >= 1 ? Math.round(x.amount / 100) / 10 + "k" : Math.round(x.amount)}</b><div class="trend__bar" style="height:${Math.max(3, Math.round(130 * x.amount / maxT))}px"></div>${MONTHS[parseInt(x.month.slice(5), 10) - 1]}</div>`).join("")}</div></div>
-      <div class="card" style="margin-top:16px"><div class="card__title" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>Долги · ${plural(dItems.length, "бронь", "брони", "броней")}</span><span class="${dTotal ? "bad" : ""}">${money(dTotal) || "0,00 $"}</span></div>
-        ${!debts ? `<div class="muted">Не удалось загрузить список долгов</div>` : dItems.length ? `<div class="table-wrap"><table class="table debts"><thead><tr><th>Объект</th><th>Гость</th><th>Даты</th><th>Сумма</th><th>Оплачено</th><th>Долг</th><th>Оплата</th></tr></thead><tbody>
-          ${dItems.map((x) => { const p = PAYN[x.pay] || PAYN.unpaid; return `<tr><td><a href="#" data-bopen="${x.id}"><b>${esc(x.apartment)}</b></a></td><td>${x.client_id ? `<a href="#clients/${x.client_id}">${esc(x.guest || "Гость")}</a>` : esc(x.guest || "Гость")}${x.phone ? ` <span class="muted small">+${esc(x.phone)}</span>` : ""}</td><td class="muted small">${esc(dShort(x.checkin))} – ${esc(dShort(x.checkout))}</td><td>${money(x.amount)}</td><td>${money(x.paid)}</td><td class="bad"><b>${money(x.debt)}</b></td><td><span class="tag ${p[1]}">${p[0]}</span></td></tr>`; }).join("")}</tbody></table></div>
-          <div class="muted small" style="margin-top:8px">Текущие и недавние брони, по которым получено меньше суммы брони. Нажмите на объект — откроется бронь, на имя — карточка гостя.</div>` : `<div class="ok">✓ Долгов нет</div>`}</div>`;
-    onMain((e) => {
-      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
-      const b = e.target.closest("[data-m]"); if (b) { const dd = new Date(y, m - 1 + parseInt(b.dataset.m, 10), 1); st.month = `${dd.getFullYear()}-${pad(dd.getMonth() + 1)}`; navigate(); }
-    });
-    $("rev-m").addEventListener("change", (e) => { if (e.target.value) { st.month = e.target.value; navigate(); } });
-  };
-
   // ---- auto-message rules ------------------------------------------------------------
   const CHANNEL_NAMES = { auto: "любой доступный", wa: "WhatsApp (QR)", wac: "WhatsApp Cloud API", tg: "Telegram-аккаунт", tgbot: "Telegram-бот", ig: "Instagram", fb: "Facebook" };
-  // ---- analytics: who answers guests, how fast, when (owner) -------------------------------
-  ROUTES.analytics = async () => {
+  // ---- analytics: bookings & revenue (from the chessboard), managers, debts ---------------
+  ROUTES.revenue = () => { location.replace("#analytics"); };
+  ROUTES.debts = () => { location.replace("#analytics/debts"); };
+  ROUTES.analytics = async (tab) => {
+    const admin = S.me.role === "admin";
+    tab = admin ? (tab || "stats") : "debts";
+    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
+    if (tab === "managers") return managersTab(tabs);
+    if (tab === "debts") return debtsTab(tabs);
+    return statsTab(tabs);
+  };
+
+  const STK = [["week", "Неделя"], ["month", "Месяц"], ["quarter", "Квартал"], ["year", "Год"], ["custom", "Период"]];
+  const CMPN = { week: ["WoW", "к прошлой неделе"], month: ["MoM", "к прошлому месяцу"], quarter: ["QoQ", "к прошлому кварталу"], year: ["YoY", "к прошлому году"], custom: ["к пред.", "к предыдущему периоду той же длины"] };
+  const MET = {
+    revenue: { t: "Выручка", f: usd }, occupancy: { t: "Загрузка", f: pct }, adr: { t: "ADR · средняя цена ночи", f: usd2 }, revpar: { t: "RevPAR · доход на доступную ночь", f: usd2 },
+    bookings: { t: "Броней (по заезду)", f: (v) => v == null ? "—" : String(v) }, alos: { t: "Средний срок проживания", f: (v) => v == null ? "—" : comma(v) + " н" },
+    lead: { t: "Бронируют заранее", f: (v) => v == null ? "—" : comma(v) + " дн" }, repeat_pct: { t: "Повторные гости", f: pct },
+    occupied: { t: "Занято ночей", f: (v) => v == null ? "—" : String(v) }, avg_booking: { t: "Средний чек брони", f: usd }, free: { t: "Свободных ночей", f: (v) => v == null ? "—" : String(v) },
+  };
+  function shiftAnchor(st, dir) {
+    const d = new Date((st.date || todayIso()) + "T00:00");
+    if (st.kind === "week") d.setDate(d.getDate() + 7 * dir);
+    else if (st.kind === "month") d.setMonth(d.getMonth() + dir, 1);
+    else if (st.kind === "quarter") d.setMonth(d.getMonth() + 3 * dir, 1);
+    else if (st.kind === "year") d.setFullYear(d.getFullYear() + dir, 0, 1);
+    else if (st.start && st.end) { const len = dayDiff(st.start, st.end) + 1; st.start = addDays(st.start, len * dir); st.end = addDays(st.end, len * dir); return; }
+    st.date = iso(d);
+  }
+  async function statsTab(tabs) {
+    const seq = S.navSeq;
+    const st = S.cache.st || { kind: "month", date: todayIso(), start: addDays(todayIso(), -29), end: todayIso(), apt: "", metric: "revenue" };
+    S.cache.st = st;
+    const qs = `period=${st.kind}&date=${st.date}&start=${st.kind === "custom" ? st.start : ""}&end=${st.kind === "custom" ? st.end : ""}&apt=${encodeURIComponent(st.apt)}`;
+    const r = await get(`/stats?${qs}`);
+    if (stale(seq)) return;
+    const c = r.current, cmp = r.compare, cn = CMPN[r.kind] || CMPN.custom;
+    const chip = (v, k, lab, title) => v == null ? `<span title="${esc(title)}">${lab} —</span>` : `<span class="${v > 0 ? "up" : v < 0 ? "dn" : ""}" title="${esc(title)}">${lab} ${v > 0 ? "▲" : v < 0 ? "▼" : ""} ${comma(Math.abs(v))}${cmp[k].points ? " п." : "%"}</span>`;
+    const card = (k) => { const m = MET[k], x = cmp[k];
+      return `<div class="sk"><small>${m.t}</small><b>${m.f(x.value)}</b><div class="cmp">${chip(x.d_prev, k, cn[0], `${cn[1]}: ${r.prev.label}`)}${chip(x.d_yoy, k, "YoY", `к тому же периоду год назад: ${r.yoy.label}`)}</div>
+        <div class="was">${esc(r.prev.label)}: ${m.f(x.prev)} · ${esc(r.yoy.label)}: ${m.f(x.yoy)}</div></div>`; };
+    const blocks = [...new Set((r.apartments || []).map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
+    const aptOpts = `<option value="">Все квартиры</option>${blocks.length > 1 ? blocks.map((b) => `<option value="${b}" ${st.apt === b ? "selected" : ""}>Блок ${b}</option>`).join("") : ""}${(r.apartments || []).map((a) => `<option value="${esc(a)}" ${st.apt === a ? "selected" : ""}>${esc(a)}</option>`).join("")}`;
+    const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? "Период ещё идёт: будущие ночи посчитаны по уже сделанным броням." : "";
+    // trend: 13 weeks or months, bars = this year, dots = the same period a year earlier
+    const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, revpar: 1, bookings: 1 } ? st.metric : "revenue";
+    const ser = r.series || [];
+    const W = 720, H = 230, P = 34, B = 26, n = ser.length || 1, cw = (W - P - 8) / n;
+    const vals = ser.flatMap((x) => [x[metric], (x.yoy || {})[metric]]).filter((v) => v != null);
+    const mx = Math.max(1, ...vals);
+    const y = (v) => H - B - (v / mx) * (H - B - 18);
+    const fmtShort = (v) => metric === "occupancy" ? Math.round(v) + "%" : metric === "bookings" ? String(v) : v >= 1000 ? "$" + comma((v / 1000).toFixed(v >= 10000 ? 0 : 1)) + "k" : "$" + Math.round(v);
+    let svg = "";
+    for (let i = 0; i <= 3; i++) { const v = mx * i / 3, yy = y(v); svg += `<line x1="${P}" x2="${W - 4}" y1="${yy}" y2="${yy}" stroke="#ECEEF4"/><text x="${P - 6}" y="${yy + 4}" text-anchor="end">${fmtShort(v)}</text>`; }
+    ser.forEach((x, i) => {
+      const v = x[metric], yv = (x.yoy || {})[metric], cx = P + cw * i + cw / 2, bw = Math.min(30, cw * 0.56);
+      if (v != null) svg += `<rect x="${cx - bw / 2}" y="${y(v)}" width="${bw}" height="${Math.max(1, H - B - y(v))}" rx="4" fill="${x.current ? "#5B47E0" : x.future ? "#D9D3FA" : "#A99DF0"}"><title>${esc(x.label)}: ${MET[metric].f(v)}${yv != null ? ` · год назад ${MET[metric].f(yv)}` : ""}</title></rect>`;
+      if (yv != null) svg += `<circle cx="${cx}" cy="${y(yv)}" r="3.5" fill="#fff" stroke="#E8890C" stroke-width="2"/>`;
+      svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="${x.current ? "lbl-cur" : ""}">${esc(x.label)}</text>`;
+    });
+    const yoyPts = ser.map((x, i) => (x.yoy || {})[metric] == null ? null : `${P + cw * i + cw / 2},${y(x.yoy[metric])}`).filter(Boolean);
+    if (yoyPts.length > 1) svg = svg.replace(/(<circle)/, `<polyline fill="none" stroke="#E8890C" stroke-width="1.5" stroke-dasharray="4 3" points="${yoyPts.join(" ")}"/>$1`);
+    const d = (v) => v == null ? "" : `<span class="d ${v > 0 ? "up" : v < 0 ? "dn" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${comma(Math.abs(v))}%</span>`;
+    const dp = (v) => v == null ? "" : `<span class="d ${v > 0 ? "up" : v < 0 ? "dn" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${comma(Math.abs(v))} п.</span>`;
+    const apts = (c.by_apartment || []).slice().sort((p, q) => (q.revenue || 0) - (p.revenue || 0));
+    const maxRev = Math.max(1, ...apts.map((x) => x.revenue || 0));
+    const srcs = c.by_source || [];
+    const wdays = c.by_weekday || [];
+    const maxLos = Math.max(1, ...(c.los || []).map((x) => x.bookings));
+    const xlsx = `/api/crm/stats/export.xlsx?${qs}`;
+    $("main").innerHTML = `<div class="page-head"><h1>Аналитика</h1><a class="btn primary" href="${esc(xlsx)}" download><svg><use href="#i-down"/></svg>Скачать Excel</a></div>
+      ${tabs}
+      <div class="st-bar">
+        <div class="seg">${STK.map(([k, t]) => `<button data-kind="${k}" class="${st.kind === k ? "is-on" : ""}">${t}</button>`).join("")}</div>
+        <span style="display:inline-flex;gap:6px;align-items:center;flex:1;min-width:220px"><button class="btn" data-shift="-1" aria-label="Раньше">‹</button><span class="lbl2">${esc(r.label)}</span><button class="btn" data-shift="1" aria-label="Позже">›</button></span>
+        ${st.kind === "custom" ? `<span style="display:inline-flex;gap:6px;align-items:center"><input class="field" type="date" id="st-from" value="${st.start}" style="width:auto" />–<input class="field" type="date" id="st-to" value="${st.end}" style="width:auto" /></span>` : ""}
+        <select class="field" id="st-apt" style="width:auto;max-width:200px">${aptOpts}</select>
+      </div>
+      <div class="note" style="margin:-4px 0 12px">${esc(r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to))} · сравнение: <b>${esc(r.prev.label)}</b> (${cn[0]}) и <b>${esc(r.yoy.label)}</b> (год назад)${note ? " · " + note : ""}</div>
+      <div class="st-kpis">${["revenue", "occupancy", "adr", "revpar", "bookings", "alos", "lead", "repeat_pct"].map(card).join("")}</div>
+      <div class="card"><div class="ch"><h3>${r.kind === "week" ? "13 недель" : "13 месяцев"}</h3><div class="metric-tabs">${["revenue", "occupancy", "adr", "revpar", "bookings"].map((k) => `<button data-metric="${k}" class="${metric === k ? "is-on" : ""}">${{ revenue: "Выручка", occupancy: "Загрузка", adr: "ADR", revpar: "RevPAR", bookings: "Брони" }[k]}</button>`).join("")}</div></div>
+        <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Динамика">${svg}</svg>
+        <div class="ch-legend"><span><i style="background:#A99DF0"></i>этот год</span><span><i style="background:#5B47E0"></i>выбранный период</span><span><i style="background:#fff;border:2px solid #E8890C;border-radius:50%"></i>тот же период год назад</span></div></div>
+      <div class="grid c2" style="margin-top:16px">
+        <div class="card"><div class="ch"><h3>По квартирам</h3><span class="note">${apts.length} кв. · YoY к ${esc(r.yoy.label)}</span></div>
+          <div class="scroll-x"><table class="stbl"><thead><tr><th>Квартира</th><th>Загрузка</th><th>ADR</th><th>RevPAR</th><th>Выручка</th><th>Ночей</th><th>Броней</th><th>Ср. срок</th><th class="barc"></th></tr></thead><tbody>
+          ${apts.map((x) => `<tr><td><b>${esc(x.apartment)}</b></td><td>${pct(x.occupancy)}${dp(x.d_yoy_occupancy)}</td><td>${usd(x.adr)}</td><td>${usd2(x.revpar)}</td><td>${usd(x.revenue)}${d(x.d_yoy_revenue)}</td><td>${x.occupied}</td><td>${x.bookings}</td><td>${x.alos == null ? "—" : comma(x.alos)}</td><td class="barc"><i style="width:${Math.round(100 * (x.revenue || 0) / maxRev)}%"></i></td></tr>`).join("") || `<tr><td colspan="9" class="muted">Нет данных</td></tr>`}
+          <tr class="tot"><td>Всего</td><td>${pct(c.occupancy)}</td><td>${usd(c.adr)}</td><td>${usd2(c.revpar)}</td><td>${usd(c.revenue)}</td><td>${c.occupied}</td><td>${c.bookings}</td><td>${c.alos == null ? "—" : comma(c.alos)}</td><td></td></tr></tbody></table></div></div>
+        <div class="card"><div class="ch"><h3>По каналам</h3><span class="note">доля выручки и ночей</span></div>
+          <div class="scroll-x"><table class="stbl"><thead><tr><th>Канал</th><th>Броней</th><th>Ночей</th><th>Доля ночей</th><th>ADR</th><th>Выручка</th><th>Доля</th></tr></thead><tbody>
+          ${srcs.map((x) => `<tr><td><b>${esc(x.source)}</b></td><td>${x.bookings}</td><td>${x.occupied}</td><td>${pct(x.nights_share)}</td><td>${usd(x.adr)}</td><td>${usd(x.revenue)}${d(x.d_yoy_revenue)}</td><td>${pct(x.share)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">Нет броней</td></tr>`}</tbody></table></div>
+          <div class="ch" style="margin:18px 0 8px"><h3>По дням недели</h3></div>
+          <div class="scroll-x"><table class="stbl"><thead><tr><th>День</th><th>Загрузка</th><th>ADR</th><th>Выручка</th><th class="barc"></th></tr></thead><tbody>
+          ${wdays.map((x) => `<tr><td>${esc(x.day)}</td><td>${pct(x.occupancy)}</td><td>${usd(x.adr)}</td><td>${usd(x.revenue)}</td><td class="barc"><i style="width:${Math.round(x.occupancy || 0)}%"></i></td></tr>`).join("")}</tbody></table></div>
+          <div class="ch" style="margin:18px 0 8px"><h3>Длительность броней</h3></div>
+          <div class="scroll-x"><table class="stbl"><tbody>${(c.los || []).map((x) => `<tr><td>${esc(x.label)}</td><td>${x.bookings}</td><td class="barc"><i style="width:${Math.round(100 * x.bookings / maxLos)}%"></i></td></tr>`).join("")}</tbody></table></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="note"><b>Как считается.</b> Всё — из шахматки RealtyCalendar. Сумма брони делится поровну на её ночи, ночь относится к своей дате (бронь на стыке месяцев делится между ними). Загрузка = занятые ночи / доступные; квартира доступна с первой брони и выпадает, если 60 дней без броней. ADR = выручка / ночи с ценой, RevPAR = выручка / доступные ночи. Брони, средний срок, «бронируют заранее» и повторные гости — по броням с заездом в периоде. Отменённые не считаются. Загрузка и повторные сравниваются в процентных пунктах (п.), остальное — в процентах. Неделя год назад — те же дни недели 52 недели назад. ${c.unpriced_nights ? `Без цены: ${c.unpriced_nights} ноч. — они в загрузке, но не в ADR.` : ""} ${r.last_sync ? "Обновлено " + esc(dtShort(r.last_sync)) + "." : ""}</div></div>`;
+    onMain((e) => {
+      const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; if (st.kind !== "custom") st.date = todayIso(); navigate(); return; }
+      const sh = e.target.closest("[data-shift]"); if (sh) { shiftAnchor(st, parseInt(sh.dataset.shift, 10)); navigate(); return; }
+      const m = e.target.closest("[data-metric]"); if (m) { st.metric = m.dataset.metric; navigate(); }
+    });
+    $("st-apt").addEventListener("change", (e) => { st.apt = e.target.value; navigate(); });
+    const f = $("st-from"), t = $("st-to");
+    if (f) [f, t].forEach((el) => el.addEventListener("change", () => { if (f.value && t.value && f.value <= t.value) { st.start = f.value; st.end = t.value; navigate(); } }));
+  }
+
+  async function managersTab(tabs) {
     const seq = S.navSeq;
     const st = S.cache.an || { days: 30 };
     S.cache.an = st;
@@ -1524,9 +1810,10 @@
     const maxH = Math.max(1, ...people.flatMap((m) => m.hours));
     const bars = (m) => `<div class="an-hours">${m.hours.map((v, h) => `<i style="height:${Math.max(2, Math.round(v / maxH * 28))}px" title="${h}:00 — ${v}"></i>`).join("")}</div>`;
     const row = (m) => `<tr class="${m.replies ? "" : "muted"}"><td><b>${esc(m.label)}</b>${m.is_user ? "" : ` <span class="muted small">не пользователь CRM</span>`}</td><td><b>${m.replies}</b> <span class="muted small">${m.share}%</span></td><td>${m.chats}</td><td>${m.n}</td>
-      <td class="${m.median != null && m.median > 30 ? "bad" : m.median != null && m.median > 10 ? "warn-t" : "ok"}"><b>${mins(m.median)}</b></td><td>${mins(m.avg)}</td><td>${mins(m.p90)}</td><td>${m.within15}%</td><td class="${m.over60 ? "bad" : ""}">${m.over60}</td>
+      <td class="${m.median != null && m.median > 30 ? "bad" : m.median != null && m.median > 10 ? "warn" : "ok"}"><b>${mins(m.median)}</b></td><td>${mins(m.avg)}</td><td>${mins(m.p90)}</td><td>${m.within15}%</td><td class="${m.over60 ? "bad" : ""}">${m.over60}</td>
       <td>${m.days_active} <span class="muted small">· ${m.per_day}/день</span></td><td class="small">${esc(m.first_reply_avg || "—")}–${esc(m.last_reply_avg || "—")}</td><td>${bars(m)}</td></tr>`;
     $("main").innerHTML = `<div class="page-head"><h1>Аналитика</h1><div class="seg" id="an-days">${[7, 30, 90].map((n) => `<button data-days="${n}" class="${st.days === n ? "is-on" : ""}">${n} дней</button>`).join("")}</div></div>
+      ${tabs}
       <div class="page-sub">${esc(dShort(d.from))} – ${esc(dShort(d.to))}. Скорость ответа — от первого сообщения гостя без ответа до первого ответа сотрудника в этом чате. Считаются все часы суток, включая ночь.</div>
       <div class="grid c5">
         <div class="stat"><b>${mins(t.median)}</b><span>медиана ответа</span></div>
@@ -1542,7 +1829,158 @@
       ${systems.length ? `<div class="card" style="margin-top:16px"><div class="card__title">Автоматика</div><div class="table-wrap"><table class="table an-table"><thead><tr><th>Кто</th><th>Ответов</th><th>Чатов</th><th>Первых ответов</th><th>Медиана</th></tr></thead><tbody>${systems.map((m) => `<tr><td>${esc(m.label)}</td><td>${m.replies}</td><td>${m.chats}</td><td>${m.n}</td><td>${mins(m.median)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       <div class="card" style="margin-top:16px"><div class="card__title">Обращения гостей</div><div class="small">За период гости начинали разговор <b>${t.bursts}</b> раз; получили ответ <b>${t.answered}</b> (${t.answered_pct}%). Из ответов: за 5 минут — ${t.within5}%, за 15 минут — ${t.within15}%, за час — ${t.within60}%, дольше часа — ${t.over60}.</div></div>`;
     $("an-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
+  }
+
+  async function debtsTab(tabs) {
+    const seq = S.navSeq;
+    const st = S.cache.debts || { past: false };
+    S.cache.debts = st;
+    const d = await get(`/debts${st.past ? "?past=1" : ""}`);
+    if (stale(seq)) return;
+    const items = d.items || [];
+    const WHEN = { now: ["живёт сейчас", "b-acc"], next: ["заезд впереди", "b-blue"], past: ["выехал", "b-grey"] };
+    $("main").innerHTML = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}
+      <div class="st-kpis" style="grid-template-columns:repeat(3, minmax(0, 1fr))"><div class="sk"><small>Долг по текущим и будущим броням</small><b class="${d.total ? "bad" : ""}">${usd2(d.total)}</b><div class="was">${plural(d.count || 0, "бронь", "брони", "броней")}</div></div>
+        ${st.past ? `<div class="sk"><small>Выехали за 60 дней, не отмечено оплаченным</small><b>${usd2(d.past_total)}</b><div class="was">часто это оплата, не отмеченная в RealtyCalendar</div></div>` : ""}</div>
+      <div class="card"><div class="ch"><h3>Брони с долгом</h3><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="db-past" ${st.past ? "checked" : ""} /> показать выехавших за 60 дней</label></div>
+        ${items.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Квартира</th><th>Гость</th><th>Даты</th><th>Когда</th><th>Сумма</th><th>Оплачено</th><th>Долг</th></tr></thead><tbody>
+          ${items.map((x) => { const w = WHEN[x.when] || WHEN.next; return `<tr class="click" data-bopen="${x.id}"><td><b>${esc(x.apartment)}</b></td><td>${esc(x.guest || "Гость")}${x.phone ? ` <span class="muted small">+${esc(x.phone)}</span>` : ""}</td><td class="muted small">${esc(dShort(x.checkin))} – ${esc(dShort(x.checkout))}</td><td><span class="badge ${w[1]}">${w[0]}</span></td><td>${usd2(x.amount)}</td><td>${usd2(x.paid)}</td><td class="bad"><b>${usd2(x.debt)}</b></td></tr>`; }).join("")}</tbody></table></div>
+          <div class="note" style="margin-top:8px">Долг = сумма брони минус то, что RealtyCalendar знает об оплате (предоплата, остаток долга, статус «оплачено»). Нажмите на строку — откроется бронь.</div>` : `<div class="ok">✓ Долгов нет</div>`}</div>`;
+    $("db-past").addEventListener("change", (e) => { st.past = e.target.checked; navigate(); });
+    onMain((e) => { const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); } });
+  }
+
+  // ---- «Подключения»: one card per service, green works / orange needs action / grey off.
+  // The technical pages (keys, QR, logs) stay behind «Подробнее» (Каналы / Интеграции).
+  ROUTES.connections = async () => {
+    const seq = S.navSeq;
+    const admin = S.me.role === "admin";
+    const [ch, it, upd, up, tg, ai] = await Promise.all([get("/channels").catch(() => ({})), get("/integrations").catch(() => ({})),
+      admin ? get("/update").catch(() => null) : null, admin ? get("/uptime").catch(() => null) : null,
+      get("/me/telegram").catch(() => null), get("/ai/stats").catch(() => null)]);
+    if (stale(seq)) return;
+    const st = (cls, text) => `<span class="dotl ${cls}">${text}</span>`;
+    const card = (lg, bg, name, sub, p, state, btn) => `<div class="ig"><div class="h"><div class="lg" style="background:${bg}">${lg}</div><div><b>${name}</b><small>${sub}</small></div></div><p>${p}</p><div class="st">${state}${btn || ""}</div></div>`;
+    const more = (hash, text) => `<a class="btn sm" href="${hash}">${text || "Подробнее"}</a>`;
+    const rc = it.realtycalendar || {}, cash = it.cash || {}, rates = rc.rates || {};
+    const syncAgo = rc.last_sync ? Math.round((Date.now() - new Date(rc.last_sync)) / 60000) : null;
+    const rcState = !rc.configured ? st("n", "не настроен") : syncAgo == null ? st("o", "ещё не обновлялся") : syncAgo > 90 ? st("o", `давно не обновлялся · ${esc(dtShort(rc.last_sync))}`) : st("g", `работает · ${esc(dtShort(rc.last_sync))}`);
+    const cashState = !cash.enabled ? st("n", "таблица не подключена") : cash.errors ? st("r", `${cash.errors} строк с ошибкой`) : cash.pending ? st("o", `${cash.pending} строк ждут отправки`) : st("g", cash.last_ok ? `записано · ${esc(dtShort(cash.last_ok))}` : "подключена");
+    const ratesState = rates.rows ? st("g", `${rates.apartments} кв. · до ${esc(dShort(rates.to))}`) : st("o", "цены не загружены");
+    const wz = ch.wazzup || {}, bk = ch.booking_ext || {}, tgu = ch.telegram || {}, ig = ch.instagram || {}, fb = ch.facebook || {}, gb = ch.telegram_guest_bot || {}, wa = ch.whatsapp || {}, wc = ch.whatsapp_cloud || {};
+    const wzState = !wz.configured ? (wa.status === "connected" ? st("g", `по QR · ${wa.chats || 0} чатов`) : st("n", "не подключён")) : !wz.ok ? st("r", "ошибка ключа") : wz.webhook_ok === false ? st("o", "вебхук не подключён") : st("g", `работает · ${wz.chats || 0} чатов`);
+    const bkState = bk.alive ? (bk.session && bk.session !== "ok" ? st("o", esc(bk.session_text || "нужен вход")) : st("g", `на связи · ${bk.chats || 0} чатов`)) : bk.last_ping ? st("r", `нет связи с ${esc(dtShort(bk.last_ping))}`) : st("n", "не подключалось");
+    const tguState = !tgu.configured ? st("n", "не настроен") : tgu.authorized && !tgu.error ? st("g", `работает · ${tgu.chats || 0} чатов`) : st("o", tgu.authorized ? esc(tgu.error || "ошибка") : "нужен вход");
+    const igState = !ig.configured ? st("n", "не подключён") : ig.ok ? st("g", `работает · ${ig.chats || 0} чатов`) : st("r", "ошибка");
+    const fbState = !fb.configured ? st("n", "не подключён") : !fb.ok ? st("r", "ошибка") : fb.subscribed === false ? st("o", "страница не подписана") : st("g", `работает · ${fb.chats || 0} чатов`);
+    const gbState = !gb.configured ? st("n", "не настроен") : gb.ok ? st("g", `работает · ${gb.chats || 0} чатов`) : st("r", "ошибка");
+    const wcState = !wc.configured ? st("n", "не подключён") : wc.ok ? st("g", `работает · ${wc.chats || 0} чатов`) : st("r", "ошибка");
+    const aiOn = ai && ai.enabled, aiM = (ai && ai.month) || {};
+    const tgState = !tg ? st("n", "—") : !tg.configured ? st("n", "бот не настроен") : tg.bot_error ? st("r", "бот не отвечает") : tg.linked ? st("g", `привязан · @${esc(tg.bot || "")}`) : st("o", "вы не привязаны");
+    const updState = !upd ? "" : !upd.configured ? st("o", "нет GITHUB_TOKEN") : upd.last && upd.last.ok === false ? st("o", `v${esc(upd.current)} · последняя попытка не удалась`) : st("g", `v${esc(upd.current)} · ${upd.auto ? "ставятся сами" : "вручную"}`);
+    const upState = !up ? "" : up.month && up.month.count ? st(up.month.availability < 99 ? "o" : "g", `${comma(up.month.availability)}% · ${up.month.count} перерыв(а)`) : st("g", `без перерывов · ${esc(up.uptime || "")}`);
+    $("main").innerHTML = `<div class="page-head"><h1>Подключения</h1>${admin ? `<a class="btn" href="#integrations">Все настройки</a>` : ""}</div>
+      <div class="page-sub">Откуда CRM берёт данные и куда отправляет. Зелёное — работает, оранжевое — нужно действие, красное — сломалось, серое — не подключено. Ключи и журналы — в «Подробнее».</div>
+      <div class="gh2">Брони и деньги</div>
+      <div class="igrid">
+        ${card("RC", "#F2C230", "RealtyCalendar", "брони и шахматка", `${(rc.bookings || 0).toLocaleString("ru-RU")} броней, ${rc.apartments || 0} квартир. Обновляется каждые ${rc.interval_min || 15} мин.`, rcState, admin ? `<button class="btn sm" id="cn-sync">Обновить</button>` : "")}
+        ${card("G", "#1E9E63", "Google-таблица оплат", "лист «Операции»", "Оплаты из CRM и бота пишутся строками в таблицу. Ошибки повторяются каждые 10 минут.", cashState, more("#cash", "Оплаты"))}
+        ${card("$", "#5B47E0", "Цены для ИИ", "тарифы из шахматки", rates.rows ? `ИИ называет стоимость по ценам календаря. Обновлено ${rates.synced ? esc(dtShort(rates.synced)) : "—"}.` : "Без цен ИИ не сможет называть стоимость.", ratesState, admin ? more("#integrations/ai", "Настроить") : "")}
+      </div>
+      <div class="gh2">Сообщения гостей</div>
+      <div class="igrid">
+        ${card("W", "#25D366", "WhatsApp · Wazzup", "основной номер", "Все чаты WhatsApp в «Сообщениях», ответы уходят с вашего номера.", wzState, more("#channels"))}
+        ${card("B", "#003580", "Booking.com", "расширение Chrome", "Читает переписку из экстранета на офисном компьютере (вкладка должна быть открыта).", bkState, more("#channels"))}
+        ${card("T", "#2AABEE", "Telegram", "аккаунт компании", "Личные сообщения аккаунту приходят в CRM.", tguState, more("#channels"))}
+        ${card("I", "linear-gradient(45deg,#F77737,#D62976,#962FBF)", "Instagram Direct", "бизнес-аккаунт", "Директ в «Сообщениях», ответы уходят обратно.", igState, more("#channels", ig.configured ? "Подробнее" : "Как подключить"))}
+        ${card("f", "#0084FF", "Facebook Messenger", "страница", "Сообщения странице Facebook в «Сообщениях».", fbState, more("#channels", fb.configured ? "Подробнее" : "Как подключить"))}
+        ${card("✦", "#16162A", "ИИ-ассистент", "отвечает гостям", `Включается в каждом чате отдельно.${aiM.n ? ` За месяц: ${aiM.sent || 0} ответов, $${comma((aiM.cost || 0).toFixed(2))}.` : ""}`, aiOn ? st("g", "включён") : st("n", "выключен"), admin ? more("#integrations/ai", "Настроить") : "")}
+        ${gb.configured ? card("🤖", "#2AABEE", "Telegram-бот для гостей", gb.me && gb.me.username ? "@" + esc(gb.me.username) : "бот", "Гости пишут боту, ответы — из CRM.", gbState, more("#channels")) : ""}
+        ${wc.configured ? card("W", "#128C7E", "WhatsApp Cloud API", "официальный", "Прямое подключение к Meta.", wcState, more("#channels")) : ""}
+      </div>
+      <div class="gh2">Уведомления и система</div>
+      <div class="igrid">
+        ${card("N", "#2AABEE", "Бот NOVA CRM", "уведомления вам в Telegram", "Чаты без ответа, брони, задачи, оплаты — что присылать, выбираете сами.", tgState, `<button class="btn sm" id="cn-tg">${tg && tg.linked ? "Что присылать" : "Привязать"}</button>`)}
+        ${admin ? card("↻", "#5B47E0", "Обновления", "с GitHub, сами", "Новая версия ставится в течение 10 минут после выпуска; если не запустилась — откатывается сама.", updState, more("#integrations/conn", "Подробнее")) : ""}
+        ${admin ? card("⏻", "#6B6F85", "Работа сервера", "офисный компьютер", up ? `Без перерыва ${esc(up.uptime || "—")}. За месяц: ${up.month && up.month.count ? `${up.month.count} перерыв(а), ${esc(up.month.human)}` : "перерывов не было"}.` : "", upState, more("#integrations/conn", "История")) : ""}
+      </div>`;
+    const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    on("cn-sync", (e) => busy(e.currentTarget, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }));
+    on("cn-tg", () => telegramLink());
   };
+
+  // ---- «Настройки»: one list instead of eight menu items ---------------------------------
+  ROUTES.settings = async () => {
+    const admin = S.me.role === "admin";
+    const row = (href, icon, t, s, id) => `<${id ? `button class="sl" id="${id}"` : `a href="${href}"`}><span class="si"><svg><use href="#${icon}"/></svg></span><div><b>${t}</b><small>${s}</small></div><span class="chev">›</span></${id ? "button" : "a"}>`;
+    $("main").innerHTML = `<div class="page-head"><h1>Настройки</h1></div>
+      <div class="gh2">Работа</div>
+      <div class="slist">
+        ${row("#auto", "i-auto", "Автосообщения", "что CRM пишет гостям сама и когда")}
+        ${row("#commands", "i-msg", "Быстрые команды", "шаблоны ответов «/команда» в чатах")}
+        ${admin ? row("#integrations/flow", "i-cal", "Сценарий заезда", "время заезда/выезда, этапы, пропущенные звонки") : ""}
+        ${admin ? row("#integrations/req", "i-doc", "Реквизиты и документы", "компания, счёт, подтверждение, e-mail") : ""}
+        ${admin ? row("#integrations/notif", "i-bell", "Уведомления команды", "утренний список, рабочие чаты, задержки") : ""}
+      </div>
+      <div class="gh2">Подключения</div>
+      <div class="slist">
+        ${row("#connections", "i-plug", "Подключения", "WhatsApp, Booking, RealtyCalendar, таблица оплат — статусы")}
+        ${row("#channels", "i-chat", "Каналы сообщений", "ключи, QR, вход в Telegram")}
+        ${admin ? row("#integrations/ai", "i-chart", "ИИ-ассистент", "режим, бюджет, методика, уроки") : ""}
+      </div>
+      ${admin ? `<div class="gh2">CRM</div><div class="slist">
+        ${row("#users", "i-user", "Пользователи", "кто входит в CRM и с какими правами")}
+        ${row("#fields", "i-task", "Поля карточек и статусы гостей", "свои поля, статусы «Постоянник»…")}
+        ${row("#pipelines", "i-deal", "Воронки", "этапы сделок")}
+      </div>` : ""}
+      <div class="gh2">Я</div>
+      <div class="slist">
+        ${row("", "i-bell", "Уведомления на этом устройстве", "push на телефон или компьютер", "st-push")}
+        ${row("", "i-msg", "Telegram-уведомления", "что присылать в личку", "st-tg")}
+        ${row("", "i-set", "Сменить пароль", esc(S.me.email || ""), "st-pass")}
+        ${row("", "i-in", "Выйти", "завершить сеанс на этом устройстве", "st-out")}
+      </div>
+      <div class="note" style="margin:14px 4px">Nova Home CRM · v${esc(String(window.NH_VERSION || ""))}</div>`;
+    $("st-push").addEventListener("click", () => $("notif-allow").click());
+    $("st-tg").addEventListener("click", () => telegramLink());
+    $("st-pass").addEventListener("click", () => $("me-pass").click());
+    $("st-out").addEventListener("click", () => $("logout").click());
+  };
+
+  // ---- global search (top bar; on phones a sheet from the header) ---------------------------
+  function searchHtml(r) {
+    const CH = { wa: "WhatsApp", wz: "WhatsApp", wac: "WhatsApp", tg: "Telegram", tgbot: "Telegram", ig: "Instagram", fb: "Facebook", bk: "Booking" };
+    const out = [];
+    if (r.bookings.length) out.push(`<div class="sr__h">Брони</div>` + r.bookings.map((b) => `<a class="sr" href="#" data-sbk="${b.id}"><i class="th ${aptCls(b.apartment)}" style="width:46px;height:32px;font-size:10.5px">${esc(b.apartment)}</i><div><b>${esc(b.guest || "Гость")}</b><small>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))} · ${esc(b.source || "")} · № ${b.id}</small></div>${payBadge(b.pay)}</a>`).join(""));
+    if (r.chats.length) out.push(`<div class="sr__h">Чаты</div>` + r.chats.map((c) => `<a class="sr" href="#messages/${c.id}"><i class="avatar" style="width:32px;height:32px;font-size:12px">${esc((c.title || "?").trim().slice(0, 1).toUpperCase())}</i><div><b>${esc(c.title || "Чат")}</b><small>${esc(c.channel_name || CH[c.channel] || "")}${c.last_text ? " · " + esc(c.last_text) : ""}</small></div></a>`).join(""));
+    if (r.clients.length) out.push(`<div class="sr__h">Гости</div>` + r.clients.map((c) => `<a class="sr" href="#clients/${c.id}"><i class="avatar" style="width:32px;height:32px;font-size:12px;background:linear-gradient(135deg,#9FE0C4,#3FB58A)">${esc((c.name || "?").trim().slice(0, 1).toUpperCase())}</i><div><b>${esc(c.name || "Гость")}</b><small>${c.phone ? "+" + esc(c.phone) : esc(c.email || "")}</small></div></a>`).join(""));
+    return out.join("") || `<div class="empty" style="padding:18px">Ничего не найдено</div>`;
+  }
+  function runSearch(q, box) {
+    clearTimeout(SRCH.t);
+    const seq = ++SRCH.seq;
+    if (q.trim().length < 2) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+    SRCH.t = setTimeout(async () => {
+      let r; try { r = await get(`/search?q=${encodeURIComponent(q.trim())}`); } catch (e) { return; }
+      if (seq !== SRCH.seq || !box.isConnected) return;
+      box.innerHTML = searchHtml(r); box.classList.remove("hidden");
+    }, 220);
+  }
+  function searchClick(e, done) {
+    const b = e.target.closest("[data-sbk]"); if (b) { e.preventDefault(); done(); openBooking(parseInt(b.dataset.sbk, 10)); return; }
+    if (e.target.closest("a.sr")) done();
+  }
+  $("search-q").addEventListener("input", (e) => runSearch(e.target.value, $("search-res")));
+  $("search-q").addEventListener("focus", (e) => { if (e.target.value.trim().length >= 2) runSearch(e.target.value, $("search-res")); });
+  $("search-q").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; $("search-res").classList.add("hidden"); e.target.blur(); } });
+  $("search-res").addEventListener("click", (e) => searchClick(e, () => { $("search-res").classList.add("hidden"); $("search-q").value = ""; }));
+  document.addEventListener("click", (e) => { if (!e.target.closest("#search")) $("search-res").classList.add("hidden"); });
+  $("top-search").addEventListener("click", () => {
+    sheet(`<div style="display:flex;gap:8px;align-items:center"><input class="field" id="m-q" type="search" autocomplete="off" placeholder="Гость, телефон, квартира, № брони" /><button class="btn" data-sclose>Отмена</button></div><div id="m-res" style="margin-top:8px"></div>`, true);
+    const inp = $("m-q"); setTimeout(() => inp.focus(), 30);
+    inp.addEventListener("input", () => runSearch(inp.value, $("m-res")));
+    $("m-res").addEventListener("click", (e) => searchClick(e, closeSheet));
+  });
 
   ROUTES.auto = async () => {
     const seq = S.navSeq;
@@ -1657,6 +2095,10 @@
   }
   function showPopup(m) {
     const el = $("popup");
+    if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
+      try { const n = new Notification(`${m.channel} · ${m.title}`, { body: m.text || "", tag: "nh-" + m.chat_id }); n.onclick = () => { window.focus(); location.hash = `#messages/${m.chat_id}`; n.close(); }; } catch (e) { /* ignore */ }
+    }
+    if (S.route === "messages" || !$("modal").classList.contains("hidden") || !$("sheet").classList.contains("hidden")) return;
     $("popup-title").textContent = `${m.channel} · ${m.title}`;
     $("popup-text").textContent = m.text || "";
     $("popup-sub").textContent = "Нажмите, чтобы открыть чат";
@@ -1664,9 +2106,6 @@
     el.onclick = (ev) => { el.classList.add("hidden"); if (ev && ev.target && ev.target.id === "popup-x") return; location.hash = `#messages/${m.chat_id}`; };
     clearTimeout(showPopup.t);
     showPopup.t = setTimeout(() => el.classList.add("hidden"), 8000);
-    if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
-      try { const n = new Notification(`${m.channel} · ${m.title}`, { body: m.text || "", tag: "nh-" + m.chat_id }); n.onclick = () => { window.focus(); location.hash = `#messages/${m.chat_id}`; n.close(); }; } catch (e) { /* ignore */ }
-    }
   }
   // ---- push notifications on this device (phone or computer) ------------------------------
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -1702,21 +2141,13 @@
     try { const reg = await pushRegistration(); const sub = reg ? await reg.pushManager.getSubscription() : null; if (sub && confirm("Выключить уведомления на этом устройстве?")) return disablePush(); await enablePush(); } catch (err) { toast(err.message); }
   });
   window.NHPush = { enable: enablePush, disable: disablePush, state: pushState };
-  // phones: a bar under the header until notifications are on (or dismissed for a week)
-  async function pushBar() {
-    const bar = $("push-bar"); if (!bar || window.innerWidth > 760) return;
-    let off = false; try { off = Number(localStorage.getItem("nh_pushbar_off") || 0) > Date.now(); } catch (e) { /* ignore */ }
-    if (off) return;
-    let on = false;
-    try { const reg = ("PushManager" in window && "serviceWorker" in navigator) ? await pushRegistration() : null; on = !!(reg && await reg.pushManager.getSubscription()); } catch (e) { /* ignore */ }
-    if (on) { bar.classList.add("hidden"); return; }
-    const ios = isIOS && !standalone;
-    bar.innerHTML = `<span>${ios ? "Чтобы получать уведомления о сообщениях гостей на этот телефон: Поделиться → «На экран “Домой”», затем откройте CRM с экрана «Домой»." : "Уведомления о сообщениях гостей на этот телефон выключены."}</span>
-      <span class="push-bar__btns">${ios ? "" : `<button class="btn sm primary" id="push-bar-on">Включить</button>`}<button class="btn sm" id="push-bar-tg">Telegram</button><button class="btn sm" id="push-bar-x" title="Скрыть на неделю">✕</button></span>`;
-    bar.classList.remove("hidden");
-    const on1 = $("push-bar-on"); if (on1) on1.addEventListener("click", (e) => busy(e.currentTarget, async () => { await enablePush(); pushBar(); }));
-    $("push-bar-tg").addEventListener("click", () => telegramLink());
-    $("push-bar-x").addEventListener("click", () => { try { localStorage.setItem("nh_pushbar_off", String(Date.now() + 7 * 86400000)); } catch (e) { /* ignore */ } bar.classList.add("hidden"); });
+  // the home page shows a card until notifications are on here (or dismissed for a week): "ios" | "off" | ""
+  async function pushNeeded() {
+    try { if (Number(localStorage.getItem("nh_pushbar_off") || 0) > Date.now()) return ""; } catch (e) { /* ignore */ }
+    if (window.innerWidth > 760) return "";
+    if (isIOS && !standalone) return "ios";
+    try { const reg = ("PushManager" in window && "serviceWorker" in navigator) ? await pushRegistration() : null; if (reg && await reg.pushManager.getSubscription()) return ""; } catch (e) { /* ignore */ }
+    return ("PushManager" in window) ? "off" : "";
   }
   try { $("notif-sound").checked = localStorage.getItem("nh_sound") !== "0"; } catch (e) { /* ignore */ }
   $("notif-sound").addEventListener("change", (e) => { try { localStorage.setItem("nh_sound", e.target.checked ? "1" : "0"); } catch (err) { /* ignore */ } });
@@ -1735,12 +2166,13 @@
       $("nav-tasks").classList.toggle("hidden", !d.my_open_tasks);
       $("tab-unread").textContent = d.unread || ""; $("tab-unread").classList.toggle("hidden", !d.unread);
       $("tab-tasks").textContent = d.my_open_tasks || ""; $("tab-tasks").classList.toggle("hidden", !d.my_open_tasks);
+      $("top-dot").classList.toggle("hidden", !d.unread);
       if (d.latest) {
         if (lastSeenMsg !== null && d.latest.id > lastSeenMsg) {
           chime(); showPopup(d.latest);
           // a new message moves deals: repaint the board / home / clients if nothing is being edited or dragged,
           // and put the page (and the board) back where the eye left it
-          if (["deals", "home", "clients"].includes(S.route) && !S.dragging && $("modal").classList.contains("hidden") && !/^(deal-q|c-q)$/.test((document.activeElement || {}).id || "")) {
+          if (["deals", "home", "clients"].includes(S.route) && !S.dragging && $("modal").classList.contains("hidden") && $("sheet").classList.contains("hidden") && !/^(deal-q|c-q|search-q)$/.test((document.activeElement || {}).id || "")) {
             const sy = window.scrollY, main = $("main"), my = main.scrollTop; // the phone shell scrolls <main>, desktop scrolls the window
             const kb = $("kanban"); const kx = kb ? kb.scrollLeft : 0; const cols = kb ? Array.from(kb.querySelectorAll(".kcol")).map((c) => c.scrollTop) : [];
             navigate(() => {
@@ -1765,6 +2197,7 @@
   // Phones: the shell follows the keyboard (js/keyboard.js); frames get the visible box
   if (NH.keyboard) {
     NH.keyboard.watch({ frames: () => [inboxFrame, cashFrame].filter(Boolean) });
+    NH.keyboard.tapToDebug($("top-title"));
     NH.keyboard.tapToDebug(document.querySelector(".side__brand"));
   }
   async function boot() {
@@ -1774,11 +2207,11 @@
     window.addEventListener("resize", () => $("tabbar").classList.toggle("hidden", window.innerWidth > 760));
     document.body.classList.toggle("is-admin", S.me.role === "admin");
     $("me-name").textContent = S.me.name;
+    $("me-av").textContent = (S.me.name || "?").split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase();
     $("me-mail").textContent = S.me.email;
     S.users = await get("/users").catch(() => []);
-    try { const ss = await get("/session"); if (ss && ss.times) S.times = ss.times; if (ss && ss.version) $("me-mail").textContent = `${S.me.email} · v${ss.version}`; } catch (e) { /* defaults stay */ }
+    try { const ss = await get("/session"); if (ss && ss.times) S.times = ss.times; if (ss && ss.version) { $("me-mail").textContent = `${S.me.email} · v${ss.version}`; $("brand-sub").textContent = `CRM · v${ss.version}`; } } catch (e) { /* defaults stay */ }
     pushState();
-    pushBar();
     navigate();
     badges();
   }

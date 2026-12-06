@@ -2,8 +2,8 @@
    phone held in one hand: big tiles, three big account buttons, one big
    «Записать». Every motion is short (150–260 ms) and only on transform/opacity. */
 :root {
-  --bg:#F5F6F8; --card:#FFFFFF; --sep:#E5E7EB; --label:#111827; --label-2:#6B7280; --label-3:#9CA3AF;
-  --blue:#2563EB; --blue-soft:#EEF3FF; --blue-text:#1D4ED8; --green:#16A34A; --green-soft:#ECFDF3; --red:#DC2626; --red-soft:#FEF2F2; --orange:#D97706; --orange-soft:#FFF7ED;
+  --bg:#F6F7FB; --card:#FFFFFF; --sep:#E5E7EB; --label:#111827; --label-2:#6B7280; --label-3:#9CA3AF;
+  --blue:#5B47E0; --blue-soft:#EFEDFD; --blue-text:#4B37CF; --green:#16A34A; --green-soft:#ECFDF3; --red:#DC2626; --red-soft:#FEF2F2; --orange:#D97706; --orange-soft:#FFF7ED;
   --r:12px; --ease:cubic-bezier(.2,.8,.2,1);
 }
 * { box-sizing:border-box; margin:0; padding:0; }
@@ -47,7 +47,7 @@ h3 { font-size:16px; font-weight:700; }
 .apt.is-on { background:var(--blue); border-color:var(--blue); color:#fff; }
 .apt.is-on small { color:rgba(255,255,255,.75); }
 .apt.is-on::after { content:""; position:absolute; inset:-1.5px; border-radius:11px; animation:pop .32s var(--ease); pointer-events:none; }
-@keyframes pop { 0% { box-shadow:0 0 0 0 rgba(37,99,235,.45); } 100% { box-shadow:0 0 0 10px rgba(37,99,235,0); } }
+@keyframes pop { 0% { box-shadow:0 0 0 0 rgba(91,71,224,.45); } 100% { box-shadow:0 0 0 10px rgba(91,71,224,0); } }
 .receiver { margin-top:10px; padding-top:10px; border-top:1px dashed var(--sep); animation:view-in .2s var(--ease); }
 .receiver .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
 .chip { padding:7px 12px; border-radius:9px; border:1.5px solid var(--sep); background:var(--bg); font-weight:600; transition:background .15s, border-color .15s, color .15s; }
@@ -76,7 +76,7 @@ h3 { font-size:16px; font-weight:700; }
 
 /* stay / note / date */
 .field { width:100%; border:1px solid var(--sep); border-radius:10px; padding:12px 14px; background:var(--card); outline:none; font-size:17px; transition:border-color .15s, box-shadow .15s; }
-.field:focus { border-color:var(--blue); box-shadow:0 0 0 3px rgba(37,99,235,.12); }
+.field:focus { border-color:var(--blue); box-shadow:0 0 0 3px rgba(91,71,224,.12); }
 .field.bad { border-color:var(--red); }
 .row { display:flex; gap:10px; align-items:center; }
 .row > * { min-width:0; }
@@ -86,7 +86,7 @@ h3 { font-size:16px; font-weight:700; }
 .hint { font-size:13px; color:var(--label-2); margin-top:6px; min-height:18px; }
 
 /* the big button */
-.go { position:sticky; bottom:calc(12px + env(safe-area-inset-bottom, 0px)); z-index:10; width:100%; padding:16px; border-radius:14px; background:var(--blue); color:#fff; font-size:19px; font-weight:700; box-shadow:0 8px 24px rgba(37,99,235,.28); display:flex; justify-content:center; align-items:center; gap:10px; transition:transform .12s, opacity .2s, background .2s; }
+.go { position:sticky; bottom:calc(12px + env(safe-area-inset-bottom, 0px)); z-index:10; width:100%; padding:16px; border-radius:14px; background:var(--blue); color:#fff; font-size:19px; font-weight:700; box-shadow:0 8px 24px rgba(91,71,224,.28); display:flex; justify-content:center; align-items:center; gap:10px; transition:transform .12s, opacity .2s, background .2s; }
 .go:active { transform:scale(.98); }
 .go:disabled { opacity:.5; box-shadow:none; }
 .go.busy { pointer-events:none; }

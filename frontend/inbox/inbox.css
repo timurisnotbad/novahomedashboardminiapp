@@ -1,11 +1,11 @@
 /* «Чаты» — shared WhatsApp inbox. Same brand as the dashboard (caramel tint,
    iOS-like neutrals); two panes on desktop, one pane on phones. */
 :root {
-  --bg:#F2F2F7; --card:#FFFFFF; --sep:rgba(60,60,67,.13);
+  --bg:#F6F7FB; --card:#FFFFFF; --sep:rgba(60,60,67,.13);
   --label:#1C1C1E; --label-2:#8A8A8E; --label-3:#C2C2C7;
-  --tint:#2563EB; --tint-text:#1D4ED8; --tint-soft:#DBEAFE;
-  --out:#DBEAFE; --in:#FFFFFF; --chat-bg:#EEF2F7;
-  --green:#22C55E; --red:#EF4444; --orange:#F59E0B; --blue:#2563EB;
+  --tint:#5B47E0; --tint-text:#4B37CF; --tint-soft:#EFEDFD;
+  --out:#E9E5FD; --in:#FFFFFF; --chat-bg:#EEF2F7;
+  --green:#22C55E; --red:#EF4444; --orange:#F59E0B; --blue:#5B47E0;
   --fill:#E9E9EE; --r:14px;
 }
 * { box-sizing:border-box; margin:0; padding:0; }
@@ -107,7 +107,7 @@ svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.9;
 .ib-conv__sub { font-size:13px; color:var(--label-2); }
 .ib-conv__sub a { color:inherit; }
 /* header pills: status and assignee — same shape as the CRM filters, custom chevron */
-.ib-draft { margin:0 12px 6px; padding:10px 12px; border:1px solid var(--tint, #2563EB); border-radius:12px; background:rgba(37,99,235,.06); font-size:14px; }
+.ib-draft { margin:0 12px 6px; padding:10px 12px; border:1px solid var(--tint, #2563EB); border-radius:12px; background:rgba(91,71,224,.06); font-size:14px; }
 .ib-draft__head { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:var(--label-2); margin-bottom:4px; }
 .ib-draft__text { white-space:pre-wrap; }
 .ib-draft__btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
@@ -255,6 +255,9 @@ textarea.ib-field { resize:vertical; min-height:80px; }
   .ib-done { width:44px; height:44px; margin-left:-6px; border-width:1px; }
   .ib .ib-link, .ib .ib-eta, .ib .ib-bkinfo { min-height:40px; display:inline-flex; align-items:center; }
   .ib .ib-link.attn { padding:8px 14px; }
+  /* keyboard open: only the name row stays, so the thread keeps as many lines as possible */
+  body.kb .ib-conv__head { grid-template-areas:"back who who rcpt pen"; padding:4px 10px; }
+  body.kb #cl-status, body.kb #assignee, body.kb #ai-mode, body.kb .ib-booking { display:none; }
 }
 /* touch screens have no hover: the per-message «Ответить» stays visible, small and faint */
 @media (hover: none) {

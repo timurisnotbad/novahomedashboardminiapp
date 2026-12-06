@@ -348,6 +348,20 @@ def my_password(payload: PasswordIn, request: Request, response: Response, user:
 
 
 # ---- home ---------------------------------------------------------------------
+@router.get("/dashboard")
+def dashboard(user: dict = Depends(current_user)):  # noqa: B008
+    d = crm_ext.dashboard(user["id"])
+    d["wa"] = inbox.bridge_status().get("status")
+    if user.get("role") != "admin":
+        d["numbers"] = {k: v for k, v in (d.get("numbers") or {}).items() if k in ("occupancy", "occupied", "available", "free", "occupancy_d", "week_ahead", "calendar", "spark_occupancy")}
+    return d
+
+
+@router.get("/search")
+def search(q: str = "", user: dict = Depends(current_user)):  # noqa: B008
+    return crm_ext.search(q)
+
+
 @router.get("/home")
 def home(user: dict = Depends(current_user)):  # noqa: B008
     d = crm_amo.home(user["id"])
@@ -1104,9 +1118,9 @@ def chats_search(q: str = "", user: dict = Depends(current_user)):  # noqa: B008
 
 
 @router.get("/debts")
-def debts(user: dict = Depends(current_user)):  # noqa: B008
-    """Who owes money: unpaid / partly paid stays, current and recent."""
-    return crm_ext.debts()
+def debts(past: int = 0, user: dict = Depends(current_user)):  # noqa: B008
+    """Who owes money: unpaid / partly paid stays living now or upcoming (+ the last 60 days with past=1)."""
+    return crm_ext.debts(bool(past))
 
 
 @router.get("/revenue")
@@ -1312,6 +1326,21 @@ def wa_logout(user: dict = Depends(admin_user)):  # noqa: B008
     return {"ok": True}
 
 
+def _cash_sheet_state() -> dict:
+    """«Подключения»: is the payments sheet set up, and do rows wait for it (v117)."""
+    out = {"enabled": config.FINANCE_ENABLED, "pending": 0, "errors": 0, "last_ok": None, "last_error": ""}
+    try:
+        with database.get_conn() as conn:
+            r = conn.execute("SELECT SUM(CASE WHEN sheet_status = 'pending' THEN 1 ELSE 0 END), SUM(CASE WHEN sheet_status = 'error' THEN 1 ELSE 0 END), "
+                             "MAX(CASE WHEN sheet_status = 'ok' THEN sheet_at END) FROM cash_lines WHERE COALESCE(void, 0) = 0").fetchone()
+            out.update(pending=r[0] or 0, errors=r[1] or 0, last_ok=r[2])
+            e = conn.execute("SELECT sheet_error FROM cash_lines WHERE sheet_status = 'error' ORDER BY id DESC LIMIT 1").fetchone()
+            out["last_error"] = config.redact(e[0] or "")[:200] if e else ""
+    except Exception:  # noqa: BLE001 — no cash tables yet
+        pass
+    return out
+
+
 @router.get("/integrations")
 def integrations(user: dict = Depends(current_user)):  # noqa: B008
     with database.get_conn() as conn:
@@ -1321,6 +1350,7 @@ def integrations(user: dict = Depends(current_user)):  # noqa: B008
                            "bookings": n, "interval_min": config.SYNC_INTERVAL_MINUTES, "apartments": len(config.APARTMENTS),
                            "push_log": rc_push.recent_log(10), "rates": rc_rates.status()},
         "healthchecks": {"configured": bool(config.HEARTBEAT_URL_SERVER or config.HEARTBEAT_URL_BOT)},
+        "cash": _cash_sheet_state(),
         "telegram": {"configured": bool(config.BOT_TOKEN), "webapp_url": config.WEBAPP_URL},
         "settings": {"auto_tasks": crm.get_setting("auto_tasks", "0") == "1",
                      "auto_deal": crm.get_setting("auto_deal", "1") == "1",
@@ -1467,6 +1497,29 @@ def analytics_view(days: int = 30, start: str = "", end: str = "", user: dict = 
         return analytics.manager_stats(max(1, min(days, 366)), start or None, end or None)
     except ValueError as exc:
         _bad(exc)
+
+
+@router.get("/stats")
+def stats_view(period: str = "month", date: str = "", start: str = "", end: str = "", apt: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    """Bookings statistics from the chessboard: ADR, occupancy, RevPAR, ALOS… with the previous period and a year ago."""
+    from .. import stats
+    try:
+        return stats.report(period, date, start, end, apt)
+    except ValueError as exc:
+        _bad(exc)
+
+
+@router.get("/stats/export.xlsx")
+def stats_export(period: str = "month", date: str = "", start: str = "", end: str = "", apt: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    from fastapi.responses import Response as RawResponse
+    from .. import stats
+    try:
+        data = stats.export_xlsx(period, date, start, end, apt)
+    except ValueError as exc:
+        _bad(exc)
+    name = f"nova-statistika-{crm._now()[:10]}.xlsx"
+    return RawResponse(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/integrations/rc_probe")

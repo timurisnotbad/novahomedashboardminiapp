@@ -386,11 +386,13 @@ def export_clients_xlsx() -> bytes:
 # ---------------------------------------------------------------------------
 # Revenue by channel (RC mirror; refreshed by every sync)
 # ---------------------------------------------------------------------------
-def debts() -> dict:
-    """Bookings with money owed: stays that end in the last 60 days or later,
-    not fully paid. Sorted: living now first, then upcoming by check-in."""
+def debts(past: bool = False) -> dict:
+    """Bookings with money owed: living now and upcoming stays, not fully paid
+    (v117: finished stays only with `past`, last 60 days — RealtyCalendar often
+    keeps old payments unmarked, so they made the total look wrong).
+    Sorted: living now first, then upcoming by check-in, then past."""
     today = date.today()
-    since = (today - timedelta(days=60)).isoformat()
+    since = (today - timedelta(days=60)).isoformat() if past else today.isoformat()
     with database.get_conn() as conn:
         rows = [dict(r) for r in conn.execute(
             "SELECT * FROM bookings WHERE COALESCE(is_delete, 0) = 0 AND end_date >= ? AND COALESCE(status, '') NOT IN ('cancelled', 'canceled') "
@@ -405,15 +407,17 @@ def debts() -> dict:
         if b.get("pay") not in ("unpaid", "prepaid") or not (float(b.get("debt") or 0) > 0):
             continue
         t = today.isoformat()
-        b["when"] = "now" if b["checkin"] <= t < b["checkout"] else "next" if b["checkin"] > t else "past"
+        b["when"] = "now" if b["checkin"] <= t <= b["checkout"] else "next" if b["checkin"] > t else "past"
         b["deal_id"] = deals.get(b["id"])
         b["client_id"] = cm.get((b["phone"] or "")[-9:]) if b.get("phone") else None
         items.append(b)
     crm._contact_states(items)  # noqa: SLF001
     items.sort(key=lambda b: ({"now": 0, "next": 1, "past": 2}[b["when"]], b["checkin"]))
-    keep = ("id", "apartment", "guest", "phone", "checkin", "checkout", "amount", "paid", "debt", "pay", "contact", "deal_id", "client_id", "when", "source")
+    keep = ("id", "apartment", "guest", "phone", "checkin", "checkout", "amount", "paid", "debt", "pay", "contact", "deal_id", "client_id", "when", "source", "chat_id")
     out = [{k: b.get(k) for k in keep} for b in items]
-    return {"items": out, "total": round(sum(float(b["debt"] or 0) for b in out), 2), "count": len(out)}
+    cur = [b for b in out if b["when"] != "past"]
+    return {"items": out, "total": round(sum(float(b["debt"] or 0) for b in cur), 2), "count": len(cur),
+            "past_total": round(sum(float(b["debt"] or 0) for b in out if b["when"] == "past"), 2), "past": past}
 
 
 def revenue(month: str) -> dict:
@@ -1205,3 +1209,128 @@ def run_stage_actions(deal_id: int, stage_id: int, uid: int) -> list[dict]:
                  f"[{ {'message': 'сообщение', 'task': 'задача', 'notify': 'уведомление'}[a['kind']] }] {text}", status, error, key)
         out.append({"kind": a["kind"], "status": status, "error": error})
     return out
+
+
+# ---------------------------------------------------------------------------
+# Home page (v117): today by the hour, what needs attention, numbers that mean something
+# ---------------------------------------------------------------------------
+def dashboard(uid: int) -> dict:
+    from . import analytics, stats
+    today = date.today()
+    t = today.isoformat()
+    day = crm.bookings_day(t)
+    dci, dco = crm.default_times()
+    etas = crm.eta_map()
+    events = []
+    next_in = {b["apartment"]: b for b in day["arrivals"]}
+    for b in day["departures"]:
+        nxt = next_in.get(b["apartment"])
+        tm = crm._hm(b.get("departure_time"), dco)  # noqa: SLF001
+        gap = None
+        if nxt:
+            ti = (etas.get(nxt["id"]) or {}).get("eta") or crm._hm(nxt.get("arrival_time"), dci)  # noqa: SLF001
+            gap = (int(ti[:2]) * 60 + int(ti[3:5])) - (int(tm[:2]) * 60 + int(tm[3:5]))
+        events.append({"kind": "out", "time": tm, "time_set": bool(b.get("departure_time")), "id": b["id"], "apartment": b["apartment"], "guest": b["guest"],
+                       "pay": b.get("pay"), "debt": b.get("debt"), "amount": b.get("amount"), "nights": b.get("nights"), "source": b.get("source"),
+                       "turnover": bool(nxt), "gap_min": gap, "tight": gap is not None and gap < 180, "chat_id": b.get("chat_id"),
+                       "next_time": ((etas.get(nxt["id"]) or {}).get("eta") or crm._hm(nxt.get("arrival_time"), dci)) if nxt else None})  # noqa: SLF001
+    for b in day["arrivals"]:
+        e = etas.get(b["id"]) or {}
+        tm = e.get("eta") or crm._hm(b.get("arrival_time"), dci)  # noqa: SLF001
+        events.append({"kind": "in", "time": tm, "time_set": bool(e.get("eta") or b.get("arrival_time")), "eta_note": e.get("note") or "",
+                       "id": b["id"], "apartment": b["apartment"], "guest": b["guest"], "phone": b.get("phone"), "pay": b.get("pay"),
+                       "debt": b.get("debt") if b.get("pay") in ("unpaid", "prepaid", "unconfirmed") else 0, "paid": b.get("paid"),
+                       "amount": b.get("amount"), "nights": b.get("nights"), "source": b.get("source"), "contact": b.get("contact"), "chat_id": b.get("chat_id")})
+    events.sort(key=lambda e: (e["time"], 0 if e["kind"] == "out" else 1, e["apartment"] or ""))
+    unpaid = [e for e in events if e["kind"] == "in" and e.get("pay") in ("unpaid", "prepaid", "unconfirmed") and float(e.get("debt") or 0) > 0]
+    nocontact = [e for e in events if e["kind"] == "in" and e.get("contact") == "none"]
+    tight = [e for e in events if e["kind"] == "out" and e.get("tight")]
+    now = datetime.now()
+    monday = today - timedelta(days=today.weekday())
+    week0, week1 = monday.isoformat() + "T00:00", (monday + timedelta(days=6)).isoformat() + "T23:59"
+    with database.get_conn() as conn:
+        waiting = [dict(r) for r in conn.execute(
+            "SELECT id, COALESCE(NULLIF(name, ''), NULLIF(push_name, ''), phone) AS title, channel, last_at, last_text, unread FROM inbox_chats "
+            "WHERE unread > 0 AND COALESCE(last_dir, 'in') = 'in' ORDER BY last_at").fetchall()]
+        tk = conn.execute(
+            f"SELECT SUM(CASE WHEN status = 'done' AND done_at >= ? AND done_at <= ? THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN status = 'open' AND due >= ? AND due <= ? AND due >= ? THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN status = 'open' AND due < ? AND due >= ? THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN status = 'open' AND due < ? THEN 1 ELSE 0 END) "
+            f"FROM crm_tasks WHERE {crm.MANUAL_ONLY}",
+            (week0, week1, week0, week1, crm._now(), crm._now(), (today - timedelta(days=7)).isoformat(), (today - timedelta(days=7)).isoformat())).fetchone()  # noqa: SLF001
+        mine = conn.execute(f"SELECT COUNT(*) FROM crm_tasks WHERE status = 'open' AND {crm.MANUAL_ONLY} AND assignee_uid = ? AND due IS NOT NULL "
+                            "AND due <= ? AND due >= ?", (uid, t + "T23:59", (today - timedelta(days=7)).isoformat())).fetchone()[0]
+        recent = [dict(r) for r in conn.execute(
+            "SELECT * FROM bookings WHERE COALESCE(is_delete, 0) = 0 AND end_date >= ? AND COALESCE(status, '') NOT IN ('cancelled', 'canceled') "
+            "AND COALESCE(created_at, first_seen) <= ? ORDER BY COALESCE(created_at, first_seen) DESC, id DESC LIMIT 6", (t, now.isoformat(timespec="seconds"))).fetchall()]
+    oldest = None
+    for c in waiting:
+        try:
+            mins = int((now - datetime.fromisoformat(str(c["last_at"])[:19])).total_seconds() // 60)
+        except (TypeError, ValueError):
+            continue
+        c["wait_min"] = max(0, mins)
+        if oldest is None or c["wait_min"] > oldest["wait_min"]:
+            oldest = c
+    try:
+        a7 = analytics.manager_stats(7)["totals"]
+        a14 = analytics.manager_stats(7, (today - timedelta(days=13)).isoformat(), (today - timedelta(days=7)).isoformat())["totals"]
+        reply = {"median": a7.get("median"), "prev": a14.get("median"), "within15": a7.get("within15")}
+    except Exception:  # noqa: BLE001
+        reply = {"median": None, "prev": None, "within15": None}
+    new_b = []
+    for r in recent:
+        b = crm._booking_out(r)  # noqa: SLF001
+        new_b.append({k: b.get(k) for k in ("id", "apartment", "guest", "phone", "checkin", "checkout", "nights", "amount", "paid", "pay", "source")}
+                     | {"created": str(r.get("created_at") or r.get("first_seen") or "")[:19]})
+    try:
+        nums = stats.home_numbers()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("home numbers failed: %s", exc)
+        nums = {}
+    return {
+        "date": t, "now": now.isoformat(timespec="minutes"), "numbers": nums, "events": events,
+        "arrivals": len(day["arrivals"]), "departures": len(day["departures"]), "staying": len(day["staying"]),
+        "attention": {
+            "unpaid": [{"id": e["id"], "apartment": e["apartment"], "guest": e["guest"], "debt": e["debt"]} for e in unpaid],
+            "unpaid_sum": round(sum(float(e["debt"] or 0) for e in unpaid), 2),
+            "waiting": len(waiting), "oldest": {"id": oldest["id"], "title": oldest["title"], "wait_min": oldest["wait_min"]} if oldest else None,
+            "waiting_list": [{"id": c["id"], "title": c["title"], "wait_min": c.get("wait_min"), "unread": c["unread"]} for c in waiting[:5]],
+            "nocontact": [{"id": e["id"], "apartment": e["apartment"], "guest": e["guest"]} for e in nocontact],
+            "tight": [{"id": e["id"], "apartment": e["apartment"], "gap_min": e["gap_min"]} for e in tight],
+        },
+        "reply": reply,
+        "tasks": {"done": tk[0] or 0, "open": tk[1] or 0, "overdue": tk[2] or 0, "old_overdue": max(0, (tk[3] or 0) - (tk[2] or 0)), "mine_today": mine},
+        "new_bookings": new_b, "last_sync": database.last_sync(), "features": config.features(),
+        "report": crm.arrivals_report(t, day), "report_last_sent": crm.get_setting("report_last_sent", ""),
+    }
+
+
+def search(q: str, limit: int = 8) -> dict:
+    """The top bar: bookings, guests and chats in one answer."""
+    q = (q or "").strip()
+    if len(q) < 2:
+        return {"bookings": [], "clients": [], "chats": []}
+    ql = q.lower()
+    qd = "".join(ch for ch in q if ch.isdigit())
+    with database.get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM bookings WHERE COALESCE(is_delete, 0) = 0 AND COALESCE(status, '') NOT IN ('cancelled', 'canceled') "
+            "AND begin_date >= ? ORDER BY begin_date DESC", ((date.today() - timedelta(days=1100)).isoformat(),)).fetchall()]
+    t = date.today().isoformat()
+    found = []
+    for r in rows:
+        name = (r.get("client_name") or "").lower()
+        phone = "".join(ch for ch in str(r.get("client_phone") or "") if ch.isdigit())
+        if ql in name or ql == (r.get("apartment_name") or "").lower() or ql in (r.get("apartment_name") or "").lower() \
+                or (len(qd) >= 4 and (qd in phone or qd in str(r["id"]))):
+            found.append(r)
+    found.sort(key=lambda r: (0 if r["end_date"] >= t else 1, abs((date.fromisoformat(r["begin_date"][:10]) - date.today()).days)))
+    bookings = []
+    for r in found[:limit]:
+        b = crm._booking_out(r)  # noqa: SLF001
+        bookings.append({k: b.get(k) for k in ("id", "apartment", "guest", "checkin", "checkout", "nights", "amount", "pay", "source")})
+    clients = [{k: c.get(k) for k in ("id", "name", "phone", "email", "status")} for c in crm.clients(q, limit=limit)]
+    chats = [{k: c.get(k) for k in ("id", "title", "phone", "channel", "channel_name", "last_text", "last_at")} for c in inbox.chat_list(q, "all", "", limit)]
+    return {"bookings": bookings, "clients": clients, "chats": chats}

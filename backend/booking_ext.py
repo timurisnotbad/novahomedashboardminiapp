@@ -171,18 +171,9 @@ def catchup_progress(found_more: bool, deep: bool) -> None:
 
 
 def _alert_session(kind: str) -> None:
-    """Telegram to the owner, once per hour, while a person is needed at the extranet."""
-    from . import config as _cfg, notify
-    stamp = _state.get("alerted") or ""
-    if stamp.startswith(kind) and (datetime.now() - datetime.fromisoformat(stamp.split("|", 1)[1])).total_seconds() < 3600:
-        return
-    _state["alerted"] = f"{kind}|{datetime.now().isoformat(timespec='seconds')}"
-    try:
-        if _cfg.BOT_TOKEN and _cfg.notify_targets():
-            from . import alerts
-            alerts.broadcast("system", f"⚠️ Booking.com: {SESSION_TEXT[kind]}. Пока это не сделано, сообщения гостей Booking не приходят в CRM.")
-    except Exception:  # noqa: BLE001
-        logger.exception("session alert failed")
+    """No Telegram message any more (owner, v117: the hourly «вкладка экстранета закрыта»
+    was pure spam). The state stays visible in CRM → Подключения → Booking.com."""
+    _state["alerted"] = kind
 
 
 def status() -> dict:
