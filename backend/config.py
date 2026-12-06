@@ -379,7 +379,7 @@ API_PREFIX = "/api"
 # Release number. The frontend carries the same number (frontend/js/api.js) and
 # warns when the running server is older — i.e. restart_all.bat did not replace
 # the old process and the new files on disk are served by old code.
-APP_VERSION = "114"
+APP_VERSION = "115"
 
 
 def features() -> dict:
@@ -396,7 +396,8 @@ def redact(text: str) -> str:
     an error shown in the UI (bot tokens travel inside Bot API URLs)."""
     out = str(text or "")
     for sec in (BOT_TOKEN, TG_GUEST_BOT_TOKEN, WAZZUP_API_KEY, INBOX_SECRET, APP_SECRET, RC_TOKEN, OWNER_KEY, PAY_KEY,
-                WA_CLOUD_TOKEN, IG_PAGE_TOKEN, FB_PAGE_TOKEN, META_APP_SECRET, SMTP_PASSWORD, TG_API_HASH, ANTHROPIC_API_KEY, OPENAI_API_KEY):
+                WA_CLOUD_TOKEN, IG_PAGE_TOKEN, FB_PAGE_TOKEN, META_APP_SECRET, SMTP_PASSWORD, TG_API_HASH, ANTHROPIC_API_KEY, OPENAI_API_KEY,
+                os.environ.get("GITHUB_TOKEN", "")):
         if sec and len(sec) >= 8:
             out = out.replace(sec, "***")
     return out

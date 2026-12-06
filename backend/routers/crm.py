@@ -1430,6 +1430,30 @@ def facebook_subscribe(user: dict = Depends(admin_user)):  # noqa: B008
         raise HTTPException(status_code=424, detail=config.redact(str(exc))[:300]) from exc
 
 
+@router.get("/update")
+async def update_status(check: int = 0, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import updater
+    return await asyncio.get_event_loop().run_in_executor(None, lambda: updater.status(bool(check)))
+
+
+@router.post("/update/apply")
+async def update_apply(payload: dict | None = None, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import updater
+    try:
+        return await asyncio.get_event_loop().run_in_executor(None, lambda: updater.apply(force=bool((payload or {}).get("force")), who=user["name"]))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)[:300]) from exc
+
+
+@router.post("/update/rollback")
+async def update_rollback(payload: dict | None = None, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import updater
+    try:
+        return await asyncio.get_event_loop().run_in_executor(None, lambda: updater.rollback((payload or {}).get("name")))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)[:300]) from exc
+
+
 @router.get("/uptime")
 def uptime_view(user: dict = Depends(admin_user)):  # noqa: B008
     from .. import uptime

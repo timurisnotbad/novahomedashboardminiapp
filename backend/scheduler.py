@@ -93,6 +93,14 @@ def _task_alerts():
         logger.warning("task alerts failed: %s", exc)
 
 
+def _self_update():
+    try:
+        from . import updater
+        updater.nightly()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("self-update failed: %s", exc)
+
+
 def _cash_retry():
     try:
         from . import cash
@@ -224,6 +232,7 @@ def start() -> None:
     _scheduler.add_job(_housekeeping, "cron", hour=4, minute=17, id="housekeeping", max_instances=1, coalesce=True)
     _scheduler.add_job(_ai_followups, "interval", minutes=10, id="ai_followups", max_instances=1, coalesce=True)
     _scheduler.add_job(_cash_retry, "interval", minutes=10, id="cash_retry", max_instances=1, coalesce=True)
+    _scheduler.add_job(_self_update, "interval", minutes=10, id="self_update", max_instances=1, coalesce=True)
     _scheduler.add_job(_task_alerts, "interval", minutes=5, id="task_alerts", max_instances=1, coalesce=True)
     _scheduler.start()
     logger.info("Scheduler started (sync %s min, reminders 10 min, summary 22:00, watchdog 1 min)",

@@ -84,6 +84,8 @@ async def lifespan(app: FastAPI):
         from . import bg, uptime
         uptime.init_db()
         bg.run(uptime.on_start)  # was the server down? why (Windows event log) — owners are told once
+        from . import updater
+        bg.run(updater.on_start)  # «обновлено до vNNN» once after a self-update
     except Exception as exc:  # noqa: BLE001
         logger.warning("uptime check failed: %s", exc)
     asyncio.create_task(_initial_sync())  # don't block startup on the network
