@@ -44,6 +44,8 @@
     me: null, agents: [], rev: 0, chats: new Map(), only: "all", q: "",
     open: null, msgs: [], reply: null, wa: "…", loadingOlder: false, noOlder: false,
     more: false, loadingMore: false, needReply: null,  // chat list paging; «нужен ответ» = chats with unread>0 (server-wide when the poll says so)
+    cache: new Map(),  // chat id → its last loaded messages: a chat opened again shows at once, the network only adds what is new
+    seen: 0, loadingChat: false,
   };
 
   // ---- helpers -------------------------------------------------------------
@@ -85,11 +87,29 @@
   }
   const dm = (s) => (s ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : "");
   const COLORS = ["#2563EB", "#5B8DEF", "#2EAD6B", "#D9534F", "#8E6CC6", "#E08A2B", "#2A9DA8", "#C2577F"];
-  function avatar(c) {
+  function avatar(c, sm) {
     const t = (c.title || "?").replace(/^\+/, "");
     const letters = /\d/.test(t[0]) ? "#" : t.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
     const color = COLORS[(c.id || 0) % COLORS.length];
-    return `<div class="ib-av ch-${esc(c.channel || "wa")}" style="background:${color}" title="${esc(c.channel_name || "WhatsApp")}">${esc(letters)}</div>`;
+    return `<div class="ib-av ${sm ? "sm" : ""} ch-${esc(c.channel || "wa")}" style="background:${color}" title="${esc(c.channel_name || "WhatsApp")}">${esc(letters)}</div>`;
+  }
+  // keyed DOM patch: only the rows whose html changed are rebuilt, the rest stay as they are
+  // (no flicker, images and voice messages are not reloaded, a playing audio keeps playing)
+  const tplEl = document.createElement("template");
+  function makeEl(it) { tplEl.innerHTML = it.h; const el = tplEl.content.firstElementChild; el.dataset.k = it.k; el._h = it.h; return el; }
+  function patch(box, items) {
+    const old = new Map();
+    Array.from(box.children).forEach((el) => { if (el.dataset && el.dataset.k && !old.has(el.dataset.k)) old.set(el.dataset.k, el); else el.remove(); });
+    let ref = box.firstElementChild;
+    items.forEach((it) => {
+      let el = old.get(it.k);
+      if (el) {
+        old.delete(it.k);
+        if (el._h !== it.h) { const n = makeEl(it); if (ref === el) ref = n; el.replaceWith(n); el = n; }
+      } else el = makeEl(it);
+      if (el === ref) ref = ref.nextElementSibling; else box.insertBefore(el, ref);
+    });
+    old.forEach((el) => el.remove());
   }
   const TICK1 = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.4 4.4L19 7.3"/></svg>';
   const TICK2 = '<svg viewBox="0 0 24 24"><path d="M2 12.5l4.4 4.4L16 7.3"/><path d="M10 15l1.9 1.9L21.5 7.3"/></svg>';
@@ -108,12 +128,11 @@
       : `${esc(b.apartment)}`;
   }
   // chat list: every apartment the guest holds, with the stay dates — same dates are grouped («B-008, B-110 · 22–27.10»)
-  function staysLine(c) {
+  function stayTags(c) {
     const st = (c.stays && c.stays.length) ? c.stays : (c.booking ? [c.booking] : []);
-    if (!st.length) return "";
     const groups = [];
     st.forEach((b) => { const k = `${b.begin}|${b.end}|${b.when}`; let g = groups.find((x) => x.k === k); if (!g) { g = { k, b, apts: [] }; groups.push(g); } if (!g.apts.includes(b.apartment)) g.apts.push(b.apartment); });
-    return `<div class="ib-stay">${groups.map((g) => `<span class="ib-stay__g"><span class="ib-apt ${g.b.when === "now" ? "now" : g.b.when === "past" ? "past" : ""}">${esc(g.apts.join(", "))}</span> ${esc(dm(g.b.begin))}–${esc(dm(g.b.end))}${g.b.when === "past" ? " · был" : ""}</span>`).join("")}</div>`;
+    return groups.map((g) => `<span class="ib-tag ${g.b.when === "now" ? "now" : g.b.when === "past" ? "past" : ""}">${esc(g.apts.join(", "))} · ${esc(dm(g.b.begin))}–${esc(dm(g.b.end))}</span>`).join("");
   }
   let statuses = null;
   function loadStatuses() { if (statuses) return; req("/client-statuses").then((l) => { statuses = l || []; renderHead(); }).catch(() => { statuses = []; }); }
@@ -133,32 +152,35 @@
     return list.sort((a, b) => (b.last_at || "").localeCompare(a.last_at || ""));
   }
 
+  function rowHtml(c) {
+    const out = c.last_dir === "out";
+    const ai = out && S.ai && c.last_author === S.ai.author;
+    const who = out && c.last_author ? `<i>${ai ? "✨ ИИ" : esc(String(c.last_author).split(" ")[0])}:</i> ` : "";
+    const tags = stayTags(c) + (c.assignee ? `<span class="ib-tag who">${esc(c.assignee)}</span>` : "");
+    return `<div class="ib-chat ${S.open && S.open.id === c.id ? "is-on" : ""} ${c.unread ? "unread" : ""}" data-chat="${c.id}"><div class="ib-chat__in">
+      ${avatar(c)}
+      <div class="ib-chat__body">
+        <div class="ib-chat__top"><span class="ib-chat__name">${esc(c.title)}</span><span class="ib-chat__time">${out ? tick(c.last_status) : ""}${esc(shortWhen(c.last_at))}</span></div>
+        <div class="ib-chat__bot"><span class="ib-chat__last">${who}${esc(c.last_text || "")}</span>${c.unread ? `<span class="ib-badge">${c.unread}</span>` : ""}</div>
+        ${tags ? `<div class="ib-chat__tags">${tags}</div>` : ""}
+      </div>
+      ${c.unread ? `<button class="ib-done" data-done="${c.id}" title="Отметить обработанным без ответа" aria-label="Обработано">✓</button>` : ""}
+    </div></div>`;
+  }
   function renderList() {
     const list = visibleChats();
     const el = $("chat-list");
-    if (!list.length) {
-      el.innerHTML = `<div class="ib-list__empty">${S.q ? "Ничего не найдено" : S.only !== "all" ? "Пусто" : "Чатов пока нет — они появятся, как только WhatsApp будет подключён"}</div>`;
-    } else {
-      el.innerHTML = list.map((c) => {
-        const last = (c.last_dir === "out" ? tick(c.last_status) + (S.ai && c.last_author === S.ai.author ? "✨ " : "") : "") + esc(c.last_text || "");
-        return `<div class="ib-chat ${S.open && S.open.id === c.id ? "is-on" : ""} ${c.unread ? "unread" : ""}" data-chat="${c.id}">
-          ${avatar(c)}
-          <div class="ib-chat__body">
-            <div class="ib-chat__top"><span class="ib-chat__name">${esc(c.title)}</span><span class="ib-chat__time">${esc(shortWhen(c.last_at))}</span></div>
-            <div class="ib-chat__bot"><span class="ib-chat__last">${last}</span>${c.unread ? `<span class="ib-badge">${c.unread}</span>` : ""}</div>
-            ${staysLine(c)}
-            ${c.assignee ? `<div class="ib-who">👤 ${esc(c.assignee)}</div>` : ""}
-          </div>
-          ${c.unread ? `<button class="ib-done" data-done="${c.id}" title="Отметить обработанным без ответа" aria-label="Обработано">✓</button>` : ""}
-        </div>`;
-      }).join("");
-    }
-    if (S.more) el.insertAdjacentHTML("beforeend", `<button class="ib-more ib-more--chats" id="more-chats" ${S.loadingMore ? "disabled" : ""}>${S.loadingMore ? "Загружаю…" : "Показать ещё"}</button>`);
+    const items = list.length ? list.map((c) => ({ k: "c" + c.id, h: rowHtml(c) }))
+      : [{ k: "empty", h: `<div class="ib-list__empty">${S.q ? "Ничего не найдено" : S.only !== "all" ? "Пусто" : "Чатов пока нет — они появятся, как только WhatsApp будет подключён"}</div>` }];
+    if (S.more) items.push({ k: "more", h: `<button class="ib-more ib-more--chats" id="more-chats" ${S.loadingMore ? "disabled" : ""}>${S.loadingMore ? "Загружаю…" : "Показать ещё"}</button>` });
+    patch(el, items);
     // «нужен ответ» = the number of chats with unread>0 (not the sum of messages)
-    let local = 0;
-    S.chats.forEach((c) => { if (c.unread > 0) local++; });
+    let local = 0, mine = 0;
+    S.chats.forEach((c) => { if (c.unread > 0) { local++; if (S.me && c.assignee === S.me.name) mine++; } });
     const total = S.needReply != null ? Math.max(S.needReply, local) : local;
     $("unread-total").textContent = total ? String(total) : "";
+    $("mine-total").textContent = mine ? String(mine) : "";
+    $("back-badge").textContent = total ? (total > 999 ? Math.round(total / 100) / 10 + "K" : String(total)) : "";
     document.title = (total ? `(${total}) ` : "") + "Чаты · Nova Home";
   }
 
@@ -233,9 +255,9 @@
     const c = S.open && S.chats.get(S.open.id) || S.open;
     if (!c) return;
     $("conv-title").textContent = c.title;
-    const phone = c.phone ? `<a href="tel:+${esc(c.phone)}">+${esc(c.phone)}</a>` : "";
-    const ch = c.channel && c.channel !== "wa" ? `<span class="ib-chan ch-${esc(c.channel)}">${esc(c.channel_name || "")}</span>` : "";
-    $("conv-sub").innerHTML = [ch, phone, c.username ? `<a href="${c.channel === "ig" || c.channel === "wzig" ? "https://instagram.com/" : "https://t.me/"}${esc(c.username)}" target="_blank" rel="noopener">@${esc(c.username)}</a>` : "", c.push_name && c.push_name !== c.title ? "~" + esc(c.push_name) : ""].filter(Boolean).join(" · ");
+    const av = avatar(c, true);
+    if ($("conv-av")._h !== av) { $("conv-av").innerHTML = av; $("conv-av")._h = av; }
+    $("conv-sub").textContent = [c.channel_name || (c.channel === "wa" || !c.channel ? "WhatsApp" : ""), c.phone ? "+" + c.phone : "", c.username ? "@" + c.username : "", c.push_name && c.push_name !== c.title ? "~" + c.push_name : ""].filter(Boolean).join(" · ");
     // AI assistant: the per-chat mode and the pending draft
     const aiSel = $("ai-mode");
     if (aiSel) {
@@ -258,7 +280,9 @@
     const etaChip = c.booking && c.booking.begin >= today ? `<button class="ib-eta ${c.booking.eta ? "set" : ""}" id="bk-eta" title="Во сколько гость приедет — попадёт в утренний список для горничных">🕒 ${c.booking.eta ? "приедет в " + esc(c.booking.eta) + (c.booking.eta_note ? " · " + esc(c.booking.eta_note) : "") : "время приезда?"}</button>` : "";
     const docsBtn = c.booking ? `<button class="ib-eta ib-docsbtn" id="bk-docs" title="Отправить гостю квитанцию, подтверждение или счёт одним нажатием">📄 Документы</button>` : "";
     b.innerHTML = `<div class="ib-booking__row ${bkBtn ? "two" : ""}"><span>${c.booking ? bookingText(c.booking, true) : stayText || '<span class="ib-muted">Бронь не привязана</span>'}</span><span class="ib-booking__btns">${bkBtn}${c.booking && !c.booking.pinned ? `<button class="ib-link attn" id="bk-confirm" data-bk="${c.booking.id}" title="Бронь подобрана автоматически; после подтверждения по ней пойдут автосообщения гостю">✅ Подтвердить</button>` : ""}<button class="ib-link ${stay ? "attn" : ""}" id="bk-pick">${c.booking && c.booking.pinned ? "Изменить" : c.booking ? "Другая" : stay ? "Выбрать бронь" : "Привязать бронь"}</button></span></div>` + (receipt || etaChip || docsBtn ? `<div class="ib-booking__row ib-booking__rcpt">${receipt}${etaChip}${docsBtn}</div>` : "") + (c.client_notes ? `<div class="ib-notes">📝 ${esc(c.client_notes)}</div>` : "");
-    b.classList.remove("hidden");
+    // the pinned line under the header only when there is something to show (booking, Booking.com stay, notes)
+    b.classList.toggle("hidden", !(c.booking || stay || bkBtn || receipt || c.client_notes));
+    const mp = $("m-pick").querySelector("span"); if (mp) mp.textContent = c.booking ? (c.booking.pinned ? "Изменить бронь" : "Другая бронь") : "Привязать бронь";
     $("receipt").classList.toggle("hidden", !c.receipt_pending);
     const st = $("cl-status");
     loadStatuses();
@@ -275,18 +299,40 @@
     sel.classList.toggle("empty", !c.assignee);
   }
 
-  function msgHtml(m) {
+  const ICON = {
+    reply: '<svg viewBox="0 0 24 24"><path d="M10 8L4 13l6 5"/><path d="M4 13h10a6 6 0 0 1 6 6"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="M12.5 7.5l4 4"/></svg>',
+    del: '<svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M8 7l1 13h6l1-13"/></svg>',
+    copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  };
+  // our sent message that the channel lets us change / delete at the guest's side
+  const canEdit = (m) => m.direction === "out" && S.open && EDITABLE[S.open.channel] && ["sent", "delivered", "read"].includes(m.status) && m.wa_id && !String(m.wa_id).startsWith("local-") && !m.deleted_at;
+  function msgHtml(m, g) {
+    g = g || {};
     const out = m.direction === "out";
+    const d = (m.at || "").slice(0, 10);
+    const isAi = out && S.ai && m.author === S.ai.author;
+    const name = g.showName && m.author ? `<div class="ib-m__name ${isAi ? "ai" : ""}">${isAi ? "✨ " : ""}${esc(m.author)}</div>` : "";
+    const rowCls = (extra) => `ib-row ${out ? "out" : "in"} ${g.cont ? "cont" : ""} ${g.nxt ? "nxt" : "tail"} ${extra}`;
+    if (m.kind === "call") {
+      return `<div class="ib-row call" data-d="${d}"><div class="ib-m" data-mid="${m.id}"><div class="ib-m__b"><div class="ib-m__t">${esc(m.text || "📞 Пропущенный звонок")}</div><div class="ib-m__meta">${esc(hm(m.at))}</div></div></div></div>`;
+    }
+    if (m.deleted_at) {
+      return `<div class="${rowCls("deleted")}" data-d="${d}"><div class="ib-m" data-mid="${m.id}"><div class="ib-m__b">${name}<div class="ib-m__t">🚫 Сообщение удалено</div><div class="ib-m__meta">${esc(hm(m.at))}</div></div></div></div>`;
+    }
     let body = "";
     if (m.quoted_wa_id) {
       const q = S.msgs.find((x) => x.wa_id === m.quoted_wa_id);
-      body += `<div class="ib-m__q">${esc(q ? (q.text || kindLabel(q.kind)) : "Сообщение")}</div>`;
+      body += `<div class="ib-m__q" ${q ? `data-goto="${q.id}"` : ""}>${esc(q ? (q.text || kindLabel(q.kind)) : "Сообщение")}</div>`;
     }
     const url = m.media_url ? esc(m.media_url) : "";
+    let media = false;
     if (m.kind === "image" || m.kind === "sticker") {
-      body += url ? `<img class="ib-m__img" src="${url}" loading="lazy" alt="" data-zoom="${url}" ${m.kind === "sticker" ? 'style="max-width:160px"' : ""}/>` : `<div class="ib-m__doc">📷 <span>Фото</span></div>`;
+      body += url ? `<img class="ib-m__img" src="${url}" loading="lazy" decoding="async" alt="" data-zoom="${url}" ${m.kind === "sticker" ? 'style="max-width:160px"' : ""}/>` : `<div class="ib-m__doc">📷 <span>Фото</span></div>`;
+      media = !!url;
     } else if (m.kind === "video") {
-      body += url ? `<video class="ib-m__vid" src="${url}" controls preload="metadata"></video>` : `<div class="ib-m__doc">🎬 <span>Видео</span></div>`;
+      body += url ? `<video class="ib-m__vid" src="${url}" controls preload="metadata" playsinline></video>` : `<div class="ib-m__doc">🎬 <span>Видео</span></div>`;
+      media = !!url;
     } else if (m.kind === "audio") {
       body += url ? `<audio src="${url}" controls preload="none"></audio>` : `<div class="ib-m__doc">🎤 <span>Голосовое</span></div>`;
       body += m.transcript ? `<div class="ib-m__tr">🎙 ${esc(m.transcript)}</div>` : (S.ai && S.ai.transcribe && !out) ? `<button class="ib-m__trbtn" data-transcribe="${m.id}" title="Расшифровать голосовое в текст">🎙 Текст</button>` : "";
@@ -297,57 +343,87 @@
       body += `<a class="ib-m__doc" href="https://maps.google.com/?q=${encodeURIComponent(m.lat + "," + m.lng)}" target="_blank" rel="noopener">📍 <span>Локация на карте</span></a>`;
     } else if (m.kind === "contact") {
       body += `<div class="ib-m__doc">👤 <span>Контакт</span></div>`;
-    } else if (m.kind === "call") {
-      return `<div class="ib-m in call" data-mid="${m.id}"><div class="ib-m__b"><div class="ib-m__t">${esc(m.text || "📞 Пропущенный звонок")}</div><div class="ib-m__meta">${esc(hm(m.at))}</div></div></div>`;
     }
     const caption = m.kind === "document" && m.text === m.file_name ? "" : m.text;
-    if (caption) body += `<div class="ib-m__t">${linkify(caption)}</div>`;
+    if (caption) { body += `<div class="ib-m__t">${linkify(caption)}</div>`; media = false; }
     if (!body) body = `<div class="ib-m__t" style="color:var(--label-2)">${esc(kindLabel(m.kind))}</div>`;
-    const author = out ? `<div class="ib-m__author ${m.author === (S.ai && S.ai.author) ? "ai" : ""}">${m.author === (S.ai && S.ai.author) ? "✨ " : ""}${esc(m.author || "")}</div>` : "";
-    if (m.deleted_at) {
-      return `${author}<div class="ib-m ${out ? "out" : "in"} deleted" data-mid="${m.id}"><div class="ib-m__b"><div class="ib-m__t">🚫 Сообщение удалено</div><div class="ib-m__meta">${esc(hm(m.at))}</div></div></div>`;
-    }
-    const mine = out && S.open && EDITABLE[S.open.channel] && ["sent", "delivered", "read"].includes(m.status) && m.wa_id && !String(m.wa_id).startsWith("local-");
-    const tools = mine ? `${["text", "image", "video", "document"].includes(m.kind) && (m.text || m.kind === "text") ? `<button data-edit="${m.id}" title="Изменить"><svg viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="M12.5 7.5l4 4"/></svg></button>` : ""}<button data-del="${m.id}" title="Удалить у гостя"><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M8 7l1 13h6l1-13"/></svg></button>` : "";
+    const noText = !caption && !!body && !/ib-m__t/.test(body);
+    if (media && (name || m.quoted_wa_id)) media = false;
+    const tools = canEdit(m) ? `${["text", "image", "video", "document"].includes(m.kind) && (m.text || m.kind === "text") ? `<button data-edit="${m.id}" title="Изменить">${ICON.edit}</button>` : ""}<button data-del="${m.id}" title="Удалить у гостя">${ICON.del}</button>` : "";
     const err = m.status === "failed"
       ? `<div class="ib-m__err">Не отправлено${m.error ? ": " + esc(m.error) : ""} · <button data-retry="${m.id}">повторить</button></div>` : "";
-    return `${author}<div class="ib-m ${out ? "out" : "in"} ${m.reaction ? "has-react" : ""}" data-mid="${m.id}">
-      <div class="ib-m__b">${body}<div class="ib-m__meta">${m.edited_at ? `<span class="ib-m__edited" title="Сообщение изменили в мессенджере ${esc(hm(m.edited_at))}">изменено · </span>` : ""}${esc(hm(m.at))}${out ? tick(m.status) : ""}</div></div>
+    const meta = `<div class="ib-m__meta">${m.edited_at ? `<span class="ib-m__edited" title="Сообщение изменили ${esc(hm(m.edited_at))}">изменено</span>` : ""}${esc(hm(m.at))}${out ? tick(m.status) : ""}</div>`;
+    return `<div class="${rowCls(`${media ? "media" : noText ? "nt" : ""} ${m.edited_at ? "ed" : ""} ${m.reaction ? "has-react" : ""}`)}" data-d="${d}">
+      <div class="ib-m" data-mid="${m.id}"><div class="ib-m__b">${name}${body}${meta}</div>
       ${m.reaction ? `<span class="ib-m__react">${esc(m.reaction)}</span>` : ""}
-      <div class="ib-m__act"><button data-reply="${m.id}" title="Ответить"><svg viewBox="0 0 24 24"><path d="M10 8L4 13l6 5"/><path d="M4 13h10a6 6 0 0 1 6 6"/></svg></button>${tools}</div>
-    </div>${err}`;
+      <div class="ib-m__act"><button data-reply="${m.id}" title="Ответить">${ICON.reply}</button>${tools}</div><span class="ib-swr">${ICON.reply}</span></div>${err}</div>`;
   }
   const EDITABLE = { wa: "WhatsApp", tg: "Telegram", tgbot: "Telegram-бот" };  // channels where our sent messages can be edited / deleted
   function kindLabel(k) {
     return { image: "📷 Фото", video: "🎬 Видео", audio: "🎤 Голосовое", document: "📄 Файл", sticker: "Стикер", location: "📍 Локация", contact: "👤 Контакт", call: "📞 Пропущенный звонок" }[k] || "Сообщение";
   }
 
+  // two messages belong to one group (no gap, one tail) when they go the same way, by the same
+  // person, on the same day and less than 10 minutes apart
+  const sameGroup = (a, b) => !!(a && b && a.direction === b.direction && a.kind !== "call" && b.kind !== "call"
+    && (a.at || "").slice(0, 10) === (b.at || "").slice(0, 10) && (a.direction === "in" || (a.author || "") === (b.author || ""))
+    && Math.abs(Date.parse(b.at) - Date.parse(a.at)) < 600000);
   function renderMsgs(keepScroll) {
     const el = $("msgs");
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     const prevH = el.scrollHeight;
     const prevTop = el.scrollTop;
-    let html = S.noOlder ? "" : `<button class="ib-more" id="older">Загрузить раньше</button>`;
+    const L = S.msgs;
+    const items = [];
+    if (!S.noOlder && L.length) items.push({ k: "older", h: `<button class="ib-more" id="older">Загрузить раньше</button>` });
     let day = "";
-    let lastAuthor = null;
-    S.msgs.forEach((m) => {
+    L.forEach((m, i) => {
       const d = (m.at || "").slice(0, 10);
-      if (d !== day) {
-        day = d;
-        lastAuthor = null;
-        html += `<div class="ib-day">${esc(dayLabel(m.at))}</div>`;
-      }
-      // the author label once per run of replies by the same person
-      const key = m.direction === "out" ? "o:" + (m.author || "") : "in";
-      const mm = m.direction === "out" && key === lastAuthor ? Object.assign({}, m, { author: "" }) : m;
-      if (m.direction === "out" && !mm.author) html += msgHtml(mm).replace('<div class="ib-m__author"></div>', "");
-      else html += msgHtml(mm);
-      lastAuthor = key;
+      if (d !== day) { day = d; items.push({ k: "d" + d, h: `<div class="ib-day" data-d="${d}">${esc(dayLabel(m.at))}</div>` }); }
+      const p = L[i - 1];
+      const showName = m.direction === "out" && !!m.author && !(p && p.direction === "out" && (p.author || "") === (m.author || "") && (p.at || "").slice(0, 10) === d);
+      items.push({ k: "m" + m.id, h: msgHtml(m, { cont: sameGroup(p, m), nxt: sameGroup(m, L[i + 1]), showName }) });
     });
-    el.innerHTML = html || `<div class="ib-day">Сообщений пока нет</div>`;
+    if (!L.length) items.push({ k: "none", h: `<div class="ib-day">${S.loadingChat ? "Загрузка…" : "Сообщений пока нет"}</div>` });
+    patch(el, items);
+    progScroll = Date.now();
     if (keepScroll === "older") el.scrollTop = el.scrollHeight - prevH + prevTop;
     else if (keepScroll === "bottom" || atBottom) el.scrollTop = el.scrollHeight;
     else el.scrollTop = prevTop;
+    if (S.open && L.length) {
+      S.cache.delete(S.open.id);
+      S.cache.set(S.open.id, { msgs: L, noOlder: S.noOlder });
+      if (S.cache.size > 40) S.cache.delete(S.cache.keys().next().value);
+    }
+    onMsgScroll();
+  }
+  // «вниз» button with the number of guest messages that came while reading older ones
+  function onMsgScroll() {
+    const el = $("msgs");
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const lastId = S.msgs.length ? S.msgs[S.msgs.length - 1].id : 0;
+    if (dist < 120) S.seen = lastId;
+    const n = S.msgs.filter((m) => m.direction === "in" && m.id > (S.seen || 0)).length;
+    $("down").classList.toggle("hidden", dist < 300);
+    $("down-n").textContent = n ? String(n) : "";
+  }
+  // the date of the messages at the top while scrolling (Telegram's floating date)
+  let fdayT = null, fdayRaf = 0, progScroll = 0;  // a scroll made by the page itself (render, keyboard) shows no date
+  function floatDay() {
+    fdayRaf = 0;
+    if (Date.now() - progScroll < 250) return;
+    const el = $("msgs"), f = $("fday");
+    if (el.scrollTop < 40) { f.classList.add("hidden"); return; }
+    const rows = el.children, top = el.scrollTop + el.offsetTop + 10;
+    let lo = 0, hi = rows.length - 1, hit = 0;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (rows[mid].offsetTop <= top) { hit = mid; lo = mid + 1; } else hi = mid - 1; }
+    let d = "";
+    for (let i = hit; i >= 0 && !d; i--) d = rows[i].dataset.d || "";
+    if (!d) { f.classList.add("hidden"); return; }
+    f.textContent = dayLabel(d + "T12:00:00");
+    f.classList.remove("hidden", "fade");
+    clearTimeout(fdayT);
+    fdayT = setTimeout(() => f.classList.add("fade"), 1100);
   }
 
   // Phones: the chat is a full screen of its own, so it gets a history entry —
@@ -357,11 +433,37 @@
   function tellConv(open) { if (/[?&]embed=1/.test(location.search) && window.parent !== window) { try { window.parent.postMessage({ nh: "conv", open }, location.origin); } catch (e) { /* ignore */ } } }
   let histPushed = false;  // the open chat's history entry is ours: ← does history.back()
 
+  // one request per chat at a time; a press on a row starts it before the finger is lifted
+  const pref = new Map();
+  function fetchChat(id) {
+    const c = pref.get(id);
+    if (c && Date.now() - c.t < 8000) return c.p;
+    const p = req(`/chats/${id}`);
+    pref.set(id, { t: Date.now(), p });
+    p.catch(() => pref.delete(id));
+    return p;
+  }
+  // the newest chats are loaded in the background after start, one by one
+  function prefetchTop() {
+    const ids = visibleChats().slice(0, 8).map((c) => c.id).filter((id) => !S.cache.has(id));
+    const next = () => {
+      const id = ids.shift();
+      if (!id || document.visibilityState !== "visible") return;
+      fetchChat(id).then((d) => { if (!S.cache.has(id) && !(S.open && S.open.id === id)) S.cache.set(id, { msgs: d.messages, noOlder: d.messages.length < 60 }); })
+        .catch(() => {}).finally(() => setTimeout(next, 150));
+    };
+    next();
+  }
+
   async function openChat(id) {
     const c = S.chats.get(id);
+    const cached = S.cache.get(id);
     S.open = c || { id };
-    S.msgs = [];
-    S.noOlder = false;
+    S.msgs = cached ? cached.msgs.slice() : [];
+    S.noOlder = cached ? cached.noOlder : true;
+    S.loadingChat = !cached;
+    S.seen = S.msgs.length ? S.msgs[S.msgs.length - 1].id : 0;
+    $("tools").classList.remove("open");
     setReply(null);
     $("empty").classList.add("hidden");
     $("conv").classList.remove("hidden");
@@ -369,7 +471,7 @@
     tellConv(true);
     renderHead();
     renderList();
-    $("msgs").innerHTML = "";
+    renderMsgs("bottom");
     try {
       const st = history.state;
       if (st && st.chat) {  // already on a chat entry (reload, forward, chat → chat): reuse it
@@ -384,17 +486,21 @@
       }
     } catch (e) { /* ignore */ }
     try {
-      const d = await req(`/chats/${id}`);
+      const d = await fetchChat(id);
+      pref.delete(id);
       if (!S.open || S.open.id !== id) return;  // another chat was opened meanwhile
       S.chats.set(id, d.chat);
       S.open = d.chat;
-      S.msgs = d.messages;
-      S.noOlder = d.messages.length < 60;
+      const fresh = d.messages || [];
+      // the cached part joins the fresh page only when they overlap; otherwise the fresh page replaces it
+      if (S.msgs.length && fresh.length && S.msgs.some((m) => m.id === fresh[0].id)) mergeMsgs(fresh);
+      else { S.msgs = fresh.slice(); S.noOlder = fresh.length < 60; }
+      S.loadingChat = false;
       renderHead();
-      renderMsgs("bottom");
+      renderMsgs(cached ? undefined : "bottom");
       repoll();  // the waiting poll does not know about this chat yet
     } catch (e) {
-      if (S.open && S.open.id === id) toast(e.message);
+      if (S.open && S.open.id === id) { S.loadingChat = false; renderMsgs(); toast(e.message); }
     }
     if (S.open && S.open.id === id && !isPhone()) $("text").focus();
   }
@@ -428,6 +534,7 @@
     }
     histPushed = false;
     S.open = null;
+    $("tools").classList.remove("open");
     $("ib").classList.remove("show-conv");
     tellConv(false);
     $("conv").classList.add("hidden");
@@ -987,6 +1094,42 @@
       const it = e.target.closest("[data-chat]");
       if (it) openChat(parseInt(it.dataset.chat, 10));
     });
+    // press on a row: the chat starts loading before the finger is lifted (a scroll cancels it)
+    let preT = null, preXY = null;
+    $("chat-list").addEventListener("pointerdown", (e) => {
+      const it = e.target.closest("[data-chat]"); if (!it) return;
+      const id = parseInt(it.dataset.chat, 10);
+      preXY = [e.clientX, e.clientY];
+      clearTimeout(preT);
+      preT = setTimeout(() => { if (!S.cache.has(id) || !(S.open && S.open.id === id)) fetchChat(id); }, e.pointerType === "mouse" ? 0 : 70);
+    });
+    $("chat-list").addEventListener("pointermove", (e) => { if (preXY && Math.hypot(e.clientX - preXY[0], e.clientY - preXY[1]) > 8) { clearTimeout(preT); preXY = null; } });
+    // phones: swipe a chat that needs a reply to the left = «обработано» (as «прочитано» in Telegram)
+    let rs = null;
+    $("chat-list").addEventListener("touchstart", (e) => {
+      const row = e.target.closest(".ib-chat.unread");
+      rs = row && e.touches.length === 1 ? { row, inner: row.firstElementChild, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false } : null;
+    }, { passive: true });
+    $("chat-list").addEventListener("touchmove", (e) => {
+      if (!rs) return;
+      const t = e.touches[0], dx = t.clientX - rs.x, dy = t.clientY - rs.y;
+      if (!rs.on) {
+        if (Math.abs(dy) > 10) { rs = null; return; }
+        if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.5) { rs.on = true; rs.row.classList.add("sw"); } else return;
+      }
+      rs.dx = Math.max(-140, Math.min(0, dx));
+      rs.inner.style.transform = `translateX(${rs.dx}px)`;
+    }, { passive: true });
+    const rowEnd = () => {
+      if (!rs) return;
+      const r = rs; rs = null;
+      if (!r.on) return;
+      r.inner.style.transition = "transform .18s"; r.inner.style.transform = "";
+      setTimeout(() => { r.inner.style.transition = ""; r.row.classList.remove("sw"); }, 200);
+      if (r.dx < -80) { markHandled(parseInt(r.row.dataset.chat, 10)); if (navigator.vibrate) navigator.vibrate(10); }
+    };
+    $("chat-list").addEventListener("touchend", rowEnd);
+    $("chat-list").addEventListener("touchcancel", rowEnd);
     // phones: Back closes the open chat (its history entry is ours), forward re-opens it
     window.addEventListener("popstate", (e) => {
       const st = e.state;
@@ -1091,7 +1234,15 @@
         else window.open(`/crm/#bookings/${id}`, "_blank");
       }
     });
-    $("rename").addEventListener("click", () => openGuestEdit());
+    $("rename").addEventListener("click", () => { $("tools").classList.remove("open"); openGuestEdit(); });
+    $("who").addEventListener("click", () => openGuestEdit());
+    $("m-pick").addEventListener("click", () => { $("tools").classList.remove("open"); openBookingPick(); });
+    $("menu-btn").addEventListener("click", (e) => { e.stopPropagation(); $("tools").classList.toggle("open"); });
+    document.addEventListener("click", (e) => {
+      const t = $("tools");
+      if (t.classList.contains("open") && !e.target.closest("#tools") && !e.target.closest("#menu-btn")) t.classList.remove("open");
+    });
+    ["cl-status", "assignee", "ai-mode"].forEach((id) => $(id).addEventListener("change", () => $("tools").classList.remove("open")));
     $("receipt").addEventListener("click", async () => {
       if (!S.open) return;
       try {
@@ -1101,19 +1252,66 @@
       } catch (err) { toast(err.message); }
     });
 
+    const msgById = (id) => S.msgs.find((m) => m.id === parseInt(id, 10));
+    async function delMsg(id, btn) {
+      if (!confirm("Удалить это сообщение у гостя? В CRM останется пометка «удалено».")) return;
+      if (btn) btn.disabled = true;
+      try { const m = await req(`/messages/${id}`, { method: "DELETE" }); mergeMsgs([m]); renderMsgs(); toast("Удалено"); } catch (err) { if (btn) btn.disabled = false; toast(err.message); }
+    }
+    function copyText(t) {
+      const done = () => toast("Скопировано");
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => fallback());
+      else fallback();
+      function fallback() { const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) { /* ignore */ } ta.remove(); }
+    }
+    function closeCtx() { $("ctx").classList.add("hidden"); const b = document.querySelector(".ib-ctx-back"); if (b) b.remove(); }
+    function openCtx(m, bubble, x, y) {
+      const items = [["reply", "Ответить", ICON.reply]];
+      if (m.text) items.push(["copy", "Копировать", ICON.copy]);
+      if (canEdit(m) && (m.text || m.kind === "text") && ["text", "image", "video", "document"].includes(m.kind)) items.push(["edit", "Изменить", ICON.edit]);
+      if (canEdit(m)) items.push(["del", "Удалить у гостя", ICON.del]);
+      const box = $("ctx");
+      box.innerHTML = items.map(([k, t, ic]) => `<button data-ctx="${k}" class="${k === "del" ? "danger" : ""}">${ic}<span>${t}</span></button>`).join("");
+      box.dataset.mid = m.id;
+      const back = document.createElement("div"); back.className = "ib-ctx-back";
+      back.addEventListener("click", closeCtx); back.addEventListener("contextmenu", (e) => { e.preventDefault(); closeCtx(); });
+      document.body.appendChild(back);
+      box.classList.remove("hidden");
+      const r = bubble.getBoundingClientRect(), bw = box.offsetWidth, bh = box.offsetHeight, W = window.innerWidth, H = window.innerHeight;
+      let left = x != null ? x : (m.direction === "out" ? r.right - bw : r.left);
+      let top = y != null ? y : (r.bottom + 6 + bh < H - 8 ? r.bottom + 6 : r.top - bh - 6);
+      box.style.left = Math.max(8, Math.min(W - bw - 8, left)) + "px";
+      box.style.top = Math.max(8, Math.min(H - bh - 8, top)) + "px";
+    }
+    $("ctx").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ctx]"); if (!b) return;
+      const m = msgById($("ctx").dataset.mid); closeCtx(); if (!m) return;
+      if (b.dataset.ctx === "reply") setReply(m);
+      else if (b.dataset.ctx === "copy") copyText(m.text || "");
+      else if (b.dataset.ctx === "edit") setEdit(m);
+      else if (b.dataset.ctx === "del") delMsg(m.id);
+    });
+    const touchUI = window.matchMedia ? window.matchMedia("(hover: none)") : { matches: false };
+    $("msgs").addEventListener("contextmenu", (e) => {
+      const mb = e.target.closest(".ib-m"); if (!mb || e.target.closest("a, img, video, audio")) return;
+      const m = msgById(mb.dataset.mid); if (!m || m.kind === "call") return;
+      e.preventDefault();
+      openCtx(m, mb.querySelector(".ib-m__b"), touchUI.matches ? null : e.clientX, touchUI.matches ? null : e.clientY);
+    });
     $("msgs").addEventListener("click", async (e) => {
       if (e.target.id === "older") { loadOlder(); return; }
       const tb = e.target.closest("[data-transcribe]");
       if (tb) { tb.disabled = true; tb.textContent = "…"; try { const r = await req(`/messages/${tb.dataset.transcribe}/transcribe`, { method: "POST" }); tb.outerHTML = `<div class="ib-m__tr">🎙 ${esc(r.text)}</div>`; } catch (err) { tb.disabled = false; tb.textContent = "🎙 Текст"; toast(err.message); } return; }
       const r = e.target.closest("[data-reply]");
-      if (r) { setReply(S.msgs.find((m) => m.id === parseInt(r.dataset.reply, 10))); return; }
+      if (r) { setReply(msgById(r.dataset.reply)); return; }
       const ed = e.target.closest("[data-edit]");
-      if (ed) { setEdit(S.msgs.find((m) => m.id === parseInt(ed.dataset.edit, 10))); return; }
+      if (ed) { setEdit(msgById(ed.dataset.edit)); return; }
       const dl = e.target.closest("[data-del]");
-      if (dl) {
-        if (!confirm("Удалить это сообщение у гостя? В CRM останется пометка «удалено».")) return;
-        dl.disabled = true;
-        try { const m = await req(`/messages/${dl.dataset.del}`, { method: "DELETE" }); mergeMsgs([m]); renderMsgs(); toast("Удалено"); } catch (err) { dl.disabled = false; toast(err.message); }
+      if (dl) { delMsg(dl.dataset.del, dl); return; }
+      const go = e.target.closest("[data-goto]");
+      if (go) {
+        const row = document.querySelector(`#msgs [data-k="m${go.dataset.goto}"]`);
+        if (row) { row.scrollIntoView({ block: "center", behavior: "smooth" }); row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
         return;
       }
       const rt = e.target.closest("[data-retry]");
@@ -1124,14 +1322,51 @@
         return;
       }
       const z = e.target.closest("[data-zoom]");
-      if (z) openLightbox(z.dataset.zoom);
+      if (z) { openLightbox(z.dataset.zoom); return; }
+      // a tap on a message on a phone opens its menu (reply, copy, edit, delete) — as in Telegram
+      if (touchUI.matches && !e.target.closest("a, button, video, audio, input")) {
+        const mb = e.target.closest(".ib-m"); if (!mb) return;
+        const m = msgById(mb.dataset.mid); if (m && m.kind !== "call") openCtx(m, mb.querySelector(".ib-m__b"));
+      }
     });
+    // phones: swipe a message to the left = reply to it
+    let ms = null;
+    $("msgs").addEventListener("touchstart", (e) => {
+      const b = e.target.closest(".ib-m");
+      ms = b && e.touches.length === 1 && !e.target.closest("audio, video") ? { b, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false } : null;
+    }, { passive: true });
+    $("msgs").addEventListener("touchmove", (e) => {
+      if (!ms) return;
+      const t = e.touches[0], dx = t.clientX - ms.x, dy = t.clientY - ms.y;
+      if (!ms.on) {
+        if (Math.abs(dy) > 10) { ms = null; return; }
+        if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.5) { ms.on = true; ms.b.classList.add("swiping"); } else return;
+      }
+      ms.dx = Math.max(-80, Math.min(0, dx));
+      ms.b.style.transform = `translateX(${ms.dx}px)`;
+      const ic = ms.b.querySelector(".ib-swr"); if (ic) ic.style.opacity = String(Math.min(1, -ms.dx / 55));
+    }, { passive: true });
+    const msgEnd = () => {
+      if (!ms) return;
+      const s = ms; ms = null;
+      if (!s.on) return;
+      s.b.classList.remove("swiping"); s.b.style.transform = "";
+      const ic = s.b.querySelector(".ib-swr"); if (ic) ic.style.opacity = "";
+      if (s.dx < -55) { const m = msgById(s.b.dataset.mid); if (m && m.kind !== "call") { setReply(m); if (navigator.vibrate) navigator.vibrate(10); } }
+    };
+    $("msgs").addEventListener("touchend", msgEnd);
+    $("msgs").addEventListener("touchcancel", msgEnd);
+    $("down").addEventListener("click", () => { const el = $("msgs"); el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); });
     // double tap / double click on a message = reply to it (phones have no hover)
     $("msgs").addEventListener("dblclick", (e) => {
       const b = e.target.closest("[data-mid]");
       if (b) setReply(S.msgs.find((m) => m.id === parseInt(b.dataset.mid, 10)));
     });
-    $("msgs").addEventListener("scroll", (e) => { if (e.target.scrollTop < 40) loadOlder(); });
+    $("msgs").addEventListener("scroll", (e) => {
+      if (e.target.scrollTop < 40) loadOlder();
+      onMsgScroll();
+      if (!fdayRaf) fdayRaf = requestAnimationFrame(floatDay);
+    }, { passive: true });
 
     $("modal").addEventListener("click", async (e) => {
       if (e.target.closest("[data-close]")) { closeModal(); return; }
@@ -1197,6 +1432,7 @@
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !$("modal").classList.contains("hidden")) closeModal();
+      if (e.key === "Escape" && !$("ctx").classList.contains("hidden")) { $("ctx").classList.add("hidden"); const b = document.querySelector(".ib-ctx-back"); if (b) b.remove(); }
     });
   }
 
@@ -1229,6 +1465,7 @@
     }
     renderList();
     refreshWa();
+    setTimeout(prefetchTop, 1200);
     await tplP;
     setInterval(() => { if (document.visibilityState === "visible") refreshWa(); }, 60000);  // the QR modal has its own 3 s timer
     const m = /chat=(\d+)/.exec(location.hash);
@@ -1245,6 +1482,7 @@
     if (EMBED && st) document.body.classList.toggle("kb", !!st.kb);
     const m = $("msgs"); if (!m || !S.open) return;
     const kb = st ? !!st.kb : wasKb;
+    progScroll = Date.now();
     if ((kb && !wasKb) || distBottom < 120) m.scrollTop = m.scrollHeight;
     else m.scrollTop = Math.max(0, m.scrollHeight - m.clientHeight - distBottom);
     wasKb = kb;
@@ -1253,7 +1491,7 @@
     if (NH.keyboard) NH.keyboard.embed((st) => keepPlace(st));
   } else if (NH.keyboard) {
     NH.keyboard.watch({ onFit: (st) => keepPlace(st) });
-    const brand = document.querySelector(".ib-brand h1"); if (brand) NH.keyboard.tapToDebug(brand);
+    const brand = $("search-ic"); if (brand) NH.keyboard.tapToDebug(brand);
   }
   start();
 })();

@@ -178,6 +178,7 @@
     closeSheet(); closePop();
     SRCH.seq++; $("search-res").classList.add("hidden");
     document.body.classList.toggle("frame-route", r === "messages" || r === "cash");
+    document.body.classList.toggle("msg-route", r === "messages");
     if (r !== "messages") document.body.classList.remove("conv-open");
     $("top-title").textContent = TITLES[r] || "Nova Home";
     const main = $("main");

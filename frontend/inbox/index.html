@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>Чаты · Nova Home</title>
-  <link rel="stylesheet" href="inbox.css?v=118" />
+  <link rel="stylesheet" href="inbox.css?v=119" />
   <script>/* Telegram Mini App bridge: not needed inside the CRM (embed=1), and it must not block the page when telegram.org is slow */
     if (!/[?&]embed=1/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 </head>
@@ -12,25 +12,21 @@
   <div id="ib" class="ib">
     <!-- chat list -->
     <aside class="ib-side">
-      <header class="ib-side__head">
-        <div class="ib-brand">
-          <h1>Чаты</h1>
-          <button id="wa-state" class="wa-state" title="Подключение WhatsApp"><i></i><span>…</span></button>
-        </div>
-        <div class="ib-me" id="me-name"></div>
+      <header class="ib-top">
+        <label class="ib-searchbox"><svg viewBox="0 0 24 24" id="search-ic"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          <input id="search" type="search" placeholder="Поиск: имя, номер, квартира" autocomplete="off" enterkeyhint="search" /></label>
+        <button id="wa-state" class="wa-state" title="Подключение WhatsApp"><i></i><span>…</span></button>
       </header>
-      <div class="ib-search">
-        <input id="search" type="search" placeholder="Поиск: имя, номер, апартамент" autocomplete="off" />
-        <button id="new-chat" class="ib-icon" title="Новый чат">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-      </div>
-      <div class="ib-filters" id="filters">
-        <button data-only="all" class="is-on">Все</button>
+      <div class="ib-me" id="me-name"></div>
+      <nav class="ib-tabs" id="filters">
+        <button data-only="all" class="is-on">Все <b id="all-total"></b></button>
         <button data-only="unread" title="Чаты, в которых гость ждёт ответа">Нужен ответ <b id="unread-total"></b></button>
-        <button data-only="mine">Мои</button>
-      </div>
+        <button data-only="mine">Мои <b id="mine-total"></b></button>
+      </nav>
       <div id="chat-list" class="ib-list"></div>
+      <button id="new-chat" class="ib-fab" title="Новый чат" aria-label="Новый чат">
+        <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+      </button>
     </aside>
 
     <!-- conversation -->
@@ -38,46 +34,58 @@
       <div class="ib-empty" id="empty">
         <div class="ib-empty__ic">💬</div>
         <p>Выберите чат слева</p>
-        <small>Все сообщения WhatsApp вашей команды — в одном месте</small>
+        <small>Все сообщения гостей — в одном месте</small>
       </div>
       <section class="ib-conv hidden" id="conv">
         <header class="ib-conv__head">
-          <button class="ib-icon ib-back" id="back" title="Назад">
-            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+          <button class="ib-icon ib-back" id="back" title="Назад" aria-label="Назад">
+            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><b id="back-badge"></b>
           </button>
-          <div class="ib-conv__who">
-            <div class="ib-conv__title" id="conv-title"></div>
-            <div class="ib-conv__sub" id="conv-sub"></div>
-          </div>
-          <select id="cl-status" class="ib-assignee ib-status" title="Статус клиента"></select>
-          <select id="assignee" class="ib-assignee" title="Ответственный"></select>
-          <select id="ai-mode" class="ib-assignee ib-ai hidden" title="ИИ-ассистент в этом чате: выкл / черновики / отвечает сам">
-            <option value="">ИИ: как в настройках</option><option value="off">ИИ: выкл</option><option value="draft">ИИ: черновик (тест)</option><option value="auto">ИИ: отвечает сам</option>
-          </select>
+          <button class="ib-conv__who" id="who" title="Карточка гостя">
+            <span id="conv-av"></span>
+            <span class="ib-conv__names"><span class="ib-conv__title" id="conv-title"></span><span class="ib-conv__sub" id="conv-sub"></span></span>
+          </button>
           <button class="ib-icon ib-receipt hidden" id="receipt" title="Обработано: снять метку «нужен ответ» и показать гостю две галочки. Пока вы не ответите или не нажмёте сюда, чат остаётся непрочитанным для всей команды и гость видит сообщения непрочитанными">
             <svg viewBox="0 0 24 24"><path d="M2.5 12.5l4 4L15 8"/><path d="M9 16.5l1.5 1.5L22 7"/></svg>
           </button>
-          <button class="ib-icon" id="rename" title="Карточка гостя: имя, телефон, email, соцсети, особенности">
-            <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+          <div class="ib-tools" id="tools">
+            <select id="cl-status" class="ib-assignee ib-status" title="Статус клиента"></select>
+            <select id="assignee" class="ib-assignee" title="Ответственный"></select>
+            <select id="ai-mode" class="ib-assignee ib-ai hidden" title="ИИ-ассистент в этом чате: выкл / черновики / отвечает сам">
+              <option value="">ИИ: как в настройках</option><option value="off">ИИ: выкл</option><option value="draft">ИИ: черновик (тест)</option><option value="auto">ИИ: отвечает сам</option>
+            </select>
+            <button class="ib-tool" id="m-pick"><svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M10 20v-5h4v5"/></svg><span>Привязать бронь</span></button>
+            <button class="ib-tool" id="rename" title="Карточка гостя: имя, телефон, email, соцсети, особенности"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg><span>Карточка гостя</span></button>
+          </div>
+          <button class="ib-icon ib-menu" id="menu-btn" title="Ещё" aria-label="Ещё">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/></svg>
           </button>
         </header>
         <div class="ib-booking hidden" id="conv-booking"></div>
-        <div class="ib-msgs" id="msgs"></div>
-        <div class="ib-reply hidden" id="reply-bar">
-          <div><b>Ответ на:</b> <span id="reply-text"></span></div>
-          <button class="ib-icon" id="reply-cancel"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <div class="ib-msgwrap">
+          <div class="ib-msgs" id="msgs"></div>
+          <div class="ib-fday hidden" id="fday"></div>
+          <button class="ib-down hidden" id="down" aria-label="Вниз"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><b id="down-n"></b></button>
         </div>
         <div class="ib-draft hidden" id="ai-draft"></div>
         <footer class="ib-compose">
-          <button class="ib-icon ib-aibtn hidden" id="ai-btn" title="Ответить с ИИ: черновик ответа по истории переписки и базе знаний">✨</button>
-          <button class="ib-icon" id="attach" title="Файл / фото">
-            <svg viewBox="0 0 24 24"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
-          </button>
-          <button class="ib-icon" id="tpl-btn" title="Шаблоны ответов">
-            <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M14 8l-4 8"/></svg>
-          </button>
-          <textarea id="text" rows="1" placeholder="Сообщение…"></textarea>
-          <button class="ib-send" id="send" title="Отправить">
+          <div class="ib-cbox">
+            <div class="ib-reply hidden" id="reply-bar">
+              <div><b>Ответ на:</b> <span id="reply-text"></span></div>
+              <button class="ib-icon" id="reply-cancel" aria-label="Отменить"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
+            <div class="ib-cline">
+              <button class="ib-icon" id="attach" title="Файл / фото" aria-label="Файл">
+                <svg viewBox="0 0 24 24"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
+              </button>
+              <textarea id="text" rows="1" placeholder="Сообщение"></textarea>
+              <button class="ib-icon ib-aibtn hidden" id="ai-btn" title="Ответить с ИИ: черновик ответа по истории переписки и базе знаний">✨</button>
+              <button class="ib-icon" id="tpl-btn" title="Шаблоны ответов" aria-label="Шаблоны">
+                <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+              </button>
+            </div>
+          </div>
+          <button class="ib-send" id="send" title="Отправить" aria-label="Отправить">
             <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>
           </button>
           <input type="file" id="file" class="hidden" />
@@ -85,6 +93,7 @@
       </section>
     </main>
   </div>
+  <div id="ctx" class="ib-ctx hidden"></div>
 
   <!-- modal (connection / templates / new chat) -->
   <div id="modal" class="ib-modal hidden">
@@ -100,9 +109,9 @@
     </div>
   </div>
 
-  <script src="/js/common.js?v=118"></script>
-  <script src="/js/keyboard.js?v=118"></script>
-  <script src="/js/phone.js?v=118"></script>
-  <script src="inbox.js?v=118"></script>
+  <script src="/js/common.js?v=119"></script>
+  <script src="/js/keyboard.js?v=119"></script>
+  <script src="/js/phone.js?v=119"></script>
+  <script src="inbox.js?v=119"></script>
 </body>
 </html>

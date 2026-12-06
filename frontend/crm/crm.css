@@ -557,6 +557,10 @@ details summary { cursor:pointer; color:var(--blue-text); font-weight:600; }
   /* keyboard open: the tab bar goes away, the content takes everything down to the keyboard */
   body.kb .main, body.kb .inbox-frame { height:calc(var(--vvh) - 52px); }
   body.kb .tabbar { display:none; }
+  /* «Сообщения»: the chat list has its own search bar on top (as in Telegram) — no second header above it */
+  body.msg-route .topbar { display:none; }
+  body.msg-route .inbox-frame { top:var(--vvtop, 0px); height:calc(var(--vvh, 100dvh) - 58px - env(safe-area-inset-bottom, 0px)); }
+  body.msg-route.kb .inbox-frame { height:var(--vvh); }
   /* a chat is open: it gets the whole screen (its own header has «‹ назад»); the composer sits right on the keyboard */
   body.conv-open .topbar, body.conv-open .tabbar { display:none; }
   body.conv-open .inbox-frame { top:var(--vvtop, 0px); height:calc(var(--vvh, 100dvh) - env(safe-area-inset-bottom, 0px)); }
