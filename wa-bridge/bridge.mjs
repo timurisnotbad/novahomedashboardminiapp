@@ -21,6 +21,7 @@ import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   getContentType,
   isJidGroup,
   isLidUser,
@@ -227,13 +228,33 @@ async function parse(m, { download }) {
 const STATUS = { 0: "failed", 1: "pending", 2: "sent", 3: "delivered", 4: "read", 5: "read" };
 
 // ---- WhatsApp connection ------------------------------------------------------
+// WhatsApp refuses an outdated client version with «405 Connection Failure». The current number is asked from
+// WhatsApp Web itself first, then from the library's list; the built-in one is the last resort. After a 405 the
+// next attempt starts from the other source. WA_VERSION=2.3000.1234567890 in .env pins a number by hand.
+let versionTurn = 0;
+let versionShown = "";
+const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+async function pickVersion() {
+  const pinned = String(ENV.WA_VERSION || "").trim().split(/[.,\s]+/).map(Number);
+  if (pinned.length === 3 && pinned.every((n) => Number.isInteger(n) && n > 0)) return { version: pinned, from: "WA_VERSION" };
+  const sources = [["web.whatsapp.com", fetchLatestWaWebVersion], ["library list", fetchLatestBaileysVersion]];
+  if (versionTurn % 2) sources.reverse();
+  for (const [from, fn] of sources) {
+    try {
+      const r = await within(fn(), 8000);
+      if (r && r.isLatest && Array.isArray(r.version) && r.version.length === 3) return { version: r.version, from };
+    } catch (e) { /* offline or blocked: the next source */ }
+  }
+  return { version: undefined, from: "built-in (could not ask for the current one)" };
+}
+
 async function connect() {
   clearTimeout(reconnectTimer);
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  let version;
-  try {
-    ({ version } = await fetchLatestBaileysVersion());
-  } catch (e) { /* offline: the library default */ }
+  const picked = await pickVersion();
+  const version = picked.version;
+  const shown = `${version ? version.join(".") : "default"} · ${picked.from}`;
+  if (shown !== versionShown) { versionShown = shown; log("WhatsApp version", shown); }
   state.status = "connecting";
   sock = makeWASocket({
     auth,
@@ -281,7 +302,11 @@ async function connect() {
       } else {
         state.status = "reconnecting";
         post({ event: "status", status: "reconnecting" });
-        reconnectTimer = setTimeout(connect, code === DisconnectReason.restartRequired ? 500 : 5000);
+        if (code === 405) {  // the version was refused: take it from the other source, and do not hammer WhatsApp
+          versionTurn += 1;
+          state.error = "WhatsApp отклонил версию клиента (405), пробую другую";
+        }
+        reconnectTimer = setTimeout(connect, code === DisconnectReason.restartRequired ? 500 : code === 405 ? 15000 : 5000);
       }
     }
   });
