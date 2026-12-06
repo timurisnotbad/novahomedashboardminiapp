@@ -41,6 +41,10 @@ BRANCH = os.environ.get("UPDATE_BRANCH", "claude/fervent-planck-gno50t").strip()
 TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 AUTO = os.environ.get("UPDATE_AUTO", "1").strip() not in ("0", "false", "no", "")
 UPDATE_TIME = os.environ.get("UPDATE_TIME", "04:40").strip()
+# «now» (default): a new version is installed within ~10 minutes of its release; «night»: only in the night window
+UPDATE_WHEN = os.environ.get("UPDATE_WHEN", "now").strip().lower()
+HEALTH_URL = os.environ.get("UPDATE_HEALTH_URL", "http://127.0.0.1:8000/api/health").strip()
+GUARD_SECONDS = 240     # the new version must answer /api/health within this time, else it is rolled back
 API = "https://api.github.com"
 # paths (relative, with forward slashes) an update never writes into
 KEEP = (".env", "env.add", "data/", "logs/", ".git/", "wa-bridge/auth/", "wa-bridge/node_modules/", "node_modules/", "__pycache__/")
@@ -245,7 +249,8 @@ def restart() -> bool:
 # ---------------------------------------------------------------------------
 def status(check: bool = False) -> dict:
     st = _state()
-    out = {"configured": configured(), "repo": REPO, "branch": BRANCH, "auto": AUTO, "time": UPDATE_TIME, "current": current_version(),
+    out = {"configured": configured(), "repo": REPO, "branch": BRANCH, "auto": AUTO, "time": UPDATE_TIME, "when": UPDATE_WHEN, "current": current_version(),
+           "skip_version": st.get("skip_version"),
            "windows": os.name == "nt", "last": st.get("last"), "log": (st.get("log") or [])[-12:],
            "backups": [p.name for p in sorted(UPD_DIR.glob("backup-v*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)] if UPD_DIR.exists() else []}
     if check and configured():
@@ -267,6 +272,9 @@ def apply(force: bool = False, do_restart: bool = True, who: str = "") -> dict:
         cur = current_version()
         if not force and r.get("version") and r["version"] <= cur:
             return {"updated": False, "current": cur, "remote": r, "reason": "уже последняя версия"}
+        skip = int(_state().get("skip_version") or 0)
+        if not force and r.get("version") and r["version"] <= skip:
+            return {"updated": False, "current": cur, "remote": r, "reason": f"v{skip} не запустилась и была откатана — ждём следующую версию"}
         _log(f"начато обновление v{cur} → v{r.get('version')} ({r['sha'][:7]}){' · ' + who if who else ''}")
         z = _get(f"repos/{REPO}/zipball/{r['sha']}", timeout=180, allow_redirects=True)
         root = _extract(z.content, UPD_DIR / "staging")
@@ -278,7 +286,7 @@ def apply(force: bool = False, do_restart: bool = True, who: str = "") -> dict:
         _save_state(last={"at": datetime.now().isoformat(timespec="seconds"), "from": cur, "to": new_v, "sha": r["sha"],
                           "files": len(res["changed"]) + len(res["added"]), "backup": bk.name, "notes": notes, "by": who, "pending_notice": True})
         _log(f"установлено v{new_v}: файлов {len(res['changed']) + len(res['added'])}, резервная копия {bk.name}" + (f" · {'; '.join(notes)}" if notes else ""))
-        restarted = restart() if do_restart else False
+        restarted = start_guard(cur, new_v) if do_restart else False
         if do_restart and not restarted:
             _log("перезапустите сервер вручную: restart_all.bat")
         return {"updated": True, "from": cur, "to": new_v, "files": len(res["changed"]) + len(res["added"]), "backup": bk.name,
@@ -308,6 +316,44 @@ def rollback(name: str | None = None, do_restart: bool = True) -> dict:
     return {"rolled_back": path.name, "files": len(res["changed"]) + len(res["added"]), "restarting": restart() if do_restart else False}
 
 
+def start_guard(old: int, new: int) -> bool:
+    """Windows: a separate process restarts the server and makes sure the new version comes up (see guard())."""
+    script = BASE / "update.py"
+    if os.name != "nt" or not script.exists():
+        return restart()
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+    subprocess.Popen([sys.executable, str(script), "--guard", str(new), str(old)], cwd=str(BASE), creationflags=flags, close_fds=True)
+    return True
+
+
+def health_version(timeout: int = 4) -> int | None:
+    try:
+        return int(requests.get(HEALTH_URL, timeout=timeout).json().get("version"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def guard(new: int, old: int, wait: int = GUARD_SECONDS, step: int = 5, sleep=time.sleep) -> bool:
+    """Runs outside the server: restart, then wait for /api/health to report the new version. If it does not,
+    put the previous version back, restart again and never auto-install this version a second time."""
+    restart()
+    sleep(20)  # restart_all.bat stops the old server first
+    waited = 20
+    while waited < wait:
+        if health_version() == new:
+            _log(f"v{new} запущена и отвечает")
+            return True
+        sleep(step)
+        waited += step
+    _log(f"v{new} не запустилась за {wait // 60} мин — автоматический откат на v{old}")
+    _save_state(skip_version=new)
+    try:
+        rollback(f"backup-v{old}.zip", do_restart=True)
+    except RuntimeError as exc:
+        _log(f"откат не удался: {exc} — запустите update.bat --rollback")
+    return False
+
+
 def on_start() -> None:
     """Called at server start: tell the owners once that an update (or rollback) is now running."""
     st = _state()
@@ -327,10 +373,19 @@ def on_start() -> None:
 
 
 def nightly() -> None:
-    """Scheduler (every 10 min): at UPDATE_TIME, once a day, install a newer version if there is one."""
+    """Scheduler (every 10 min). UPDATE_WHEN=now: install a newer version as soon as it is released.
+    UPDATE_WHEN=night: only once a day, in the 3-hour window from UPDATE_TIME."""
     if not (AUTO and configured()):
         return
     now = datetime.now()
+    if UPDATE_WHEN != "night":
+        try:
+            r = remote()
+            if r.get("version") and r["version"] > current_version() and r["version"] > int(_state().get("skip_version") or 0):
+                apply(who="авто")
+        except RuntimeError as exc:
+            logger.warning("auto update failed: %s", exc)
+        return
     try:
         h, m = (int(x) for x in UPDATE_TIME.split(":"))
     except ValueError:

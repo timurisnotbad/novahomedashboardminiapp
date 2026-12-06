@@ -70,7 +70,9 @@ bad = io.BytesIO()
 with zipfile.ZipFile(bad, "w") as z: z.writestr("top/../../evil.txt", "x")
 try: updater._extract(bad.getvalue(), updater.UPD_DIR / "staging"); raise AssertionError("zip slip")
 except RuntimeError: pass
+APPLY = updater.apply
 # nightly runs only inside the window, once a day
+updater.UPDATE_WHEN = "night"
 ran = []
 updater.apply = lambda **k: ran.append(k) or {"updated": False, "reason": "x"}
 class FakeDT(datetime):
@@ -82,3 +84,28 @@ FakeDT.T = FakeDT(2026, 12, 7, 13, 0); updater.nightly(); assert ran == []      
 FakeDT.T = FakeDT(2026, 12, 7, 4, 50); updater.nightly(); updater.nightly(); assert len(ran) == 1  # in the window, once
 FakeDT.T = FakeDT(2026, 12, 8, 4, 41); updater.nightly(); assert len(ran) == 2
 print("v115 tests OK")
+
+# ---- v116: install right after release, guard with automatic rollback
+import importlib
+updater.datetime = datetime
+updater.apply = APPLY
+updater.UPDATE_WHEN = "now"
+# a newer version on GitHub is installed at once (no window), unless it was rolled back before
+calls = []
+updater.remote = lambda force=False: {"version": cur + 5, "sha": "x"}
+updater.apply = lambda **k: calls.append(k) or {"updated": True}
+updater.nightly(); assert len(calls) == 1
+updater._save_state(skip_version=cur + 5); updater.nightly(); assert len(calls) == 1
+updater._save_state(skip_version=0)
+updater.apply = APPLY
+# the guard: the new version answers → fine; it never answers → rollback to the old one and skip it
+restarts, rolled = [], []
+updater.restart = lambda: restarts.append(1) or True
+updater.rollback = lambda name=None, do_restart=True: rolled.append(name) or {"rolled_back": name}
+seq = iter([None, None, cur + 5])
+updater.health_version = lambda timeout=4: next(seq, cur + 5)
+assert updater.guard(cur + 5, cur, sleep=lambda s: None) is True and not rolled
+updater.health_version = lambda timeout=4: cur
+assert updater.guard(cur + 6, cur, sleep=lambda s: None) is False and rolled == [f"backup-v{cur}.zip"]
+assert json.loads(updater.STATE.read_text(encoding="utf-8"))["skip_version"] == cur + 6
+print("v116 tests OK")

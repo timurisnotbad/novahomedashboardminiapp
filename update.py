@@ -14,6 +14,11 @@ from backend import updater  # noqa: E402
 
 def main() -> int:
     args = sys.argv[1:]
+    if "--guard" in args:  # started by the server after an update: restart and watch the new version come up
+        i = args.index("--guard")
+        ok = updater.guard(int(args[i + 1]), int(args[i + 2]))
+        print("Новая версия работает." if ok else "Новая версия не запустилась — возвращена предыдущая.")
+        return 0 if ok else 1
     try:
         if "--rollback" in args:
             r = updater.rollback()
