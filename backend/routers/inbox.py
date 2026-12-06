@@ -379,6 +379,27 @@ async def chat_documents(chat_id: int, data: dict, user: dict = Depends(inbox_us
         raise HTTPException(status_code=424, detail=config.redact(str(exc))[:300]) from exc
 
 
+@router.get("/chats/{chat_id}/documents/{kind}.pdf")
+def chat_document_pdf(chat_id: int, kind: str, lang: str = "", user: dict = Depends(inbox_user)):  # noqa: B008
+    """«Скачать PDF» in the chat's documents sheet: the booking's document as a file (the same number on repeat)."""
+    from fastapi.responses import Response as RawResponse
+
+    from .. import docs
+    c = inbox.get_chat(chat_id)
+    bid = int(((c or {}).get("booking") or {}).get("id") or 0)
+    if not bid:
+        raise HTTPException(status_code=400, detail="Сначала привяжите бронь к чату")
+    try:
+        d = docs.document_for_download(bid, kind, abs(int(user.get("uid") or 0)), lang or "ru")
+        pdf = docs.render_pdf(docs.get_document(d["id"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"PDF не собрался: {config.redact(str(exc))[:200]}") from exc
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", str(d.get("number") or kind))
+    return RawResponse(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
+
+
 @router.patch("/messages/{message_id}")
 async def edit_message(message_id: int, data: dict, user: dict = Depends(inbox_user)):  # noqa: B008
     try:

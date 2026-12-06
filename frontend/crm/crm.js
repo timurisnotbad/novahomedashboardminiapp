@@ -182,7 +182,7 @@
     if (r !== "messages") document.body.classList.remove("conv-open");
     $("top-title").textContent = TITLES[r] || "Nova Home";
     const main = $("main");
-    main.classList.remove("hidden");
+    main.classList.remove("hidden", "fill");
     if (inboxFrame && r !== "messages") inboxFrame.classList.add("hidden");
     if (cashFrame && r !== "cash") cashFrame.classList.add("hidden");
     main.onclick = null;
@@ -256,7 +256,6 @@
   async function docsFor(bid) {
     let b; try { b = await get(`/bookings/${bid}/card`); } catch (err) { toast(err.message); return; }
     const chats = [...(b.chats || []), ...(b.chat_candidates || []).filter((c) => !(b.chats || []).some((x) => x.id === c.id)).map((c) => Object.assign({}, c, { pinned: false }))];
-    if (!chats.length) { toast("Сначала привяжите чат гостя"); openBooking(bid); return; }
     docsToChatForm(b, chats);
   }
 
@@ -285,36 +284,15 @@
     </div>`;
     // today by the hour, with a «now» line between what is done and what is ahead
     const nowHM = `${pad(hh)}:${pad(now.getMinutes())}`;
-    let nowPut = false;
-    const evRow = (e) => {
-      const past = e.time < nowHM;
-      let html = "";
-      if (!past && !nowPut) { nowPut = true; html += `<div class="now-row"><b>${nowHM}</b><i></i></div>`; }
-      const debt = Number(e.debt) > 0 && e.pay !== "paid";
-      let col, cls, title, sub, badge = "";
-      if (e.kind === "out") {
-        col = "#A3A7BA"; cls = "out";
-        title = `Выезд · ${esc(e.apartment)} · ${esc(e.guest || "Гость")}`;
-        const gap = e.gap_min != null ? `${e.gap_min >= 60 ? Math.floor(e.gap_min / 60) + " ч" : ""}${e.gap_min % 60 ? " " + (e.gap_min % 60) + " мин" : ""}`.trim() : "";
-        sub = e.turnover ? `следующий заезд в ${esc(e.next_time || "")}${e.tight ? " — впритык" : ""} · на уборку ${gap || "—"}` : "после выезда квартира свободна";
-        badge = e.turnover ? `<span class="badge ${e.tight ? "b-orange" : "b-grey"}">уборка ${gap || "—"}</span>` : debt ? `<span class="badge b-red">долг ${usd(e.debt)}</span>` : "";
-      } else {
-        cls = debt ? "warn" : e.pay === "prepaid" ? "pre" : "in"; col = debt ? "#E0433A" : e.pay === "prepaid" ? "#2F6FEB" : "#1E9E63";
-        title = `Заезд · ${esc(e.apartment)} · ${esc(e.guest || "Гость")}`;
-        const bits = [plural(e.nights || 0, "ночь", "ночи", "ночей"), esc(e.source || "")];
-        if (e.contact === "none") bits.push("связи не было"); else if (e.contact === "incoming") bits.push("гость писал, ответа нет");
-        bits.push(e.time_set ? (e.eta_note ? esc(e.eta_note) : "") : "время приезда не известно");
-        sub = bits.filter(Boolean).join(" · ");
-        badge = debt ? `<span class="badge b-red">долг ${usd(e.debt)}</span>` : payBadge(e.pay);
-      }
-      html += `<div class="ti ${past ? "past" : ""}" style="color:${col}"><div class="t ${e.time_set ? "" : "q"}">${esc(e.time)}</div><div class="ln"><i></i></div>
-        <div class="ev ${cls}" data-bopen="${e.id}"><div><b>${title}</b><p>${sub}</p></div>${badge}</div>
-        ${e.kind === "in" ? `<div class="btns"><button class="btn sm" data-write="${e.id}" data-chat="${e.chat_id || ""}">Написать</button><button class="btn sm" data-docs="${e.id}">Документы</button></div>` : "<div></div>"}</div>`;
-      return html;
-    };
     const events = d.events || [];
-    let tl = events.map(evRow).join("");
-    if (events.length && !nowPut) tl += `<div class="now-row"><b>${nowHM}</b><i></i></div>`;
+    // today, short: only what is still ahead (and the last half hour), one line each, at most 5
+    const hmMin = (t) => parseInt(t, 10) * 60 + parseInt(String(t).slice(3, 5), 10);
+    const nowMin = hmMin(nowHM);
+    const ahead = events.filter((e) => hmMin(e.time) >= nowMin - 30);
+    const nIn = events.filter((e) => e.kind === "in").length, nOut = events.length - nIn;
+    const tlRow = (e) => { const debt = Number(e.debt) > 0 && e.pay !== "paid";
+      return `<div class="tlc" data-bopen="${e.id}"><b class="t">${esc(e.time)}${e.time_set ? "" : "?"}</b><span class="k ${e.kind}">${e.kind === "in" ? "заезд" : "выезд"}</span><span class="a">${esc(e.apartment)}</span><span class="g">${esc(e.guest || "Гость")}</span>${debt ? `<span class="badge b-red">долг ${usd(e.debt)}</span>` : e.kind === "out" && e.tight ? `<span class="badge b-orange">впритык</span>` : ""}</div>`; };
+    const tl = ahead.slice(0, 5).map(tlRow).join("") + (ahead.length > 5 ? `<a href="#" class="tlc more" data-day="1">ещё ${ahead.length - 5} — все брони дня</a>` : "");
     // attention
     const att = [];
     if (unpaid.length) att.push(`<a class="at" href="#" ${unpaid.length === 1 ? `data-bopen="${unpaid[0].id}"` : `data-go="#analytics/debts"`}><div class="n b-red">${unpaid.length}</div><div><b>Долг при заезде сегодня</b><small>${usd(a.unpaid_sum)} · ${unpaid.map((x) => esc(x.apartment)).join(", ")}</small></div></a>`);
@@ -343,8 +321,8 @@
           ${pushNeed ? `<div class="card push-card"><div class="small">${pushNeed === "ios" ? "Уведомления о сообщениях гостей на этот iPhone: Поделиться → «На экран “Домой”», затем откройте CRM с экрана «Домой»." : "Уведомления о сообщениях гостей на это устройство выключены."}</div><div class="btns">${pushNeed === "ios" ? "" : `<button class="btn sm primary" id="push-on">Включить</button>`}<button class="btn sm" id="push-tg">Telegram</button><button class="btn sm" id="push-x" title="Скрыть на неделю">✕</button></div></div>` : ""}
           <div class="card"><div class="ch"><h3>Быстрые действия</h3></div>
             <div class="qa"><a href="#cash"><span><svg><use href="#i-cash"/></svg></span>Записать оплату</a><button id="qa-task"><span><svg><use href="#i-plus"/></svg></span>Новая задача</button><button id="qa-report"><span><svg><use href="#i-doc"/></svg></span>Список горничным</button><a href="#bookings"><span><svg><use href="#i-cal"/></svg></span>Шахматка</a></div></div>
-          <div class="card"><div class="ch"><h3>Сегодня по часам</h3><a href="#" data-day="1">Все брони дня</a></div>
-            ${events.length ? `<div class="tl">${tl}</div>` : `<div class="muted">Сегодня заездов и выездов нет · живут ${d.staying}</div>`}</div>
+          <div class="card"><div class="ch"><h3>Сегодня</h3><a href="#" data-day="1">${events.length ? `заездов ${nIn} · выездов ${nOut}` : "Все брони дня"}</a></div>
+            ${!events.length ? `<div class="muted">Сегодня заездов и выездов нет · живут ${d.staying}</div>` : ahead.length ? `<div class="tlist">${tl}</div>` : `<div class="muted">На сегодня всё: заезды и выезды прошли</div>`}</div>
           <div class="card"><div class="ch"><h3>Новые брони</h3><a href="#bookings">Шахматка</a></div>
             ${nb.length ? `<div class="bl">${nb.map((b) => `<div class="br" data-bopen="${b.id}"><div class="th ${aptCls(b.apartment)}">${esc(b.apartment)}</div><div><b>${esc(b.guest || "Гость")}</b><small>${b.phone ? "+" + esc(b.phone) + " · " : ""}${esc(b.source || "")}</small></div><div><b>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}</b><small>${plural(b.nights || 0, "ночь", "ночи", "ночей")}</small></div><div><b>${usd(b.amount)}</b><small>${esc(ago(b.created))}</small></div>${payBadge(b.pay)}</div>`).join("")}</div>` : `<div class="muted">Новых броней нет</div>`}</div>
         </div>
@@ -369,7 +347,7 @@
       const dc = e.target.closest("[data-docs]"); if (dc) { e.preventDefault(); docsFor(parseInt(dc.dataset.docs, 10)); return; }
       const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
       const dy = e.target.closest("[data-day]"); if (dy) { e.preventDefault(); S.cache.bk = Object.assign(S.cache.bk || {}, { view: "day", date: todayIso() }); location.hash = "#bookings"; if (S.route === "bookings") navigate(); return; }
-      const cd = e.target.closest("[data-cal]"); if (cd) { const st = S.cache.bk || {}; st.view = "chess"; st.start = cd.dataset.cal; S.cache.bk = st; location.hash = "#bookings"; return; }
+      const cd = e.target.closest("[data-cal]"); if (cd) { const st = S.cache.bk || {}; st.view = "chess"; st.v = 2; st.span = 75; st.start = addDays(cd.dataset.cal, -14); st.sx = null; S.cache.bk = st; location.hash = "#bookings"; return; }
       const go = e.target.closest("[data-go]"); if (go) { e.preventDefault(); location.hash = go.dataset.go; }
     });
   };
@@ -779,16 +757,16 @@
     const phone = window.innerWidth <= 760;
     const st = S.cache.bk || {};
     st.view = st.view || "chess"; st.date = st.date || todayIso();
-    st.span = st.span || (phone ? 7 : 14); st.flt = st.flt || "";
-    st.start = st.start || addDays(todayIso(), st.span === 7 ? -1 : -2);
+    st.flt = st.flt || "";
+    // the board has no period: it starts two weeks back, shows two months ahead and grows at both ends while scrolling
+    if (!st.start || !st.span || st.v !== 2) { st.start = addDays(todayIso(), -14); st.span = 75; st.sx = null; st.v = 2; }
     S.cache.bk = st;
     const tools = (blocks) => `<div class="cz-tools">
         <div class="seg"><button data-view="chess" class="${st.view === "chess" ? "is-on" : ""}">Шахматка</button><button data-view="day" class="${st.view === "day" ? "is-on" : ""}">День</button></div>
-        ${st.view === "chess" ? `<div class="seg">${[[7, "Неделя"], [14, "2 нед."], [30, "Месяц"]].map(([n, t]) => `<button data-span="${n}" class="${st.span === n ? "is-on" : ""}">${t}</button>`).join("")}</div>
-          ${blocks.length > 1 ? `<div class="seg"><button data-flt="" class="${!st.flt ? "is-on" : ""}">Все</button>${blocks.map((b) => `<button data-flt="${esc(b)}" class="${st.flt === b ? "is-on" : ""}">Блок ${esc(b)}</button>`).join("")}</div>` : ""}`
+        ${st.view === "chess" ? `${blocks.length > 1 ? `<div class="seg"><button data-flt="" class="${!st.flt ? "is-on" : ""}">Все</button>${blocks.map((b) => `<button data-flt="${esc(b)}" class="${st.flt === b ? "is-on" : ""}">Блок ${esc(b)}</button>`).join("")}</div>` : ""}`
           : `<input class="field" type="date" id="bk-date" value="${st.date}" style="width:auto" />`}
-        <span style="display:inline-flex;gap:6px"><button class="btn" data-step="-1" aria-label="Назад">‹</button><button class="btn" id="bk-today">Сегодня</button><button class="btn" data-step="1" aria-label="Вперёд">›</button></span>
-        <button class="btn dark sm" id="bk-sync" title="Обновить брони из RealtyCalendar">↻ RC</button></div>`;
+        <span style="display:inline-flex;gap:6px">${st.view === "day" ? `<button class="btn" data-step="-1" aria-label="Назад">‹</button>` : ""}<button class="btn" id="bk-today">Сегодня</button>${st.view === "day" ? `<button class="btn" data-step="1" aria-label="Вперёд">›</button>` : ""}</span>
+        <button class="btn sm" id="bk-sync" title="Обновить брони из RealtyCalendar">↻ RC</button></div>`;
     let dayData = { arrivals: [], departures: [] };
     if (st.view === "day") {
       const d = await get(`/bookings/day?date=${st.date}`);
@@ -818,13 +796,18 @@
       S.grid = g;
       renderChess(g, st, tools);
     }
+    $("main").classList.toggle("fill", st.view === "chess");
     onMain(async (e) => {
       const v = e.target.closest("[data-view]"); if (v) { st.view = v.dataset.view; navigate(); return; }
-      const sp = e.target.closest("[data-span]"); if (sp) { st.span = parseInt(sp.dataset.span, 10); st.start = addDays(todayIso(), st.span === 7 ? -1 : -2); navigate(); return; }
-      const fl = e.target.closest("[data-flt]"); if (fl) { st.flt = fl.dataset.flt; renderChess(S.grid, st, tools); return; }
+      const fl = e.target.closest("[data-flt]"); if (fl) { st.flt = fl.dataset.flt; st.sx = $("cz") ? $("cz").scrollLeft : null; renderChess(S.grid, st, tools); return; }
       const s = e.target.closest("[data-step]");
-      if (s) { const n = parseInt(s.dataset.step, 10); if (st.view === "day") st.date = addDays(st.date, n); else st.start = addDays(st.start, n * (st.span >= 30 ? 14 : 7)); navigate(); return; }
-      if (e.target.id === "bk-today") { st.date = todayIso(); st.start = addDays(todayIso(), st.span === 7 ? -1 : -2); navigate(); return; }
+      if (s) { st.date = addDays(st.date, parseInt(s.dataset.step, 10)); navigate(); return; }
+      if (e.target.id === "bk-today") {
+        if (st.view === "day") { st.date = todayIso(); navigate(); return; }
+        const cz = $("cz"), ti = dayDiff(st.start, todayIso());
+        if (cz && ti >= 0 && ti < st.span) { cz.scrollTo({ left: Math.max(0, (ti - 1) * (S.czW || 46)), behavior: "smooth" }); return; }
+        st.start = addDays(todayIso(), -14); st.span = 75; st.sx = null; navigate(); return;
+      }
       if (e.target.id === "bk-sync") { busy(e.target, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }); return; }
       const w = e.target.closest("[data-write]"); if (w) { e.preventDefault(); writeTo(parseInt(w.dataset.write, 10), parseInt(w.dataset.chat, 10) || 0); return; }
       const dc = e.target.closest("[data-docs]"); if (dc) { e.preventDefault(); docsFor(parseInt(dc.dataset.docs, 10)); return; }
@@ -867,21 +850,23 @@
     const tight = apts.filter((a) => { const l = byApt[a] || []; const out = l.find((b) => b.checkout === today), inn = l.find((b) => b.checkin === today); if (!out || !inn) return false;
       const t1 = (out.departure_time || S.times[1]).slice(0, 5), t2 = (inn.arrival_time || S.times[0]).slice(0, 5); const m = (s) => parseInt(s, 10) * 60 + parseInt(s.slice(3), 10); return m(t2) - m(t1) < 240; });
     const cnt = apts.length;
-    const sub = `${esc(dShort(days[0]))} – ${esc(dShort(days[days.length - 1]))} · свободно сегодня ${freeToday.length} из ${cnt}`;
-    const banner = `<div class="banner"><span>${freeToday.length ? "✓" : "●"}</span><span>${freeToday.length ? `<b>Свободно сегодня: ${freeToday.map(esc).join(", ")}</b>` : `<b>Сегодня всё занято</b>`}${oneNight.length ? ` · окна в 1 ночь, которые трудно продать: <b>${oneNight.slice(0, 6).map(esc).join(", ")}</b>${oneNight.length > 6 ? ` и ещё ${oneNight.length - 6}` : ""}` : ""}${tight.length ? ` · уборка впритык (меньше 4 ч): <b>${tight.map(esc).join(", ")}</b>` : ""}</span></div>`;
-    const labW = phone ? 62 : 190, cellMin = phone ? 46 : (g.days > 20 ? 40 : 56);
-    const cols = `${labW}px repeat(${g.days}, minmax(${cellMin}px, 1fr))`;
+    const sub = `свободно сегодня ${freeToday.length} из ${cnt}${tight.length ? ` · уборка впритык: ${tight.map(esc).join(", ")}` : ""}`;
+    void oneNight;
+    const labW = phone ? 62 : 170, cellW = phone ? 46 : 52;
+    S.czW = cellW;
+    const cols = `${labW}px repeat(${g.days}, ${cellW}px)`;
+    const MON = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
     const WDU = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
-    let h = `<div class="cz-row hd" style="grid-template-columns:${cols}"><div class="cz-ap">${phone ? "" : "Квартира"}</div>${days.map((di) => { const d = new Date(di + "T00:00"); return `<div class="${di === today ? "tdy" : ""} ${d.getDay() === 1 ? "mon" : ""}"><b>${d.getDate()}</b>${WDU[d.getDay()]}</div>`; }).join("")}</div>`;
+    let h = `<div class="cz-row hd" style="grid-template-columns:${cols}"><div class="cz-ap">${phone ? "" : "Квартира"}</div>${days.map((di) => { const d = new Date(di + "T00:00"); return `<div class="${di === today ? "tdy" : ""} ${d.getDay() === 1 ? "mon" : ""} ${d.getDate() === 1 ? "m1" : ""}">${d.getDate() === 1 || di === days[0] ? `<em>${MON[d.getMonth()]}</em>` : ""}<b>${d.getDate()}</b>${WDU[d.getDay()]}</div>`; }).join("")}</div>`;
     apts.forEach((a) => {
       const l = byApt[a] || [];
       const cur = l.find(liveNow);
       const stTxt = cur ? (cur.checkin === today ? "заезд сегодня" : cur.checkout === today ? "выезд сегодня" : cur.checkout === addDays(today, 1) ? "выезд завтра" : "занята") : (l.find((b) => b.checkin === today) ? "заезд сегодня" : "свободна");
       h += `<div class="cz-row" style="grid-template-columns:${cols}" data-apt="${esc(a)}"><div class="cz-ap"><div class="th ${aptCls(a)}">${esc(phone ? a : a.replace(/^[A-ZА-Я]-?/i, ""))}</div><div><b>${esc(a)}</b><small class="${stTxt === "свободна" ? "free" : ""}">${stTxt}</small></div></div>${days.map((di) => { const d = new Date(di + "T00:00"); return `<div class="cz-c ${d.getDay() % 6 === 0 ? "we" : ""} ${di === today ? "tdy" : ""}"></div>`; }).join("")}</div>`;
     });
-    $("main").innerHTML = `<div class="cz-head"><div><h1>Шахматка</h1><p>${sub}</p></div>${tools(blocks)}</div>${banner}
+    $("main").innerHTML = `<div class="cz-head"><div><h1>Шахматка</h1><p>${sub}</p></div>${tools(blocks)}</div>
       <div class="cz" id="cz"><div class="cz-in" id="cz-in">${h}</div></div>
-      <div class="legend"><span><i style="background:#16162A"></i>живёт сейчас</span><span><i style="border:1.5px solid #D7DAE6"></i>оплачено</span><span><i style="border:1.5px solid #F0C98E"></i>предоплата</span><span><i style="background:#FDECEA;border:1.5px dashed #E0433A"></i>не оплачено</span><span><i style="background:#F1F2F6"></i>выехал</span><span>цифра между бронями — свободные ночи</span><span><i style="border:2px solid #E0433A"></i>две брони на одни даты</span></div>`;
+      <div class="legend"><span><i class="lg live"></i>живёт сейчас</span><span><i class="lg paid"></i>оплачено</span><span><i class="lg prepaid"></i>предоплата</span><span><i class="lg unpaid"></i>не оплачено</span><span><i class="lg past"></i>выехал</span><span>цифра между бронями — свободные ночи</span><span><i style="border:2px solid #E0433A"></i>две брони на одни даты</span></div>`;
     // bars: check-in and check-out at the middle of their day cells, measured from the painted grid
     const inner = $("cz-in"), rows = inner.querySelectorAll(".cz-row:not(.hd)");
     if (!rows.length) { inner.insertAdjacentHTML("beforeend", `<div class="empty">Квартир нет</div>`); return; }
@@ -915,9 +900,26 @@
     const ti = dayDiff(g.start, today);
     if (ti >= 0 && ti < g.days) {
       inner.insertAdjacentHTML("beforeend", `<div class="cz-now" style="left:${X0 + (ti + nowFrac) * W}px;top:0"><span>${pad(now.getHours())}:${pad(now.getMinutes())}</span></div>`);
-      // open on today: scroll the board so today sits near the left edge on a phone
-      if (phone) $("cz").scrollLeft = Math.max(0, (ti - 1) * W);
     }
+    // scroll: where the user was, else today near the left edge; near either end the board grows by a month
+    const cz = $("cz");
+    cz.scrollLeft = st.sx != null ? st.sx : Math.max(0, (ti - (phone ? 1 : 2)) * W);
+    st.sx = null;
+    let growing = false;
+    cz.addEventListener("scroll", () => {
+      if (growing || S.route !== "bookings") return;
+      const left = cz.scrollLeft < 2 * W, right = cz.scrollLeft + cz.clientWidth > cz.scrollWidth - 4 * W;
+      if (!left && !right) return;
+      growing = true;
+      const add = 30, start = left ? addDays(st.start, -add) : st.start, span = st.span + add;
+      const keep = cz.scrollLeft + (left ? add * W : 0), top = cz.scrollTop;
+      get(`/bookings/grid?start=${start}&days=${span}`).then((g2) => {
+        if (S.route !== "bookings" || !$("cz") || $("cz") !== cz) return;
+        st.start = start; st.span = span; S.grid = g2; st.sx = keep;
+        renderChess(g2, st, tools);
+        $("cz").scrollTop = top;
+      }).catch(() => { growing = false; });
+    }, { passive: true });
   }
   function closePop() { const p = document.querySelector(".pop"); if (p) p.remove(); document.querySelectorAll(".cz-b.sel").forEach((x) => x.classList.remove("sel")); }
   // one tap on a bar: the short card (desktop: a popover next to the bar; phone: a bottom sheet)
@@ -1582,21 +1584,39 @@
   }
 
   // «Отправить документы в чат»: choose the chat (pinned first), the documents and the language; PDFs go into the chat
+  // documents for a booking: download as PDF (one tap) or send into the guest's chat
+  function downloadUrl(url, name) {
+    const a = document.createElement("a"); a.href = url; a.download = name || ""; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000);
+  }
+  async function downloadDoc(bid, kind, lang) {
+    const d = await post(`/bookings/${bid}/documents/pdf`, { kind, lang });
+    downloadUrl(`${d.url}?dl=1`, `${d.number}.pdf`);
+    return d;
+  }
   function docsToChatForm(b, chats) {
     const auto = /[a-z]/i.test(b.guest || "") && !/[а-яё]/i.test(b.guest || "") ? "en" : "ru";
     const opts = chats.map((c) => `<option value="${c.id}">${esc(c.channel_name || c.channel)} · ${esc(c.title)}${c.pinned ? "" : " (найден автоматически — будет закреплён)"}</option>`).join("");
-    modal(`<h2>Отправить документы гостю</h2><p class="muted small">${esc(b.apartment)} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))} · ${esc(b.guest || "гость")}</p>
-      <label class="lbl">Куда</label><select class="field" id="sd-chat">${opts}</select>
-      <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px">
-        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" value="receipt" checked /> Квитанция об оплате <span class="muted small">— на оплаченную сумму</span></label>
-        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" value="confirmation" checked /> Подтверждение брони</label>
-        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" value="invoice" /> Счёт на оплату <span class="muted small">— на остаток</span></label></div>
-      <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><span class="muted small">Язык:</span><div class="seg sm" id="sd-lang"><button data-l="auto" class="is-on">Авто (${auto.toUpperCase()})</button><button data-l="ru">RU</button><button data-l="en">EN</button></div></div>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="sd-go">Отправить в чат</button></div>`);
+    const DL = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+    const row = (k, title, note, on) => `<div class="docrow"><label><input type="checkbox" value="${k}" ${on ? "checked" : ""} /><span><b>${title}</b>${note ? `<small>${note}</small>` : ""}</span></label><button class="btn sm" data-dl="${k}" title="Скачать PDF">${DL} PDF</button></div>`;
+    modal(`<h2>Документы</h2><p class="muted small">${esc(b.apartment)} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))} · ${esc(b.guest || "гость")}</p>
+      <div class="docrows">${row("receipt", "Квитанция об оплате", "на оплаченную сумму", true)}${row("confirmation", "Подтверждение брони", "", true)}${row("invoice", "Счёт на оплату", "на остаток", false)}</div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:12px"><span class="muted small">Язык:</span><div class="seg sm" id="sd-lang"><button data-l="auto" class="is-on">Авто (${auto.toUpperCase()})</button><button data-l="ru">RU</button><button data-l="en">EN</button></div></div>
+      ${chats.length ? `<label class="lbl" style="margin-top:12px">Отправить в чат</label><select class="field" id="sd-chat">${opts}</select>` : `<p class="muted small" style="margin-top:12px">Чат гостя не привязан — документы можно скачать и отправить вручную.</p>`}
+      <div class="row-actions docs-actions"><button class="btn" data-close>Закрыть</button><button class="btn" id="sd-dl">${DL} Скачать PDF</button>${chats.length ? `<button class="btn primary" id="sd-go">Отправить в чат</button>` : ""}</div>`);
     let lang = "auto";
+    const L = () => (lang === "auto" ? auto : lang);
+    const kindsChecked = () => Array.from($("modal-card").querySelectorAll("input[type=checkbox]:checked")).map((x) => x.value);
     $("sd-lang").addEventListener("click", (e) => { const t = e.target.closest("[data-l]"); if (!t) return; lang = t.dataset.l; $("sd-lang").querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === t)); });
-    $("sd-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const kinds = Array.from($("modal-card").querySelectorAll("input[type=checkbox]:checked")).map((x) => x.value);
+    $("modal-card").querySelectorAll("[data-dl]").forEach((btn) => btn.addEventListener("click", (e) => busy(e.currentTarget, async () => { await downloadDoc(b.id, btn.dataset.dl, L()); toast("PDF скачивается"); })));
+    $("sd-dl").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+      const kinds = kindsChecked();
+      if (!kinds.length) { toast("Отметьте документы"); return; }
+      for (const k of kinds) { await downloadDoc(b.id, k, L()); await new Promise((r) => setTimeout(r, 600)); }
+      toast(kinds.length > 1 ? `Скачивается ${kinds.length} PDF` : "PDF скачивается");
+    }));
+    if ($("sd-go")) $("sd-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+      const kinds = kindsChecked();
       if (!kinds.length) { toast("Выберите хотя бы один документ"); return; }
       const r = await post(`/bookings/${b.id}/documents/send`, { chat_id: parseInt(val("sd-chat"), 10), kinds, lang: lang === "auto" ? null : lang });
       closeModal();

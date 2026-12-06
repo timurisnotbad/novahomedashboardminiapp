@@ -413,3 +413,11 @@ textarea.ib-field { resize:vertical; min-height:80px; }
 .ib-eta.set { background:var(--tint-soft); border-color:transparent; }
 .ib-presets { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; } .ib-presets .ib-btn { padding:6px 10px; font-size:14px; }
 .ib-btn.danger { color:#B91C1C; }
+
+.ib-docs__dl { width:100%; margin-top:8px; display:flex; align-items:center; justify-content:center; gap:8px; min-height:46px; border-radius:12px; border:1px solid var(--sep); background:var(--card); color:var(--tint); font-size:16px; font-weight:600; cursor:pointer; }
+.ib-docs__dl:disabled { opacity:.5; }
+
+/* no booking yet: one clear button instead of «Бронь не привязана» */
+.ib-bindrow { justify-content:flex-start; }
+.ib-bind { display:inline-flex; align-items:center; gap:7px; min-height:34px; padding:0 14px; border-radius:17px; background:var(--tint-soft); color:var(--tint-text); font-size:14px; font-weight:600; cursor:pointer; }
+.ib-bind svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }

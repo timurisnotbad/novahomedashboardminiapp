@@ -231,8 +231,8 @@
   function renderDraft(c) {
     const box = $("ai-draft"); if (!box) return;
     if (!c || !c.ai_draft) {
-      const eff = c && (c.ai_mode || (S.ai && S.ai.mode)) || "off";
-      if (c && c.ai_last_status && (c.last_dir === "in" || /думает/.test(c.ai_last_status)) && (eff !== "off" || /думает/.test(c.ai_last_status))) { box.innerHTML = `<div class="ib-draft__status">✨ ИИ ${esc(c.ai_last_status)} · <button class="ib-draft__link" data-draft="redo">ответить с ИИ</button></div>`; box.classList.remove("hidden"); return; }
+      // only «думает…» is shown; errors (a bad key, limits) stay in the AI settings page, not in the chat
+      if (c && c.ai_last_status && /думает/.test(c.ai_last_status) && !/ошибк|error/i.test(c.ai_last_status)) { box.innerHTML = `<div class="ib-draft__status">✨ ИИ ${esc(c.ai_last_status)}</div>`; box.classList.remove("hidden"); return; }
       box.classList.add("hidden"); box.innerHTML = ""; return;
     }
     box.innerHTML = `<div class="ib-draft__head"><span>✨ Черновик ИИ${c.ai_note ? " · " + esc(c.ai_note.slice(0, 80)) : ""}</span><span>${esc((c.ai_draft_at || "").slice(11, 16))}</span></div>
@@ -258,15 +258,7 @@
     const av = avatar(c, true);
     if ($("conv-av")._h !== av) { $("conv-av").innerHTML = av; $("conv-av")._h = av; }
     $("conv-sub").textContent = [c.channel_name || (c.channel === "wa" || !c.channel ? "WhatsApp" : ""), c.phone ? "+" + c.phone : "", c.username ? "@" + c.username : "", c.push_name && c.push_name !== c.title ? "~" + c.push_name : ""].filter(Boolean).join(" · ");
-    // AI assistant: the per-chat mode and the pending draft
-    const aiSel = $("ai-mode");
-    if (aiSel) {
-      aiSel.classList.toggle("hidden", !(S.ai && S.ai.enabled));
-      aiSel.value = c.ai_mode || "";
-      const eff = c.ai_mode || (S.ai && S.ai.mode) || "off";
-      aiSel.classList.toggle("on-auto", eff === "auto" && !(c.ai_paused_until && c.ai_paused_until > nowLocalIso()));
-      aiSel.title = c.ai_paused_until && c.ai_paused_until > nowLocalIso() ? "Пауза: в чате ответил человек, ИИ молчит до " + c.ai_paused_until.slice(11, 16) : "ИИ-ассистент в этом чате: выкл / черновики / отвечает сам";
-    }
+    // AI assistant: the pending draft (the per-chat mode select is gone; the mode lives in the AI settings)
     const ab = $("ai-btn"); if (ab) ab.classList.toggle("hidden", !(S.ai && S.ai.enabled));
     renderDraft(c);
     const b = $("conv-booking");
@@ -275,13 +267,14 @@
     const roomShort = stay && stay.room ? ((stay.room.match(/[A-Za-zА-Я]{1,2}-?\d{2,4}/g) || []).join(", ") || stay.room.slice(0, 40)) : "";
     const stayText = stay ? `<span class="ib-stay">Booking.com${stayDates ? ": " + stayDates : ""}${roomShort ? " · " + esc(roomShort) : ""}</span> <span class="ib-muted">· бронь в календаре не выбрана</span>` : "";
     const bkBtn = c.channel === "bk" ? `<button class="ib-link ib-bkinfo" id="bk-info" title="Все данные гостя и брони из экстранета">ℹ️ Данные Booking</button>` : "";
-    const receipt = c.receipt ? `<span class="ib-rcpt ${c.receipt_pending ? "pending" : ""}" title="Что гость видит в своём мессенджере">${c.receipt_pending ? "👁" : "✓✓"} ${esc(c.receipt)}</span>` : "";
+    const receipt = "";  // «гость видит не прочитано» is not shown any more: the ✓✓ button in the header does the job
     const d0 = new Date(); const today = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, "0")}-${String(d0.getDate()).padStart(2, "0")}`;
     const etaChip = c.booking && c.booking.begin >= today ? `<button class="ib-eta ${c.booking.eta ? "set" : ""}" id="bk-eta" title="Во сколько гость приедет — попадёт в утренний список для горничных">🕒 ${c.booking.eta ? "приедет в " + esc(c.booking.eta) + (c.booking.eta_note ? " · " + esc(c.booking.eta_note) : "") : "время приезда?"}</button>` : "";
     const docsBtn = c.booking ? `<button class="ib-eta ib-docsbtn" id="bk-docs" title="Отправить гостю квитанцию, подтверждение или счёт одним нажатием">📄 Документы</button>` : "";
-    b.innerHTML = `<div class="ib-booking__row ${bkBtn ? "two" : ""}"><span>${c.booking ? bookingText(c.booking, true) : stayText || '<span class="ib-muted">Бронь не привязана</span>'}</span><span class="ib-booking__btns">${bkBtn}${c.booking && !c.booking.pinned ? `<button class="ib-link attn" id="bk-confirm" data-bk="${c.booking.id}" title="Бронь подобрана автоматически; после подтверждения по ней пойдут автосообщения гостю">✅ Подтвердить</button>` : ""}<button class="ib-link ${stay ? "attn" : ""}" id="bk-pick">${c.booking && c.booking.pinned ? "Изменить" : c.booking ? "Другая" : stay ? "Выбрать бронь" : "Привязать бронь"}</button></span></div>` + (receipt || etaChip || docsBtn ? `<div class="ib-booking__row ib-booking__rcpt">${receipt}${etaChip}${docsBtn}</div>` : "") + (c.client_notes ? `<div class="ib-notes">📝 ${esc(c.client_notes)}</div>` : "");
+    const bindOnly = !c.booking && !stay;
+    b.innerHTML = bindOnly ? `<div class="ib-booking__row ib-bindrow">${bkBtn}<button class="ib-bind" id="bk-pick"><svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M10 20v-5h4v5"/></svg>Привязать бронь</button></div>` + (c.client_notes ? `<div class="ib-notes">📝 ${esc(c.client_notes)}</div>` : "") : `<div class="ib-booking__row ${bkBtn ? "two" : ""}"><span>${c.booking ? bookingText(c.booking, true) : stayText}</span><span class="ib-booking__btns">${bkBtn}${c.booking && !c.booking.pinned ? `<button class="ib-link attn" id="bk-confirm" data-bk="${c.booking.id}" title="Бронь подобрана автоматически; после подтверждения по ней пойдут автосообщения гостю">✅ Подтвердить</button>` : ""}<button class="ib-link ${stay ? "attn" : ""}" id="bk-pick">${c.booking && c.booking.pinned ? "Изменить" : c.booking ? "Другая" : stay ? "Выбрать бронь" : "Привязать бронь"}</button></span></div>` + (receipt || etaChip || docsBtn ? `<div class="ib-booking__row ib-booking__rcpt">${receipt}${etaChip}${docsBtn}</div>` : "") + (c.client_notes ? `<div class="ib-notes">📝 ${esc(c.client_notes)}</div>` : "");
     // the pinned line under the header only when there is something to show (booking, Booking.com stay, notes)
-    b.classList.toggle("hidden", !(c.booking || stay || bkBtn || receipt || c.client_notes));
+    b.classList.toggle("hidden", false);
     const mp = $("m-pick").querySelector("span"); if (mp) mp.textContent = c.booking ? (c.booking.pinned ? "Изменить бронь" : "Другая бронь") : "Привязать бронь";
     $("receipt").classList.toggle("hidden", !c.receipt_pending);
     const st = $("cl-status");
@@ -292,11 +285,6 @@
     const col = ((statuses || []).find((s) => s.name === c.client_status) || {}).color;
     st.classList.toggle("empty", !c.client_status); st.classList.toggle("has", !!(c.client_status && col));
     st.style.backgroundColor = col ? col + "22" : ""; st.style.color = col || "";
-    const sel = $("assignee");
-    const names = Array.from(new Set(S.agents.concat(c.assignee ? [c.assignee] : [])));
-    sel.innerHTML = `<option value="">Ответственный</option>` + names.map((n) =>
-      `<option value="${esc(n)}" ${n === c.assignee ? "selected" : ""}>${esc(n)}</option>`).join("");
-    sel.classList.toggle("empty", !c.assignee);
   }
 
   const ICON = {
@@ -945,10 +933,29 @@
       <label class="ib-docs__opt"><input type="checkbox" value="invoice" /><span><b>Счёт на оплату</b><small>на остаток долга</small></span></label>
       <div class="ib-docs__lang"><span class="ib-muted">Язык:</span><div class="ib-seg" id="docs-lang"><button data-l="auto" class="is-on">Авто (${auto.toUpperCase()})</button><button data-l="ru">RU</button><button data-l="en">EN</button></div></div>
       <button class="ib-docs__go" id="docs-go">Отправить в чат</button>
+      <button class="ib-docs__dl" id="docs-dl"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> Скачать PDF</button>
       <button class="ib-link" data-close style="width:100%;text-align:center;margin-top:6px">Отмена</button>
     </div>`;
     let lang = "auto";
     $("docs-lang").addEventListener("click", (e) => { const t = e.target.closest("[data-l]"); if (!t) return; lang = t.dataset.l; $("docs-lang").querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === t)); });
+    $("docs-dl").addEventListener("click", async () => {
+      const kinds = Array.from($("modal-card").querySelectorAll("input[type=checkbox]:checked")).map((x) => x.value);
+      if (!kinds.length) { toast("Отметьте документы"); return; }
+      const btn = $("docs-dl"); btn.disabled = true;
+      try {
+        for (const k of kinds) {
+          const r = await fetch(`${API}/chats/${S.open.id}/documents/${k}.pdf?lang=${lang === "auto" ? auto : lang}`, { headers: headers(), credentials: "same-origin" });
+          if (!r.ok) { let m = "PDF не скачался"; try { m = (await r.json()).detail || m; } catch (e) { /* not json */ } throw new Error(m); }
+          const name = ((r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/) || [])[1] || `${k}.pdf`;
+          const url = URL.createObjectURL(await r.blob());
+          const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click();
+          setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
+          await new Promise((res) => setTimeout(res, 500));
+        }
+        toast(kinds.length > 1 ? `Скачивается ${kinds.length} PDF` : "PDF скачивается");
+      } catch (err) { toast(err.message); }
+      btn.disabled = false;
+    });
     $("docs-go").addEventListener("click", async () => {
       const kinds = Array.from($("modal-card").querySelectorAll("input[type=checkbox]:checked")).map((x) => x.value);
       if (!kinds.length) { toast("Выберите хотя бы один документ"); return; }
@@ -1182,11 +1189,6 @@
     $("reply-cancel").addEventListener("click", () => { if (S.editing) setEdit(null); else setReply(null); });
     $("wa-state").addEventListener("click", openConn);
     $("new-chat").addEventListener("click", openNewChat);
-    $("ai-mode").addEventListener("change", async (e) => {
-      if (!S.open) return;
-      try { const r = await req(`/chats/${S.open.id}/ai`, { method: "POST", json: { mode: e.target.value || null } }); toast(r.effective === "auto" ? "ИИ отвечает в этом чате сам" : r.effective === "draft" ? "ИИ готовит черновики" : r.reason ? "ИИ не работает здесь: " + r.reason : "ИИ выключен в этом чате"); }
-      catch (err) { toast(err.message); }
-    });
     $("ai-btn").addEventListener("click", aiDraft);
     $("ai-draft").addEventListener("click", async (e) => {
       const b = e.target.closest("[data-draft]"); if (!b || !S.open) return;
@@ -1195,15 +1197,6 @@
       if (b.dataset.draft === "edit") { $("text").value = text; autosize(); $("text").focus(); c.ai_draft = null; renderDraft(c); try { await req(`/chats/${S.open.id}/ai/draft`, { method: "DELETE" }); } catch (err) { /* ignore */ } return; }
       if (b.dataset.draft === "redo") { aiDraft(); return; }
       if (b.dataset.draft === "drop") { c.ai_draft = null; renderDraft(c); try { await req(`/chats/${S.open.id}/ai/draft`, { method: "DELETE" }); } catch (err) { /* ignore */ } }
-    });
-    $("assignee").addEventListener("change", async (e) => {
-      if (!S.open) return;
-      try {
-        const c = await req(`/chats/${S.open.id}`, { method: "PATCH", json: { assignee: e.target.value || null } });
-        S.chats.set(c.id, c);
-        renderList();
-        toast(c.assignee ? "Ответственный: " + c.assignee : "Ответственный снят");
-      } catch (err) { toast(err.message); }
     });
     $("cl-status").addEventListener("change", async (e) => {
       if (!S.open) return;
@@ -1242,7 +1235,7 @@
       const t = $("tools");
       if (t.classList.contains("open") && !e.target.closest("#tools") && !e.target.closest("#menu-btn")) t.classList.remove("open");
     });
-    ["cl-status", "assignee", "ai-mode"].forEach((id) => $(id).addEventListener("change", () => $("tools").classList.remove("open")));
+    ["cl-status"].forEach((id) => $(id).addEventListener("change", () => $("tools").classList.remove("open")));
     $("receipt").addEventListener("click", async () => {
       if (!S.open) return;
       try {

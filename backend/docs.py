@@ -166,6 +166,32 @@ def create_document(bid: int, kind: str, uid: int, lang: str = "ru", amount=None
     return get_document(did)
 
 
+def document_for_download(bid: int, kind: str, uid: int, lang: str = "ru") -> dict:
+    """«Скачать PDF»: the latest document of this kind and language for the booking when the booking's money is
+    the same as when it was made (no new invoice / receipt number on every download), otherwise a new one."""
+    from . import crm
+    if kind not in KINDS:
+        raise ValueError("Неизвестный тип документа")
+    lang = lang if lang in T else "ru"
+    with database.get_conn() as conn:
+        b = conn.execute("SELECT * FROM bookings WHERE id = ?", (bid,)).fetchone()
+        if not b:
+            raise ValueError("Бронь не найдена")
+        b = crm._booking_out(dict(b))  # noqa: SLF001
+        r = conn.execute("SELECT * FROM crm_documents WHERE booking_id = ? AND kind = ? AND lang = ? ORDER BY id DESC LIMIT 1",
+                         (bid, kind, lang)).fetchone()
+    if r:
+        d = _doc_out(r)
+        snap = d.get("data") or {}
+        same = (abs(float(snap.get("total") or 0) - float(b.get("amount") or 0)) < 0.01
+                and abs(float(snap.get("paid") or 0) - float(b.get("paid") or 0)) < 0.01
+                and snap.get("checkin") == b.get("checkin") and snap.get("checkout") == b.get("checkout")
+                and snap.get("guest") == b.get("guest"))
+        if same:
+            return d
+    return create_document(bid, kind, uid, lang)
+
+
 def _doc_out(r) -> dict:
     d = dict(r)
     try:

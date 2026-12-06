@@ -772,8 +772,16 @@ async def send_documents(bid: int, payload: dict, user: dict = Depends(current_u
         raise HTTPException(status_code=424, detail=config.redact(str(exc))[:300]) from exc
 
 
+@router.post("/bookings/{bid}/documents/pdf")
+def document_for_download(bid: int, payload: dict, user: dict = Depends(current_user)):  # noqa: B008
+    try:
+        return docs.document_for_download(bid, payload.get("kind") or "confirmation", user["id"], payload.get("lang") or "ru")
+    except ValueError as exc:
+        _bad(exc)
+
+
 @router.get("/documents/{did}.pdf")
-def document_pdf(did: int, user: dict = Depends(current_user)):  # noqa: B008
+def document_pdf(did: int, dl: int = 0, user: dict = Depends(current_user)):  # noqa: B008
     d = docs.get_document(did)
     if not d:
         raise HTTPException(status_code=404, detail="Документ не найден")
@@ -783,7 +791,7 @@ def document_pdf(did: int, user: dict = Depends(current_user)):  # noqa: B008
         raise HTTPException(status_code=500, detail=f"PDF не собрался: {exc}") from exc
     from fastapi.responses import Response as RawResponse
     return RawResponse(pdf, media_type="application/pdf",
-                       headers={"Content-Disposition": f"inline; filename=\"{d['number']}.pdf\""})
+                       headers={"Content-Disposition": f"{'attachment' if dl else 'inline'}; filename=\"{re.sub(r'[^A-Za-z0-9._-]', '_', str(d['number']))}.pdf\""})
 
 
 @router.delete("/documents/{did}")
@@ -1192,7 +1200,7 @@ def bookings_day(date: str, user: dict = Depends(current_user)):  # noqa: B008
 
 @router.get("/bookings/grid")
 def bookings_grid(start: str, days: int = 30, user: dict = Depends(current_user)):  # noqa: B008
-    return crm.bookings_grid(_date(start), max(7, min(days, 90)))
+    return crm.bookings_grid(_date(start), max(7, min(days, 400)))
 
 
 # ---- quick commands -------------------------------------------------------------
