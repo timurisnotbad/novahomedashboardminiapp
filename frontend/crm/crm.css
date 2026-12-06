@@ -679,10 +679,9 @@ details summary { cursor:pointer; color:var(--blue-text); font-weight:600; }
   /* chessboard */
   .cz { max-height:none; margin:0 -14px; border-radius:0; border-left:none; border-right:none; }
   /* the board fills the screen under its tools and scrolls both ways itself (the page above it does not scroll) */
-  .main.fill { overflow:hidden; display:flex; flex-direction:column; padding-bottom:0; }
-  .main.fill > .cz-head { flex:none; }
-  .main.fill > .cz { flex:1; min-height:0; overscroll-behavior:contain; }
-  .main.fill > .legend { display:none; }
+  /* the board scrolls only sideways; a vertical swipe on it moves the page (the dates row is moved along in JS: czStick) */
+  .cz { max-height:none; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; overscroll-behavior-y:auto; }
+  .cz-row.hd { position:relative; top:auto; will-change:transform; box-shadow:0 1px 0 var(--sep); }
   .cz-ap { padding:0 6px; } .cz-ap .th { width:50px; } .cz-ap > div:not(.th) { display:none; } .cz-row.hd .cz-ap { padding:0 4px; font-size:9px; }
   .cz-row { height:46px; } .cz-b { top:6px; height:34px; font-size:10.5px; padding:2px 6px; }
   .cz-head h1 { font-size:21px; }
@@ -874,3 +873,26 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .docrow .btn svg, .docs-actions .btn svg { width:16px; height:16px; stroke:currentColor; }
 .docs-actions { flex-wrap:wrap; }
 @media (max-width: 760px) { .docs-actions .btn { flex:1 1 40%; } .docs-actions .btn.primary { flex-basis:100%; order:-1; } }
+
+/* analytics: apartment picker — a button and big tiles instead of a native dropdown */
+.apt-pick { gap:8px; max-width:220px; }
+.apt-pick span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.apt-pick svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.apt-pick svg.chev { color:var(--label-3); }
+.apt-sec { margin:14px 0 6px; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--label-3); }
+.apt-tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); gap:8px; }
+.apt-tiles.wide { grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); margin-top:6px; }
+.apt-tile { min-height:44px; padding:8px 6px; border:1px solid var(--sep); border-radius:12px; background:var(--card); font-weight:600; font-size:14px; color:var(--label); }
+.apt-tile:hover { border-color:var(--acc); }
+.apt-tile.is-on { background:var(--acc-soft); border-color:var(--acc); color:var(--acc); }
+
+/* top bar icons: no frames, bigger icons (owner: «маленькие иконки в рамках») */
+.topbar .ib { width:42px; height:42px; border:none; background:transparent; border-radius:50%; color:var(--label); }
+.topbar .ib:hover { background:var(--fill, #F1F2F6); }
+.topbar .ib:active { background:var(--sep); }
+.topbar .ib svg { width:24px; height:24px; stroke-width:1.9; }
+.topbar .ib .dot { top:7px; right:7px; width:10px; height:10px; }
+@media (max-width: 760px) {
+  /* search sheet: a floating card a little below the top edge, not glued to it */
+  .sheet.top .sheet__card { top:calc(var(--vvtop, 0px) + 10px + env(safe-area-inset-top, 0px)); left:10px; right:10px; border-radius:18px; padding-top:14px; max-height:calc(var(--vvh, 100dvh) - 20px); }
+}

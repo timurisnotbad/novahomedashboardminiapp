@@ -421,3 +421,8 @@ textarea.ib-field { resize:vertical; min-height:80px; }
 .ib-bindrow { justify-content:flex-start; }
 .ib-bind { display:inline-flex; align-items:center; gap:7px; min-height:34px; padding:0 14px; border-radius:17px; background:var(--tint-soft); color:var(--tint-text); font-size:14px; font-weight:600; cursor:pointer; }
 .ib-bind svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+
+/* the message pane never scrolls sideways: tails, hover buttons and the swipe-to-reply shift stay inside */
+.ib-msgwrap { overflow:hidden; }
+.ib-msgs { overflow-x:hidden; overscroll-behavior-x:none; touch-action:pan-y; }
+.ib-m:not(.swiping) .ib-swr { display:none; }  /* the reply icon exists only while swiping: otherwise it sat past the right edge and made the pane scroll sideways */

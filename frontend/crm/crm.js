@@ -62,6 +62,16 @@
     const f = $("modal-card").querySelector("input, textarea, select");
     if (f && matchMedia("(hover: hover) and (pointer: fine)").matches) setTimeout(() => f.focus(), 50);
   }
+  // «Все квартиры ▾»: one tap opens tiles — all, each block, each apartment; one more tap picks
+  function aptPicker(apts, cur, onPick) {
+    const blocks = [...new Set(apts.map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
+    const tile = (v, t) => `<button class="apt-tile ${v === cur ? "is-on" : ""}" data-v="${esc(v)}">${esc(t)}</button>`;
+    modal(`<h2>Квартиры</h2>
+      <div class="apt-tiles wide">${tile("", "Все квартиры")}${blocks.length > 1 ? blocks.map((b) => tile(b, "Блок " + b)).join("") : ""}</div>
+      ${blocks.length > 1 ? blocks.map((b) => `<div class="apt-sec">Блок ${esc(b)}</div><div class="apt-tiles">${apts.filter((a) => a.split("-")[0].toUpperCase() === b).map((a) => tile(a, a)).join("")}</div>`).join("") : `<div class="apt-tiles">${apts.map((a) => tile(a, a)).join("")}</div>`}
+      <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
+    $("modal-card").onclick = (e) => { const t = e.target.closest("[data-v]"); if (!t) return; closeModal(); onPick(t.dataset.v); };
+  }
   function closeModal() { $("modal").classList.add("hidden"); $("modal-card").onclick = null; }
   function val(id) { const el = $(id); return el ? el.value.trim() : ""; }
   function userOptions(selected) {
@@ -796,7 +806,6 @@
       S.grid = g;
       renderChess(g, st, tools);
     }
-    $("main").classList.toggle("fill", st.view === "chess");
     onMain(async (e) => {
       const v = e.target.closest("[data-view]"); if (v) { st.view = v.dataset.view; navigate(); return; }
       const fl = e.target.closest("[data-flt]"); if (fl) { st.flt = fl.dataset.flt; st.sx = $("cz") ? $("cz").scrollLeft : null; renderChess(S.grid, st, tools); return; }
@@ -901,6 +910,9 @@
     if (ti >= 0 && ti < g.days) {
       inner.insertAdjacentHTML("beforeend", `<div class="cz-now" style="left:${X0 + (ti + nowFrac) * W}px;top:0"><span>${pad(now.getHours())}:${pad(now.getMinutes())}</span></div>`);
     }
+    // phones: the board scrolls only sideways, a vertical swipe moves the whole page; the dates row follows the page
+    if (!S.czStick) { S.czStick = true; $("main").addEventListener("scroll", czStick, { passive: true }); }
+    czStick();
     // scroll: where the user was, else today near the left edge; near either end the board grows by a month
     const cz = $("cz");
     cz.scrollLeft = st.sx != null ? st.sx : Math.max(0, (ti - (phone ? 1 : 2)) * W);
@@ -912,14 +924,22 @@
       if (!left && !right) return;
       growing = true;
       const add = 30, start = left ? addDays(st.start, -add) : st.start, span = st.span + add;
-      const keep = cz.scrollLeft + (left ? add * W : 0), top = cz.scrollTop;
+      const keep = cz.scrollLeft + (left ? add * W : 0), top = cz.scrollTop, pageTop = $("main").scrollTop;
       get(`/bookings/grid?start=${start}&days=${span}`).then((g2) => {
         if (S.route !== "bookings" || !$("cz") || $("cz") !== cz) return;
         st.start = start; st.span = span; S.grid = g2; st.sx = keep;
         renderChess(g2, st, tools);
-        $("cz").scrollTop = top;
+        $("cz").scrollTop = top; $("main").scrollTop = pageTop; czStick();
       }).catch(() => { growing = false; });
     }, { passive: true });
+  }
+  function czStick() {
+    const cz = $("cz"), hd = cz && cz.querySelector(".cz-row.hd");
+    if (!hd) return;
+    if (!matchMedia("(max-width: 760px)").matches) { hd.style.transform = ""; return; }
+    const off = $("main").getBoundingClientRect().top - cz.getBoundingClientRect().top;
+    const max = cz.clientHeight - hd.offsetHeight - 52;
+    hd.style.transform = off > 0 ? `translateY(${Math.round(Math.min(off, Math.max(0, max)))}px)` : "";
   }
   function closePop() { const p = document.querySelector(".pop"); if (p) p.remove(); document.querySelectorAll(".cz-b.sel").forEach((x) => x.classList.remove("sel")); }
   // one tap on a bar: the short card (desktop: a popover next to the bar; phone: a bottom sheet)
@@ -1772,7 +1792,6 @@
       return `<div class="sk"><small>${m.t}</small><b>${m.f(x.value)}</b><div class="cmp">${chip(x.d_prev, k, cn[0], `${cn[1]}: ${r.prev.label}`)}${chip(x.d_yoy, k, "YoY", `к тому же периоду год назад: ${r.yoy.label}`)}</div>
         <div class="was">${esc(r.prev.label)}: ${m.f(x.prev)} · ${esc(r.yoy.label)}: ${m.f(x.yoy)}</div></div>`; };
     const blocks = [...new Set((r.apartments || []).map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
-    const aptOpts = `<option value="">Все квартиры</option>${blocks.length > 1 ? blocks.map((b) => `<option value="${b}" ${st.apt === b ? "selected" : ""}>Блок ${b}</option>`).join("") : ""}${(r.apartments || []).map((a) => `<option value="${esc(a)}" ${st.apt === a ? "selected" : ""}>${esc(a)}</option>`).join("")}`;
     const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? "Период ещё идёт: будущие ночи посчитаны по уже сделанным броням." : "";
     // trend: 13 weeks or months, bars = this year, dots = the same period a year earlier
     const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, revpar: 1, bookings: 1 } ? st.metric : "revenue";
@@ -1808,7 +1827,7 @@
         <div class="seg">${STK.map(([k, t]) => `<button data-kind="${k}" class="${st.kind === k ? "is-on" : ""}">${t}</button>`).join("")}</div>
         <span style="display:inline-flex;gap:6px;align-items:center;flex:1;min-width:220px"><button class="btn" data-shift="-1" aria-label="Раньше">‹</button><span class="lbl2">${esc(r.label)}</span><button class="btn" data-shift="1" aria-label="Позже">›</button></span>
         ${st.kind === "custom" ? `<span style="display:inline-flex;gap:6px;align-items:center"><input class="field" type="date" id="st-from" value="${st.start}" style="width:auto" />–<input class="field" type="date" id="st-to" value="${st.end}" style="width:auto" /></span>` : ""}
-        <select class="field" id="st-apt" style="width:auto;max-width:200px">${aptOpts}</select>
+        <button class="btn apt-pick" id="st-apt" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></svg><span>${esc(!st.apt ? "Все квартиры" : /^[A-ZА-Я]$/.test(st.apt) ? "Блок " + st.apt : st.apt)}</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
       </div>
       <div class="note" style="margin:-4px 0 12px">${esc(r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to))} · сравнение: <b>${esc(r.prev.label)}</b> (${cn[0]}) и <b>${esc(r.yoy.label)}</b> (год назад)${note ? " · " + note : ""}</div>
       <div class="st-kpis">${["revenue", "occupancy", "adr", "revpar", "bookings", "alos", "lead", "repeat_pct"].map(card).join("")}</div>
@@ -1857,7 +1876,7 @@
       const go = e.target.closest("[data-goto]"); if (go) { st.kind = st.kind === "week" ? "week" : "month"; st.date = go.dataset.goto; navigate(); return; }
       const h = e.target.closest(".hit"); if (h) showTip(+h.dataset.ci, e);
     });
-    $("st-apt").addEventListener("change", (e) => { st.apt = e.target.value; navigate(); });
+    $("st-apt").addEventListener("click", () => aptPicker(r.apartments || [], st.apt || "", (v) => { st.apt = v; navigate(); }));
     const f = $("st-from"), t = $("st-to");
     if (f) [f, t].forEach((el) => el.addEventListener("change", () => { if (f.value && t.value && f.value <= t.value) { st.start = f.value; st.end = t.value; navigate(); } }));
   }

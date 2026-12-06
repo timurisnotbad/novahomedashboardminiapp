@@ -65,8 +65,28 @@
     return out;
   };
 
-  // fetch with a timeout and one error shape: err.status (0 = network/timeout), err.message in Russian
+  // GET requests ride out a server restart (a self-update takes ~30 s, the tunnel answers 502/503/530 meanwhile):
+  // they are retried for up to ~75 s; anything that changes data is never repeated on its own.
+  const RESTART = [502, 503, 504, 530];
   C.request = async (url, opts) => {
+    const method = String((opts && opts.method) || "GET").toUpperCase();
+    if (method !== "GET" || (opts && opts.noRetry)) return C.requestOnce(url, opts);
+    const outer = opts && opts.signal;
+    const until = Date.now() + 75000;
+    for (let wait = 2000; ; wait = Math.min(wait * 1.6, 10000)) {
+      try { return await C.requestOnce(url, opts); }
+      catch (err) {
+        const again = (RESTART.includes(err.status) || (err.status === 0 && err.name !== "AbortError")) && !(outer && outer.aborted);
+        if (!again || Date.now() + wait > until) {
+          if (RESTART.includes(err.status) && !(err.data && err.data.detail)) err.message = "Сервер не отвечает (ошибка " + err.status + "). Если только что вышло обновление, подождите минуту и нажмите «Повторить»; иначе проверьте окно Nova Backend";
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  };
+  // fetch with a timeout and one error shape: err.status (0 = network/timeout), err.message in Russian
+  C.requestOnce = async (url, opts) => {
     opts = Object.assign({}, opts || {});
     const timeoutMs = opts.timeoutMs || (/[?&]wait=/.test(url) ? 40000 : 20000);
     delete opts.timeoutMs;
