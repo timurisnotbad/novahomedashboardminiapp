@@ -1530,6 +1530,59 @@ def stats_export(period: str = "month", date: str = "", start: str = "", end: st
                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# ---- «Уборки и приходы» (v125): the old Telegram dashboard's «Контроль» numbers in the CRM --------
+# Same calculations as /api/control/* (Telegram initData / owner key); here with the CRM cookie.
+@router.get("/staff/cleaning")
+def staff_cleaning(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    from . import control
+    return control.cleaning_stats(month)
+
+
+@router.get("/staff/attendance")
+def staff_attendance(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    from . import control
+    return control.attendance_stats(month)
+
+
+@router.get("/staff/supplies")
+def staff_supplies(user: dict = Depends(admin_user)):  # noqa: B008
+    from . import control
+    return control.list_supplies()
+
+
+class StaffSupplyIn(BaseModel):
+    item: str
+    qty: int = 1
+    apartment: str | None = None
+
+
+@router.post("/staff/supplies")
+def staff_supply_add(body: StaffSupplyIn, user: dict = Depends(admin_user)):  # noqa: B008
+    from datetime import datetime as _dt
+    item = body.item.strip()[:80]
+    if not item:
+        raise HTTPException(400, "Напишите, что купить")
+    sid = database.add_supply((body.apartment or "").strip()[:20] or None, item, max(1, min(int(body.qty or 1), 999)),
+                              user.get("name") or "CRM", _dt.now().isoformat(timespec="minutes"))
+    return {"success": True, "id": sid}
+
+
+class StaffSupplyPatch(BaseModel):
+    bought: bool
+
+
+@router.patch("/staff/supplies/{supply_id}")
+def staff_supply_patch(supply_id: int, body: StaffSupplyPatch, user: dict = Depends(admin_user)):  # noqa: B008
+    database.set_supply_bought(supply_id, body.bought)
+    return {"success": True}
+
+
+@router.delete("/staff/supplies/{supply_id}")
+def staff_supply_delete(supply_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+    database.delete_supply(supply_id)
+    return {"success": True}
+
+
 @router.post("/integrations/rc_probe")
 async def rc_probe(user: dict = Depends(admin_user)):  # noqa: B008
     """Which booking statuses RealtyCalendar answers to (and with how many events for the past 45 days)."""

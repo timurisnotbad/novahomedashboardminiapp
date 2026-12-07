@@ -1773,8 +1773,9 @@
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
     tab = admin ? (tab || "stats") : "debts";
-    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
+    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
     if (tab === "managers") return managersTab(tabs);
+    if (tab === "staff") return staffTab(tabs);
     if (tab === "debts") return debtsTab(tabs);
     return statsTab(tabs);
   };
@@ -1931,6 +1932,113 @@
       ${systems.length ? `<div class="card" style="margin-top:16px"><div class="card__title">Автоматика</div><div class="table-wrap"><table class="table an-table"><thead><tr><th>Кто</th><th>Ответов</th><th>Чатов</th><th>Первых ответов</th><th>Медиана</th></tr></thead><tbody>${systems.map((m) => `<tr><td>${esc(m.label)}</td><td>${m.replies}</td><td>${m.chats}</td><td>${m.n}</td><td>${mins(m.median)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       <div class="card" style="margin-top:16px"><div class="card__title">Обращения гостей</div><div class="small">За период гости начинали разговор <b>${t.bursts}</b> раз; получили ответ <b>${t.answered}</b> (${t.answered_pct}%). Из ответов: за 5 минут — ${t.within5}%, за 15 минут — ${t.within15}%, за час — ${t.within60}%, дольше часа — ${t.over60}.</div></div>`;
     $("an-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
+  }
+
+  // ---- «Уборки и приходы» (v125): what the Telegram dashboard showed in «Контроль» —
+  // cleanings (time per apartment / maid, walk between apartments), arrivals, shopping list.
+  function ymShift(ym, n) { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
+  const dur = (m) => { if (m == null) return "—"; const h = Math.floor(m / 60), r = m % 60; return h ? `${h} ч ${String(r).padStart(2, "0")} м` : `${r} мин`; };
+  function byDate(rows, row, limit) {
+    const days = [...new Set(rows.map((r) => r.date))];
+    const shown = limit ? days.slice(0, limit) : days;
+    return shown.map((d) => `<div class="pl-day"><div class="pl-dh">${esc(dShort(d))}<span>${esc(C.WD ? C.WD[new Date(d + "T00:00").getDay()] : "")}</span></div>${rows.filter((r) => r.date === d).map(row).join("")}</div>`).join("")
+      + (limit && days.length > limit ? `<button class="btn ghost pl-more" data-more="1">Показать все дни (${days.length})</button>` : "");
+  }
+  async function staffTab(tabs) {
+    const seq = S.navSeq;
+    const thisYm = todayIso().slice(0, 7);
+    const st = S.cache.staff || { view: "clean", ym: thisYm, all: false };
+    S.cache.staff = st;
+    const [y, m] = st.ym.split("-").map(Number);
+    const monthNav = st.view === "buy" ? "" : `<div class="pl-mnav"><button class="ib" data-mon="-1" aria-label="Предыдущий месяц">‹</button><b>${MONTHS_NOM[m - 1]} ${y}</b><button class="ib" data-mon="1" aria-label="Следующий месяц" ${st.ym >= thisYm ? "disabled" : ""}>›</button></div>`;
+    const seg = `<div class="seg" id="pl-seg">${[["clean", "Уборки"], ["att", "Приходы"], ["buy", "Закупки"]].map(([k, t]) => `<button data-view="${k}" class="${st.view === k ? "is-on" : ""}">${t}</button>`).join("")}</div>`;
+    const head = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}<div class="pl-bar">${seg}${monthNav}</div>`;
+    let body = "";
+    if (st.view === "clean") {
+      const d = await get(`/staff/cleaning?month=${st.ym}`);
+      if (stale(seq)) return;
+      if (!d.total) body = `<div class="card"><div class="empty-s">Отчётов об уборках за этот месяц нет. Горничная присылает в группу кружок и «до 103» перед уборкой, а после — кружок и «103».</div></div>`;
+      else {
+        const forced = d.staff.reduce((a, r) => a + r.forced, 0), noBefore = d.staff.reduce((a, r) => a + r.no_before, 0);
+        const maxApt = Math.max(1, ...d.apartments.map((a) => a.avg || 0));
+        body = `<div class="st-kpis">
+            <div class="sk"><small>Уборок за месяц</small><b>${d.total}</b><div class="was">${plural(d.apartments.length, "квартира", "квартиры", "квартир")}</div></div>
+            <div class="sk"><small>Среднее время уборки</small><b>${dur(d.avg)}</b><div class="was">обычно ${dur(d.med)}</div></div>
+            <div class="sk"><small>Самая долгая</small><b>${dur(d.max)}</b><div class="was">самая быстрая ${dur(d.min)}</div></div>
+            <div class="sk"><small>Без отчёта «до» / не закрыто</small><b class="${noBefore + forced ? "warn" : ""}">${noBefore} / ${forced}</b><div class="was">такие уборки без времени</div></div></div>
+          <div class="card"><div class="ch"><h3>Горничные</h3></div><div class="pl-people">${d.staff.map((r) => `<div class="pl-p">
+            <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n">${r.count} <small>${plural(r.count, "уборка", "уборки", "уборок").replace(/^\d+\s/, "")}</small></span></div>
+            <div class="pl-kv"><span>Среднее</span><b>${dur(r.avg)}</b></div>
+            <div class="pl-kv"><span>Быстрее – дольше</span><b>${dur(r.min)} – ${dur(r.max)}</b></div>
+            <div class="pl-kv"><span>Переход</span><b class="${r.travel_avg > 60 ? "warn" : ""}">${r.travel_avg != null ? `${dur(r.travel_avg)} (макс ${dur(r.travel_max)})` : "—"}</b></div>
+            ${r.no_before || r.forced ? `<div class="pl-tags">${r.no_before ? `<span class="badge b-warn">без «до»: ${r.no_before}</span>` : ""}${r.forced ? `<span class="badge b-bad">не закрыто: ${r.forced}</span>` : ""}</div>` : ""}</div>`).join("")}</div></div>
+          <div class="card"><div class="ch"><h3>Квартиры · среднее время</h3></div><div class="pl-apts">${d.apartments.map((a) => `<div class="pl-a"><b>${esc(a.apartment)}</b><div class="pl-bar-t"><i style="width:${Math.round((a.avg || 0) / maxApt * 100)}%"></i></div><span>${dur(a.avg)}</span><small>${a.count} уб.${a.min != null && a.max !== a.min ? ` · ${dur(a.min)}–${dur(a.max)}` : ""}</small></div>`).join("")}</div></div>
+          <div class="card"><div class="ch"><h3>Журнал уборок</h3></div><div class="pl-log">${byDate(d.log, (r) => {
+            let t, cls = "";
+            if (r.open) { t = `начата ${esc(r.start)} · ещё идёт`; cls = "warn"; }
+            else if (r.forced) { t = `${esc(r.start || "—")} → не закрыта горничной`; cls = "bad"; }
+            else if (r.no_before) { t = `закончена ${esc(r.end)} · без отчёта «до»`; cls = "warn"; }
+            else t = `${esc(r.start)}–${esc(r.end)} · <b>${dur(r.duration_min)}</b>`;
+            return `<div class="pl-r"><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t ${cls}">${t}${r.travel_min != null ? ` <em class="${r.travel_min > 60 ? "warn" : ""}">🚶 ${dur(r.travel_min)}</em>` : ""}</span></div>`;
+          }, st.all ? 0 : 7)}</div></div>`;
+      }
+    } else if (st.view === "att") {
+      const d = await get(`/staff/attendance?month=${st.ym}`);
+      if (stale(seq)) return;
+      if (!d.rows.length) body = `<div class="card"><div class="empty-s">За этот месяц отметок о приходе нет. Сотрудники отмечаются в боте геолокацией.</div></div>`;
+      else {
+        const t = d.rows.reduce((a, r) => ({ days: a.days + r.days, ok: a.ok + r.ok, late: a.late + r.late, lm: a.lm + r.late_min, abs: a.abs + r.absent }), { days: 0, ok: 0, late: 0, lm: 0, abs: 0 });
+        const okPct = t.days ? Math.round(t.ok / t.days * 100) : 0;
+        body = `<div class="st-kpis">
+            <div class="sk"><small>Выходов на работу</small><b>${t.days}</b><div class="was">${plural(d.rows.length, "сотрудник", "сотрудника", "сотрудников")}</div></div>
+            <div class="sk"><small>Пришли вовремя</small><b class="${okPct < 80 ? "warn" : "ok"}">${okPct}%</b><div class="was">${t.ok} из ${t.days}</div></div>
+            <div class="sk"><small>Опозданий</small><b class="${t.late ? "warn" : ""}">${t.late}</b><div class="was">всего ${dur(t.lm)}</div></div>
+            <div class="sk"><small>Неявок</small><b class="${t.abs ? "bad" : ""}">${t.abs}</b><div class="was">не отметились за день</div></div></div>
+          <div class="card"><div class="ch"><h3>Сотрудники</h3></div><div class="pl-people">${d.rows.map((r) => { const n = r.days + r.absent, w = (v) => n ? (v / n * 100).toFixed(1) : 0; return `<div class="pl-p">
+            <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n">${r.days} <small>${plural(r.days, "выход", "выхода", "выходов").replace(/^\d+\s/, "")}</small></span></div>
+            <div class="pl-stack" title="вовремя ${r.ok} · опозданий ${r.late} · неявок ${r.absent}"><i class="ok" style="width:${w(r.ok)}%"></i><i class="late" style="width:${w(r.late)}%"></i><i class="abs" style="width:${w(r.absent)}%"></i></div>
+            <div class="pl-kv"><span>Вовремя</span><b class="ok">${r.ok}</b></div>
+            <div class="pl-kv"><span>Опозданий</span><b class="${r.late ? "warn" : ""}">${r.late}${r.late_min ? ` · ${dur(r.late_min)}` : ""}</b></div>
+            <div class="pl-kv"><span>Неявок</span><b class="${r.absent ? "bad" : ""}">${r.absent}</b></div>
+            <div class="pl-kv"><span>Средний приход</span><b>${esc(r.avg_arrival || "—")}</b></div></div>`; }).join("")}</div></div>
+          <div class="card"><div class="ch"><h3>Журнал приходов</h3></div><div class="pl-log">${byDate(d.log, (r) => {
+            const s = r.status === "absent" ? `<span class="bad">неявка</span>` : r.status === "late" ? `<b>${esc(r.time || "")}</b> <span class="warn">опоздание ${dur(r.late_minutes)}</span>` : `<b>${esc(r.time || "")}</b> <span class="ok">вовремя</span>`;
+            return `<div class="pl-r"><span class="pl-mk">${r.status === "absent" ? "❌" : r.status === "late" ? "⚠️" : "✅"}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t">${s}</span></div>`;
+          }, st.all ? 0 : 7)}</div></div>`;
+      }
+    } else {
+      const d = await get("/staff/supplies");
+      if (stale(seq)) return;
+      const row = (r, bought) => `<div class="pl-r pl-buy${bought ? " done" : ""}"><button class="pl-chk" data-buy="${r.id}" data-b="${bought ? 0 : 1}" aria-label="${bought ? "Вернуть в список" : "Куплено"}">${bought ? "✓" : ""}</button>
+        <span class="pl-who">${esc(r.item)}${r.qty > 1 ? ` <b>×${r.qty}</b>` : ""}</span><span class="pl-t muted small">${r.apartment ? `${esc(r.apartment)} · ` : ""}${esc(r.staff_name || "")} · ${esc(dShort(bought ? r.bought_at : r.created_at))}</span>
+        <button class="pl-del" data-sdel="${r.id}" aria-label="Удалить">×</button></div>`;
+      body = `<div class="card"><div class="ch"><h3>Добавить в список</h3></div>
+          <form id="pl-add" class="pl-form"><input id="pl-item" maxlength="80" placeholder="Что купить" autocomplete="off" /><input id="pl-qty" type="number" inputmode="numeric" min="1" placeholder="Кол-во" /><input id="pl-apt" maxlength="20" placeholder="Квартира" /><button class="btn primary">Добавить</button></form>
+          <div class="note" style="margin-top:8px">Горничные добавляют через бота: «нужно 103 полотенца 2, шампунь». Строки «купить…» и «нет…» из темы «Поломки» попадают сюда сами.</div></div>
+        ${d.summary.length ? `<div class="card"><div class="ch"><h3>Итого купить · ${d.open.length}</h3></div><div class="pl-sum">${d.summary.map((a) => `<span class="pl-chip"><b>${esc(a.item)}</b>${a.qty > 1 ? ` ×${a.qty}` : ""}${a.apartments.length ? ` <small>${esc(a.apartments.join(", "))}</small>` : ""}</span>`).join("")}</div></div>
+          <div class="card"><div class="ch"><h3>Заявки</h3><span class="muted small">отметьте купленное</span></div><div class="pl-log">${d.open.map((r) => row(r, false)).join("")}</div></div>` : `<div class="card"><div class="empty-s">Список закупок пуст 👍</div></div>`}
+        ${d.bought.length ? `<details class="card pl-bought"><summary><h3>Куплено · ${d.bought.length}</h3></summary><div class="pl-log">${d.bought.map((r) => row(r, true)).join("")}</div></details>` : ""}`;
+    }
+    $("main").innerHTML = `${head}<div class="pl-wrap">${body}</div>`;
+    const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
+    $("pl-seg").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (!b || b.dataset.view === st.view) return; st.view = b.dataset.view; st.all = false; navigate(); });
+    const f = $("pl-add");
+    if (f) f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const item = $("pl-item").value.trim();
+      if (!item) { $("pl-item").focus(); return; }
+      try { await post("/staff/supplies", { item, qty: parseInt($("pl-qty").value, 10) || 1, apartment: $("pl-apt").value.trim() || null }); navigate(); }
+      catch (err) { toast(err.message); }
+    });
+    onMain(async (e) => {
+      const mon = e.target.closest("[data-mon]");
+      if (mon && !mon.disabled) { st.ym = ymShift(st.ym, parseInt(mon.dataset.mon, 10)); st.all = false; return navigate(); }
+      if (e.target.closest("[data-more]")) { st.all = true; return navigate(); }
+      const bu = e.target.closest("[data-buy]");
+      if (bu) { try { await patch(`/staff/supplies/${bu.dataset.buy}`, { bought: bu.dataset.b === "1" }); navigate(); } catch (err) { toast(err.message); } return; }
+      const sd = e.target.closest("[data-sdel]");
+      if (sd) { try { await del(`/staff/supplies/${sd.dataset.sdel}`); navigate(); } catch (err) { toast(err.message); } }
+    });
   }
 
   async function debtsTab(tabs) {
