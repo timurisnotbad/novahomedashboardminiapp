@@ -17,6 +17,13 @@ def _month(ym: str | None) -> str:
     return date.today().strftime("%Y-%m")
 
 
+def _upto(rows: list[dict], upto: int) -> list[dict]:
+    """Rows of the month up to and including day `upto` (0 = the whole month)."""
+    if not upto:
+        return rows
+    return [r for r in rows if (r.get("work_date") or "")[8:10].isdigit() and int(r["work_date"][8:10]) <= upto]
+
+
 def _hhmm(ts: str | None) -> str | None:
     return (ts or "")[11:16] or None
 
@@ -34,9 +41,9 @@ def _att_status(r: dict) -> str:
 
 
 @router.get("/attendance")
-def attendance_stats(month: str = ""):
+def attendance_stats(month: str = "", upto: int = 0):
     ym = _month(month)
-    rows = database.attendance_month(ym)
+    rows = _upto(database.attendance_month(ym), upto)
     per: dict[str, dict] = {}
     for r in rows:
         name = r.get("staff_name") or str(r.get("staff_id"))
@@ -87,9 +94,9 @@ def _stats(values: list[int]) -> dict:
 
 
 @router.get("/cleaning")
-def cleaning_stats(month: str = ""):
+def cleaning_stats(month: str = "", upto: int = 0):
     ym = _month(month)
-    sessions = database.cleaning_sessions_month(ym)
+    sessions = _upto(database.cleaning_sessions_month(ym), upto)
     by_apt: dict[str, dict] = {}
     by_staff: dict[str, dict] = {}
     for s in sessions:

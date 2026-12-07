@@ -1532,16 +1532,60 @@ def stats_export(period: str = "month", date: str = "", start: str = "", end: st
 
 # ---- «Уборки и приходы» (v125): the old Telegram dashboard's «Контроль» numbers in the CRM --------
 # Same calculations as /api/control/* (Telegram initData / owner key); here with the CRM cookie.
+# The running month counts from the 1st up to and including today and is compared with the same
+# days of the previous month (owner, v126); a finished month is shown whole against the whole previous one.
+STAFF_TODAY = None  # tests pin "today"
+
+
+def _staff_period(month: str) -> dict:
+    import calendar
+    from datetime import date as _date
+    from . import control
+    today = STAFF_TODAY or _date.today()
+    ym = control._month(month)
+    y, m = int(ym[:4]), int(ym[5:7])
+    last = calendar.monthrange(y, m)[1]
+    py, pm = (y, m - 1) if m > 1 else (y - 1, 12)
+    plast = calendar.monthrange(py, pm)[1]
+    current = (y, m) == (today.year, today.month)
+    upto = today.day if current else 0
+    return {"month": ym, "current": current, "from": f"{ym}-01", "to": f"{ym}-{(upto or last):02d}", "days": upto or last,
+            "prev_month": f"{py}-{pm:02d}", "prev_upto": min(upto, plast) if upto else 0,
+            "prev_from": f"{py}-{pm:02d}-01", "prev_to": f"{py}-{pm:02d}-{(min(upto, plast) if upto else plast):02d}"}
+
+
 @router.get("/staff/cleaning")
 def staff_cleaning(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
     from . import control
-    return control.cleaning_stats(month)
+    per = _staff_period(month)
+    d = control.cleaning_stats(per["month"], per["days"] if per["current"] else 0)
+    p = control.cleaning_stats(per["prev_month"], per["prev_upto"])
+    d["period"] = per
+    d["prev"] = {"total": p["total"], "avg": p["avg"], "med": p["med"], "max": p["max"], "min": p["min"],
+                 "no_before": sum(r["no_before"] for r in p["staff"]), "forced": sum(r["forced"] for r in p["staff"]),
+                 "staff": {r["staff"]: {"count": r["count"], "avg": r["avg"]} for r in p["staff"]}}
+    return d
+
+
+def _att_totals(rows: list[dict]) -> dict:
+    t = {"days": 0, "ok": 0, "late": 0, "late_min": 0, "absent": 0}
+    for r in rows:
+        for k in t:
+            t[k] += int(r.get(k) or 0)
+    t["ok_pct"] = round(t["ok"] / t["days"] * 100) if t["days"] else None
+    return t
 
 
 @router.get("/staff/attendance")
 def staff_attendance(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
     from . import control
-    return control.attendance_stats(month)
+    per = _staff_period(month)
+    d = control.attendance_stats(per["month"], per["days"] if per["current"] else 0)
+    p = control.attendance_stats(per["prev_month"], per["prev_upto"])
+    d["period"] = per
+    d["totals"] = _att_totals(d["rows"])
+    d["prev"] = {**_att_totals(p["rows"]), "staff": {r["staff"]: {"ok": r["ok"], "late": r["late"], "absent": r["absent"], "days": r["days"]} for r in p["rows"]}}
+    return d
 
 
 @router.get("/staff/supplies")

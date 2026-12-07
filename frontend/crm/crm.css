@@ -966,3 +966,8 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
   .pl-r { flex-wrap:wrap; row-gap:2px; }
   .pl-t { flex-basis:100%; text-align:left; padding-left:72px; } .pl-mk ~ .pl-t { padding-left:32px; } .pl-buy .pl-t { padding-left:34px; order:3; } .pl-buy .pl-del { order:2; }
 }
+.pl-wrap .sk .cmp { align-items:center; margin-bottom:2px; } .pl-wrap .sk .cmp em { font-style:normal; color:var(--label-3); white-space:nowrap; }
+.pl-wrap .sk > b { margin-bottom:4px; }
+.pl-note { margin:-6px 0 0; }
+.pl-prev { font-size:12px; color:var(--label-3); border-top:1px dashed var(--sep); padding-top:6px; margin-top:2px; }
+.pl-wrap > .pl-note + .card { margin-top:16px; }
