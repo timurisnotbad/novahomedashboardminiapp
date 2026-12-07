@@ -896,3 +896,20 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
   /* search sheet: a floating card a little below the top edge, not glued to it */
   .sheet.top .sheet__card { top:calc(var(--vvtop, 0px) + 10px + env(safe-area-inset-top, 0px)); left:10px; right:10px; border-radius:18px; padding-top:14px; max-height:calc(var(--vvh, 100dvh) - 20px); }
 }
+
+/* «Ожидаемая выручка»: one row per month, the running month with a fact / booked bar */
+.ex-list { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; }
+.ex-row { border:1px solid var(--sep); border-radius:14px; padding:12px 14px; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.ex-hd { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.ex-m { font-weight:600; font-size:13.5px; color:var(--label-2); }
+.ex-m em { font-style:normal; font-size:11px; font-weight:700; color:var(--acc); background:var(--acc-soft); border-radius:6px; padding:1px 6px; margin-left:4px; }
+.ex-hd b { font-size:22px; letter-spacing:-.02em; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ex-bar { height:8px; border-radius:4px; background:#D9D3FA; overflow:hidden; }
+.ex-bar i { display:block; height:100%; background:var(--acc); border-radius:4px; }
+.ex-sub { display:flex; flex-direction:column; gap:2px; font-size:12.5px; color:var(--label-2); }
+.ex-sub span { display:flex; align-items:center; gap:6px; }
+.ex-dot { width:8px; height:8px; border-radius:2px; flex:none; } .ex-dot.f { background:var(--acc); } .ex-dot.b { background:#D9D3FA; }
+.ex-foot { display:flex; gap:8px; flex-wrap:wrap; font-size:11.5px; color:var(--label-3); }
+.ex-warn { color:var(--orange, #C77800); }
+.ex-card { margin-bottom:16px; }
+@media (max-width: 900px) { .ex-list { grid-template-columns:1fr; } }

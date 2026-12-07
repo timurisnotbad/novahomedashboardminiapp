@@ -411,8 +411,36 @@ def report(kind: str = "month", anchor: str = "", start: str = "", end: str = ""
         "filter": flt, "apartments": data.apartments, "data_from": first.isoformat() if first else None,
         "partial": partial, "future": d0 > data.today, "today": data.today.isoformat(),
         "current": cur, "previous": prev, "year_ago": yoy, "compare": compare(cur, prev, yoy),
-        "series": series(data, kind, d0, flt), "last_sync": database.last_sync(),
+        "series": series(data, kind, d0, flt), "last_sync": database.last_sync(), "expected": expected(data, flt),
     }
+
+
+def expected(data: Data | None = None, flt: str = "", months: int = 3) -> list[dict]:
+    """«Ожидаемая выручка»: this month = revenue so far (nights up to today) + what is already booked for the rest;
+    the next months = what is booked for them. Nights of bookings without a price are counted apart (`unpriced`).
+    `last_year` = the whole same month a year earlier, for scale."""
+    data = data or Data()
+    t = data.today
+    m0 = t.replace(day=1)
+    out = []
+    for i in range(months):
+        s0 = _add_months(m0, i)
+        s1 = _add_months(s0, 1)
+        f1 = fact(s0, s1, t) if i == 0 else s0
+        done = metrics(data, s0, f1, flt) if f1 > s0 else None
+        rest = metrics(data, f1, s1, flt)
+        whole = metrics(data, s0, s1, flt)
+        y0, y1 = year_ago("month", s0, s1)
+        ly = metrics(data, y0, y1, flt)
+        out.append({
+            "month": s0.isoformat()[:7], "label": f"{MONTHS_NOM[s0.month - 1]} {s0.year}", "current": i == 0,
+            "days_done": (f1 - s0).days, "days": (s1 - s0).days,
+            "fact": done["revenue"] if done else 0.0, "booked": rest["revenue"], "expected": whole["revenue"],
+            "occupancy": whole["occupancy"], "occupied": whole["occupied"], "available": whole["available"],
+            "booked_occupancy": rest["occupancy"], "unpriced": whole["unpriced_nights"],
+            "last_year": ly["revenue"] if ly["available"] else None,
+        })
+    return out
 
 
 def on_the_books(data: Data | None = None, flt: str = "") -> list[dict]:
@@ -608,5 +636,5 @@ def home_numbers(data: Data | None = None) -> dict:
         "occupancy_d": delta(today["occupancy"], week_ago["occupancy"], "occupancy"), "week_ahead": week_ahead["occupancy"],
         "month_label": MONTHS_NOM[m0.month - 1], "month_days": nd, "revenue": month["revenue"], "adr": month["adr"], "month_occupancy": month["occupancy"],
         "revenue_d": delta(month["revenue"], base["revenue"], "revenue"), "revenue_base": base_label,
-        "spark_occupancy": occ_days, "spark_revenue": rev_months, "calendar": cal,
+        "spark_occupancy": occ_days, "spark_revenue": rev_months, "calendar": cal, "expected": expected(data),
     }

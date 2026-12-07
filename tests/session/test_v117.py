@@ -47,6 +47,12 @@ assert len(c["by_weekday"]) == 7 and sum(w["occupied"] for w in c["by_weekday"])
 assert len(r["series"]) == 13 and r["series"][-1]["current"] and r["series"][-1]["revenue"] == 440 and r["series"][-1]["yoy"]["revenue"] == 270
 h = stats.home_numbers()
 assert h["revenue"] == 440 and h["month_days"] == 6 and h["revenue_base"] == "к 1–6 дек 2025", h
+# «Ожидаемая выручка»: December = fact 440 + booked 120 (7 Dec of booking 2) = 560; B-005's 10 nights have no price
+ex3 = r["expected"]
+assert [x["month"] for x in ex3] == ["2026-12", "2027-01", "2027-02"] and ex3[0]["current"] and not ex3[1]["current"], ex3
+assert ex3[0]["fact"] == 440 and ex3[0]["booked"] == 120 and ex3[0]["expected"] == 560 and ex3[0]["unpriced"] == 10 and ex3[0]["last_year"] == 670 and ex3[0]["days_done"] == 6, ex3[0]
+assert ex3[1]["expected"] == 0 and ex3[1]["fact"] == 0 and ex3[1]["days_done"] == 0, ex3[1]
+assert h["expected"][0]["expected"] == 560
 # a finished month is counted whole
 n = stats.report("month", "2026-11-15")
 assert not n["partial"] and n["to"] == "2026-11-30" and n["current"]["revenue"] == 300 and n["booked_ahead"] is None, n["current"]["revenue"]

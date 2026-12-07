@@ -269,6 +269,22 @@
     docsToChatForm(b, chats);
   }
 
+  // «Ожидаемая выручка»: this month = fact so far + already booked; next months = booked. One row per month.
+  function expectedCard(list, title) {
+    if (!list || !list.length) return "";
+    const MS = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."];
+    const row = (x) => {
+      const mi = parseInt(x.month.slice(5), 10) - 1;
+      const f = x.expected > 0 ? Math.min(100, Math.round(100 * x.fact / x.expected)) : 0;
+      const ly = x.last_year ? `<span class="ex-ly">год назад ${usd(x.last_year)}</span>` : "";
+      const detail = x.current
+        ? `<div class="ex-bar"><i style="width:${f}%"></i></div><div class="ex-sub"><span><b class="ex-dot f"></b>факт 1–${x.days_done} ${MS[mi]}: ${usd(x.fact)}</span><span><b class="ex-dot b"></b>ещё забронировано: ${usd(x.booked)}</span></div>`
+        : `<div class="ex-sub"><span>забронировано ${plural(x.occupied, "ночь", "ночи", "ночей")} · загрузка ${x.occupancy == null ? "—" : Math.round(x.occupancy) + "%"}</span></div>`;
+      return `<div class="ex-row"><div class="ex-hd"><span class="ex-m">${esc(x.label)}${x.current ? ' <em>идёт</em>' : ""}</span><b>${usd(x.expected)}</b></div>${detail}<div class="ex-foot">${ly}${x.unpriced ? `<span class="ex-warn">${plural(x.unpriced, "ночь", "ночи", "ночей")} без цены не посчитаны</span>` : ""}</div></div>`;
+    };
+    return `<div class="card ex-card"><div class="ch"><h3>${esc(title || "Ожидаемая выручка")}</h3><span class="muted small">по уже сделанным броням</span></div><div class="ex-list">${list.map(row).join("")}</div></div>`;
+  }
+
   // ---- home -----------------------------------------------------------------
   ROUTES.home = async () => {
     const seq = S.navSeq;
@@ -326,6 +342,7 @@
     $("main").innerHTML = `
       <div class="hello"><div><h1>${hi}${first ? ", " + esc(first) : ""}</h1><p>${line}</p></div></div>
       ${kpis}
+      ${admin ? expectedCard(n.expected) : ""}
       <div class="home">
         <div>
           ${pushNeed ? `<div class="card push-card"><div class="small">${pushNeed === "ios" ? "Уведомления о сообщениях гостей на этот iPhone: Поделиться → «На экран “Домой”», затем откройте CRM с экрана «Домой»." : "Уведомления о сообщениях гостей на это устройство выключены."}</div><div class="btns">${pushNeed === "ios" ? "" : `<button class="btn sm primary" id="push-on">Включить</button>`}<button class="btn sm" id="push-tg">Telegram</button><button class="btn sm" id="push-x" title="Скрыть на неделю">✕</button></div></div>` : ""}
@@ -1793,7 +1810,7 @@
         <div class="was">${esc(r.prev.label)}: ${m.f(x.prev)} · ${esc(r.yoy.label)}: ${m.f(x.yoy)}</div></div>`; };
     const blocks = [...new Set((r.apartments || []).map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
     const ba = r.booked_ahead;
-    const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? `Факт по сегодня включительно: считаются только прошедшие ночи.${ba && ba.revenue ? ` Ещё забронировано до конца периода: ${usd(ba.revenue)} (${plural(ba.occupied, "ночь", "ночи", "ночей")}) — в выручку войдёт, когда ночи пройдут.` : ""}` : "";
+    const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? `Факт по сегодня включительно: считаются только прошедшие ночи.${ba && ba.revenue ? ` Ещё забронировано до конца периода: ${usd(ba.revenue)}.` : ""}` : "";
     // trend: 13 weeks or months, bars = this year, dots = the same period a year earlier
     const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, revpar: 1, bookings: 1 } ? st.metric : "revenue";
     const ser = r.series || [];
@@ -1832,6 +1849,7 @@
       </div>
       <div class="note" style="margin:-4px 0 12px">${esc(r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to))} · сравнение: <b>${esc(r.prev.label)}</b> (${cn[0]}) и <b>${esc(r.yoy.label)}</b> (год назад)${note ? " · " + note : ""}</div>
       <div class="st-kpis">${["revenue", "occupancy", "adr", "revpar", "bookings", "alos", "lead", "repeat_pct"].map(card).join("")}</div>
+      ${expectedCard(r.expected, "Ожидаемая выручка" + (st.apt ? " · " + (/^[A-ZА-Я]$/.test(st.apt) ? "блок " + st.apt : st.apt) : ""))}
       <div class="card"><div class="ch"><h3>${r.kind === "week" ? "13 недель" : "13 месяцев"}</h3><div class="metric-tabs">${["revenue", "occupancy", "adr", "revpar", "bookings"].map((k) => `<button data-metric="${k}" class="${metric === k ? "is-on" : ""}">${{ revenue: "Выручка", occupancy: "Загрузка", adr: "ADR", revpar: "RevPAR", bookings: "Брони" }[k]}</button>`).join("")}</div></div>
         <div class="chart-wrap" id="ch-wrap"><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Динамика">${svg}</svg><div class="ch-tip hidden" id="ch-tip"></div></div>
         <div class="ch-legend"><span><i style="background:#A99DF0"></i>этот год</span><span><i style="background:#5B47E0"></i>выбранный период</span><span><i style="background:#fff;border:2px solid #E8890C;border-radius:50%"></i>тот же период год назад</span></div></div>
