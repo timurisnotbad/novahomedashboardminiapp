@@ -334,6 +334,17 @@ def compare(cur: dict, prev: dict, yoy: dict) -> dict:
                 "d_yoy": delta(cur.get(k), yoy.get(k), k), "points": k in POINTS} for k in COMPARE}
 
 
+def fact(d0: date, d1: date, today: date) -> date:
+    """End of the part of [d0, d1) that has already happened: a running period counts its nights up to and including
+    today's (owner's rule: «10 дней прошло, занято 8 по $10 — выручка $80»); past and future periods are whole."""
+    return min(d1, today + timedelta(days=1)) if d0 <= today < d1 else d1
+
+
+def _same_days(b0: date, b1: date, n: int) -> date:
+    """A comparison period cut to the same number of days as a running one (1–7 Dec against 1–7 Nov)."""
+    return min(b1, b0 + timedelta(days=n))
+
+
 def series(data: Data, kind: str, d0: date, flt: str = "", n: int = 13) -> list[dict]:
     """The last `n` weeks or months up to the selected one, each with the same period a year earlier."""
     step = "week" if kind == "week" else "month"
@@ -347,8 +358,11 @@ def series(data: Data, kind: str, d0: date, flt: str = "", n: int = 13) -> list[
             s = _add_months(d0.replace(day=1), -i)
             e = _add_months(s, 1)
             lab = f"{MONTHS_SHORT[s.month - 1]} {str(s.year)[2:]}"
-        m = metrics(data, s, e, flt)
         ys, ye = year_ago(step, s, e)
+        fe = fact(s, e, data.today)
+        if fe < e:  # the running week / month: its days so far against the same days a year ago
+            ye = _same_days(ys, ye, (fe - s).days)
+        m = metrics(data, s, fe, flt)
         y = metrics(data, ys, ye, flt)
         out.append({"from": s.isoformat(), "label": lab, "future": s > data.today, "current": s <= data.today < e,
                     **{k: m[k] for k in ("revenue", "occupancy", "adr", "revpar", "bookings", "alos", "occupied")},
@@ -365,6 +379,11 @@ def report(kind: str = "month", anchor: str = "", start: str = "", end: str = ""
         raise ValueError("Период не длиннее 10 лет")
     p0, p1 = previous(kind, d0, d1)
     y0, y1 = year_ago(kind, d0, d1)
+    full1, partial = d1, d0 <= data.today < d1
+    if partial:  # only what has happened: nights up to today, compared with the same number of days before
+        d1 = fact(d0, d1, data.today)
+        p1 = _same_days(p0, p1, (d1 - d0).days)
+        y1 = _same_days(y0, y1, (d1 - d0).days)
     cur = metrics(data, d0, d1, flt, detail=True)
     prev = metrics(data, p0, p1, flt, detail=True)
     yoy = metrics(data, y0, y1, flt, detail=True)
@@ -379,12 +398,18 @@ def report(kind: str = "month", anchor: str = "", start: str = "", end: str = ""
                 x["d_prev_" + k] = delta(x.get(k), (pm.get(x[field]) or {}).get(k), k)
                 x["d_yoy_" + k] = delta(x.get(k), (ym.get(x[field]) or {}).get(k), k)
     first = min((b["begin"] for b in data.bookings), default=None)
+    ahead = None
+    if partial and full1 > d1:  # not revenue yet: what is already booked for the rest of the period
+        a = metrics(data, d1, full1, flt)
+        ahead = {k: a[k] for k in ("revenue", "occupied", "available", "occupancy")}
+    plab = (lambda k, a, b: label("custom", a, b)) if partial else label
     return {
-        "kind": kind, "label": label(kind, d0, d1), "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(),
-        "prev": {"label": label(kind, p0, p1), "from": p0.isoformat(), "to": (p1 - timedelta(days=1)).isoformat()},
-        "yoy": {"label": label(kind, y0, y1), "from": y0.isoformat(), "to": (y1 - timedelta(days=1)).isoformat()},
+        "kind": kind, "label": label(kind, d0, full1), "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(),
+        "period_to": (full1 - timedelta(days=1)).isoformat(), "booked_ahead": ahead,
+        "prev": {"label": plab(kind, p0, p1), "from": p0.isoformat(), "to": (p1 - timedelta(days=1)).isoformat()},
+        "yoy": {"label": plab(kind, y0, y1), "from": y0.isoformat(), "to": (y1 - timedelta(days=1)).isoformat()},
         "filter": flt, "apartments": data.apartments, "data_from": first.isoformat() if first else None,
-        "partial": d0 <= data.today < d1, "future": d0 > data.today, "today": data.today.isoformat(),
+        "partial": partial, "future": d0 > data.today, "today": data.today.isoformat(),
         "current": cur, "previous": prev, "year_ago": yoy, "compare": compare(cur, prev, yoy),
         "series": series(data, kind, d0, flt), "last_sync": database.last_sync(),
     }
@@ -460,7 +485,8 @@ def export_xlsx(kind: str = "month", anchor: str = "", start: str = "", end: str
         ws.column_dimensions[col].width = 20
     ws.append([])
     ws.append(["Как считается: цена брони делится поровну на её ночи, ночь относится к дате проживания. ADR = выручка / ночи с ценой. "
-               "RevPAR = выручка / все доступные ночи. Загрузка = занятые ночи / доступные. Отменённые брони не учитываются."])
+               "RevPAR = выручка / все доступные ночи. Загрузка = занятые ночи / доступные. Отменённые брони не учитываются. "
+               "Текущий месяц/неделя — только прошедшие ночи по сегодня включительно, сравнение — с теми же днями раньше."])
 
     cur = rep["current"]
     sheet(wb.create_sheet(), "По квартирам",
@@ -497,13 +523,16 @@ def export_xlsx(kind: str = "month", anchor: str = "", start: str = "", end: str
         out = []
         prev_m = None
         for s, e, lab in rows:
-            m = metrics(data, s, e, flt)
             y0, y1 = year_ago(step, s, e)
+            fe = fact(s, e, data.today)
+            if fe < e:
+                y1 = _same_days(y0, y1, (fe - s).days)
+            m = metrics(data, s, fe, flt)
             y = metrics(data, y0, y1, flt)
             out.append([lab, m["available"], m["occupied"], m["occupancy"], m["revenue"], m["adr"], m["revpar"], m["bookings"], m["alos"],
                         delta(m["revenue"], prev_m["revenue"], "revenue") if prev_m else None,
                         delta(m["revenue"], y["revenue"], "revenue"), delta(m["adr"], y["adr"], "adr"), delta(m["occupancy"], y["occupancy"], "occupancy"),
-                        "будущее (уже забронировано)" if s > data.today else ("идёт сейчас" if s <= data.today < e else "")])
+                        "будущее (уже забронировано)" if s > data.today else (f"идёт сейчас: по {data.today:%d.%m} включительно" if s <= data.today < e else "")])
             prev_m = m
         return out
 
@@ -520,7 +549,7 @@ def export_xlsx(kind: str = "month", anchor: str = "", start: str = "", end: str
         for a in data.apts(flt):
             r = [a]
             for s in months:
-                m = metrics(data, s, _add_months(s, 1), a)
+                m = metrics(data, s, fact(s, _add_months(s, 1), data.today), a)
                 r.append(m[key] if m["available"] else None)
             rows.append(r)
         sheet(wb.create_sheet(), title, ["Квартира"] + [f"{MONTHS_SHORT[s.month - 1]} {s.year}" for s in months], rows, [None] + [f] * len(months))
@@ -549,12 +578,14 @@ def home_numbers(data: Data | None = None) -> dict:
     today = metrics(data, t, t + timedelta(days=1))
     week_ahead = metrics(data, t, t + timedelta(days=7))
     m0, m1 = period("month", t)
-    month = metrics(data, m0, m1)
+    f1 = fact(m0, m1, t)  # the month so far: nights up to and including today
+    nd = (f1 - m0).days
+    month = metrics(data, m0, f1)
     y0, y1 = year_ago("month", m0, m1)
-    ly = metrics(data, y0, y1)
+    ly = metrics(data, y0, _same_days(y0, y1, nd))
     p0, p1 = previous("month", m0, m1)
-    pm = metrics(data, p0, p1)
-    base, base_label = (ly, f"к {MONTHS_SHORT[y0.month - 1]} {y0.year}") if ly["revenue"] else (pm, f"к {MONTHS_SHORT[p0.month - 1]}")
+    pm = metrics(data, p0, _same_days(p0, p1, nd))
+    base, base_label = (ly, f"к 1–{nd} {MONTHS_SHORT[y0.month - 1]} {y0.year}") if ly["revenue"] else (pm, f"к 1–{nd} {MONTHS_SHORT[p0.month - 1]}")
     occ_days = []
     d = t - timedelta(days=6)
     while d <= t + timedelta(days=7):
@@ -563,7 +594,8 @@ def home_numbers(data: Data | None = None) -> dict:
     rev_months = []
     for i in range(7, -1, -1):
         s = _add_months(m0, -i)
-        rev_months.append(metrics(data, s, _add_months(s, 1))["revenue"] or 0)
+        e = _add_months(s, 1)
+        rev_months.append(metrics(data, s, fact(s, e, t))["revenue"] or 0)
     cal = []
     d = m0
     while d < m1:
@@ -574,7 +606,7 @@ def home_numbers(data: Data | None = None) -> dict:
     return {
         "occupancy": today["occupancy"], "occupied": today["occupied"], "available": today["available"], "free": today["free"],
         "occupancy_d": delta(today["occupancy"], week_ago["occupancy"], "occupancy"), "week_ahead": week_ahead["occupancy"],
-        "month_label": MONTHS_NOM[m0.month - 1], "revenue": month["revenue"], "adr": month["adr"], "month_occupancy": month["occupancy"],
+        "month_label": MONTHS_NOM[m0.month - 1], "month_days": nd, "revenue": month["revenue"], "adr": month["adr"], "month_occupancy": month["occupancy"],
         "revenue_d": delta(month["revenue"], base["revenue"], "revenue"), "revenue_base": base_label,
         "spark_occupancy": occ_days, "spark_revenue": rev_months, "calendar": cal,
     }

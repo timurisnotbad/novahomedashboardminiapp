@@ -287,7 +287,7 @@
     const rd = rp.median != null && rp.prev != null ? Math.round(rp.median - rp.prev) : null;
     const kpis = `<div class="kpis">
       <a class="kpi k1" href="#bookings"><div class="ic"><svg><use href="#i-bed"/></svg></div><small>Загрузка сегодня</small><b>${n.occupancy == null ? "—" : Math.round(n.occupancy) + "%"}</b>${dl(n.occupancy_d, " п.")}<span class="sub">${n.available ? `${n.occupied} из ${n.available} кв.` : ""}</span>${spark(n.spark_occupancy, "#5B47E0")}</a>
-      ${admin ? `<a class="kpi k2" href="#analytics"><div class="ic"><svg><use href="#i-cash"/></svg></div><small>Выручка · ${esc((n.month_label || "").toLowerCase())}</small><b>${usd(n.revenue)}</b>${dl(n.revenue_d, "%")}<span class="sub">${esc(n.revenue_base || "")}</span>${spark(n.spark_revenue, "#1E9E63")}</a>`
+      ${admin ? `<a class="kpi k2" href="#analytics"><div class="ic"><svg><use href="#i-cash"/></svg></div><small>Выручка · ${n.month_days ? `1–${n.month_days} ${esc(MONTHS[new Date().getMonth()])}` : esc((n.month_label || "").toLowerCase())}</small><b>${usd(n.revenue)}</b>${dl(n.revenue_d, "%")}<span class="sub">${esc(n.revenue_base || "")}</span>${spark(n.spark_revenue, "#1E9E63")}</a>`
         : `<a class="kpi k2" href="#bookings"><div class="ic"><svg><use href="#i-cal"/></svg></div><small>Свободно сегодня</small><b>${n.free == null ? "—" : n.free}</b><span class="sub">загрузка на неделю ${pct(n.week_ahead)}</span></a>`}
       <a class="kpi k3" href="#" data-day="1"><div class="ic"><svg><use href="#i-in"/></svg></div><small>Заезды / выезды</small><b>${d.arrivals} / ${d.departures}</b>${unpaid.length ? `<span class="dl dn">${plural(unpaid.length, "с долгом", "с долгом", "с долгом")}</span><span class="sub">${usd(a.unpaid_sum)} к получению</span>` : `<span class="dl up">${d.arrivals ? "все оплачены" : "без заездов"}</span><span class="sub">живут ${d.staying}</span>`}</a>
       <a class="kpi k4" href="#messages"><div class="ic"><svg><use href="#i-chat"/></svg></div><small>Ответ гостям</small><b>${minsH(rp.median)}</b>${rd != null ? dl(rd, " мин", "down") : ""}<span class="sub">медиана за 7 дн.${a.waiting ? ` · ${a.waiting} ждут` : ""}</span></a>
@@ -1792,7 +1792,8 @@
       return `<div class="sk"><small>${m.t}</small><b>${m.f(x.value)}</b><div class="cmp">${chip(x.d_prev, k, cn[0], `${cn[1]}: ${r.prev.label}`)}${chip(x.d_yoy, k, "YoY", `к тому же периоду год назад: ${r.yoy.label}`)}</div>
         <div class="was">${esc(r.prev.label)}: ${m.f(x.prev)} · ${esc(r.yoy.label)}: ${m.f(x.yoy)}</div></div>`; };
     const blocks = [...new Set((r.apartments || []).map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
-    const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? "Период ещё идёт: будущие ночи посчитаны по уже сделанным броням." : "";
+    const ba = r.booked_ahead;
+    const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? `Факт по сегодня включительно: считаются только прошедшие ночи.${ba && ba.revenue ? ` Ещё забронировано до конца периода: ${usd(ba.revenue)} (${plural(ba.occupied, "ночь", "ночи", "ночей")}) — в выручку войдёт, когда ночи пройдут.` : ""}` : "";
     // trend: 13 weeks or months, bars = this year, dots = the same period a year earlier
     const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, revpar: 1, bookings: 1 } ? st.metric : "revenue";
     const ser = r.series || [];
@@ -1862,7 +1863,7 @@
       const y = x.yoy || {};
       const row = (k) => { const v = x[k], b = y[k]; const dd = v != null && b != null ? (k === "occupancy" ? v - b : b ? 100 * (v - b) / Math.abs(b) : null) : null;
         return `<tr class="${k === metric ? "on" : ""}"><td>${esc(MET[k].t.split(" · ")[0])}</td><td><b>${MET[k].f(v)}</b></td><td>${b != null ? MET[k].f(b) : "—"}</td><td>${dd == null ? "" : `<span class="d ${dd > 0 ? "up" : dd < 0 ? "dn" : ""}">${dd > 0 ? "+" : dd < 0 ? "−" : ""}${comma(Math.abs(Math.round(dd * 10) / 10))}${k === "occupancy" ? " п." : "%"}</span>`}</td></tr>`; };
-      tip.innerHTML = `<div class="t">${esc(x.label)}${x.current ? " · идёт сейчас" : x.future ? " · уже забронировано" : ""}</div>
+      tip.innerHTML = `<div class="t">${esc(x.label)}${x.current ? " · по сегодня" : x.future ? " · уже забронировано" : ""}</div>
         <table><tr><th></th><th>период</th><th>год назад</th><th></th></tr>${["revenue", "occupancy", "adr", "revpar", "bookings"].map(row).join("")}</table>
         <button class="btn sm" data-goto="${esc(x.from)}">Открыть ${st.kind === "week" ? "неделю" : "месяц"}</button>`;
       tip.classList.remove("hidden");
