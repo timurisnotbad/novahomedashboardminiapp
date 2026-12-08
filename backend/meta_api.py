@@ -474,3 +474,91 @@ def _handle(data: dict) -> None:
             _handle_ig_entry(entry)
         else:
             logger.info("meta webhook: unknown object %s", obj)
+
+
+# ---------------------------------------------------------------------------
+# v127: connect Instagram + Facebook from the CRM (no .env editing, no restart)
+# ---------------------------------------------------------------------------
+def _env(name: str) -> bool:
+    return bool(os.environ.get(name, "").strip())
+
+
+def ensure_verify_token() -> str:
+    """The word Meta sends back when the webhook is added; generated once when nobody set one."""
+    if not config.META_VERIFY_TOKEN:
+        import secrets as _s
+        from . import secrets_store
+        tok = "nova-" + _s.token_hex(6)
+        secrets_store.save_extra(config.BASE_DIR / "data", meta_verify_token=tok)
+        config.META_VERIFY_TOKEN = tok
+    return config.META_VERIFY_TOKEN
+
+
+def _resolve_page_token(token: str) -> tuple[str, dict]:
+    """A Page token is used as is. A user token (Graph API Explorer) is swapped for the token of the
+    page that carries the Instagram account (or the only page)."""
+    try:
+        acc = _graph("GET", "me/accounts", token, params={"fields": "name,access_token,instagram_business_account{username}"}, timeout=15)
+        pages = [p for p in acc.get("data") or [] if p.get("access_token")]
+    except inbox.BridgeError:
+        pages = []  # a Page token has no «accounts»
+    if pages:
+        page = next((p for p in pages if p.get("instagram_business_account")), pages[0])
+        return page["access_token"], {"page": page.get("name"), "page_id": page.get("id"),
+                                       "username": (page.get("instagram_business_account") or {}).get("username"),
+                                       "pages": [p.get("name") for p in pages], "from_user_token": True}
+    d = _graph("GET", "me", token, params={"fields": "name,id,instagram_business_account{username}"}, timeout=15)
+    return token, {"page": d.get("name"), "page_id": d.get("id"), "username": (d.get("instagram_business_account") or {}).get("username")}
+
+
+def save_setup(page_token: str = "", app_secret: str = "") -> dict:
+    """Checks the token with Meta, stores it (and the App secret), subscribes the page to the webhook."""
+    from . import secrets_store
+    page_token, app_secret = (page_token or "").strip(), (app_secret or "").strip()
+    out: dict = {}
+    if app_secret:
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", app_secret):
+            raise ValueError("App secret — это 32 символа из цифр и букв a–f (Настройки приложения → Основное → Секрет приложения)")
+        secrets_store.save_extra(config.BASE_DIR / "data", meta_app_secret=app_secret)
+        config.META_APP_SECRET = app_secret
+    if page_token:
+        try:
+            tok, info = _resolve_page_token(page_token)
+        except inbox.BridgeError as exc:
+            raise ValueError(f"Meta не принял токен: {exc}") from exc
+        secrets_store.save_extra(config.BASE_DIR / "data", meta_page_token=tok)
+        config.IG_PAGE_TOKEN = tok
+        if not _env("FB_PAGE_TOKEN"):
+            config.FB_PAGE_TOKEN = tok
+        out.update(info)
+    ensure_verify_token()
+    if fb_configured():
+        try:
+            fb_subscribe()
+            out["subscribed"] = True
+        except inbox.BridgeError as exc:
+            out["subscribe_error"] = str(exc)
+    return out
+
+
+def disconnect() -> None:
+    """Forget what was saved from the CRM (values from .env stay)."""
+    from . import secrets_store
+    secrets_store.save_extra(config.BASE_DIR / "data", meta_page_token="", meta_app_secret="")
+    if not _env("IG_PAGE_TOKEN"):
+        config.IG_PAGE_TOKEN = ""
+    if not _env("FB_PAGE_TOKEN"):
+        config.FB_PAGE_TOKEN = config.IG_PAGE_TOKEN
+    if not _env("META_APP_SECRET"):
+        config.META_APP_SECRET = ""
+
+
+def setup_state() -> dict:
+    url = webhook_url()
+    return {
+        "webhook_url": url, "webhook_https": url.startswith("https://"),
+        "verify_token": ensure_verify_token(),
+        "app_secret_set": bool(config.META_APP_SECRET), "token_set": bool(config.IG_PAGE_TOKEN),
+        "from_env": {k: _env(k) for k in ("IG_PAGE_TOKEN", "FB_PAGE_TOKEN", "META_APP_SECRET", "META_VERIFY_TOKEN")},
+        "instagram": ig_status(), "facebook": fb_status(),
+    }

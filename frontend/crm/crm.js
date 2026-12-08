@@ -892,7 +892,16 @@
     });
     $("main").innerHTML = `<div class="cz-head"><div><h1>Шахматка</h1><p>${sub}</p></div>${tools(blocks)}</div>
       <div class="cz" id="cz"><div class="cz-in" id="cz-in">${h}</div></div>
-      <div class="legend"><span><i class="lg live"></i>живёт сейчас</span><span><i class="lg paid"></i>оплачено</span><span><i class="lg prepaid"></i>предоплата</span><span><i class="lg unpaid"></i>не оплачено</span><span><i class="lg past"></i>выехал</span><span>цифра между бронями — свободные ночи</span><span><i style="border:2px solid #E0433A"></i>две брони на одни даты</span></div>`;
+      <div class="cz-key"><div class="cz-key__h">Как читать шахматку</div>
+        <div class="cz-key__g"><span class="kb cz-b live">Гость</span><span>живёт сейчас</span></div>
+        <div class="cz-key__g"><span class="kb cz-b live debt">Гость</span><span>живёт, есть долг</span></div>
+        <div class="cz-key__g"><span class="kb cz-b paid">Гость</span><span>оплачено</span></div>
+        <div class="cz-key__g"><span class="kb cz-b prepaid">Гость</span><span>предоплата</span></div>
+        <div class="cz-key__g"><span class="kb cz-b unpaid">Гость</span><span>не оплачено</span></div>
+        <div class="cz-key__g"><span class="kb cz-b past">Гость</span><span>уже выехал</span></div>
+        <div class="cz-key__g"><span class="kb cz-b paid ovl">Гость</span><span>две брони на одни даты — проверьте</span></div>
+        <div class="cz-key__g"><span class="kb kn">3</span><span>свободных ночей между бронями</span></div>
+        <div class="cz-key__g"><span class="kb ks"><i class="src s-B">B</i><i class="src s-A">A</i><i class="src s-D">D</i></span><span>Booking · Airbnb · напрямую</span></div></div>`;
     // bars: check-in and check-out at the middle of their day cells, measured from the painted grid
     const inner = $("cz-in"), rows = inner.querySelectorAll(".cz-row:not(.hd)");
     if (!rows.length) { inner.insertAdjacentHTML("beforeend", `<div class="empty">Квартир нет</div>`); return; }
@@ -1062,11 +1071,11 @@
           ${state(fb.configured ? (fb.ok && fb.subscribed !== false) : null, !fb.configured ? "Не настроен" : !fb.ok ? "Ошибка: " + esc(fb.error || "") : fb.subscribed === false ? "Токен рабочий, но страница не подписана на сообщения — нажмите «Подписать страницу»" : `Подключён${fb.shared_token ? " · токен общий с Instagram" : ""}`)}
           <div class="muted small">Сообщения, которые люди пишут странице в Facebook / Messenger, попадают в «Сообщения» с синим значком, ответы уходят обратно от имени страницы. Чатов: ${fb.chats}. Ответить можно в течение 24 часов после последнего сообщения человека — это правило Meta.</div>
           ${fb.configured && fb.ok && admin ? `<div style="margin-top:8px"><button class="btn sm" id="fb-sub">${fb.subscribed ? "Подписать страницу заново" : "Подписать страницу"}</button></div>` : ""}
-          ${fb.configured && fb.ok ? "" : `<details class="small" style="margin-top:8px" ${fb.configured ? "" : "open"}><summary>Как подключить</summary><ol class="muted" style="margin:6px 0 0 18px"><li><b>developers.facebook.com</b> → My Apps → Create App (тип Business). Если приложение для Instagram / WhatsApp уже есть — используйте его.</li><li>В приложении добавить продукт <b>Messenger</b> → раздел «Access Tokens» → Add Page → выбрать вашу страницу → <b>Generate token</b>. Нужны права <span class="mono">pages_messaging</span>, <span class="mono">pages_manage_metadata</span>, <span class="mono">pages_show_list</span>.</li><li>В <code>.env</code> на сервере: <span class="mono">FB_PAGE_TOKEN=токен страницы</span>, <span class="mono">META_APP_SECRET=App secret</span> (Settings → Basic), <span class="mono">META_VERIFY_TOKEN=любое слово</span>. Затем <code>restart_all.bat</code>.</li><li>Messenger → Webhooks → Callback URL: <span class="mono">${esc(mw.url || "")}</span>, Verify token — то же слово. Подписать поля <b>messages</b>, <b>message_echoes</b>, <b>messaging_postbacks</b>.</li><li>Вернуться сюда и нажать «Подписать страницу» — CRM сама привяжет страницу к вебхуку.</li><li>Пока приложение в режиме разработки, писать странице могут только администраторы и тестировщики приложения. Чтобы писали все — App Review → запросить <span class="mono">pages_messaging</span> и переключить приложение в Live.</li></ol></details>`}</div>
+          ${admin ? `<div style="margin-top:8px"><button class="btn sm" data-meta>${fb.configured ? "Настроить Instagram и Facebook" : "Подключить — пошаговый мастер"}</button></div>` : ""}</div>
         <div class="card"><h3>Instagram Direct ${ig.username ? `<span class="muted">@${esc(ig.username)}</span>` : ""}</h3>
           ${state(ig.configured ? ig.ok : null, !ig.configured ? "Не настроен" : ig.ok ? `Подключён${ig.page ? " · страница " + esc(ig.page) : ""}` : "Ошибка: " + esc(ig.error || ""))}
           <div class="muted small">Сообщения из Direct бизнес-аккаунта попадают в «Сообщения», ответы уходят обратно. Чатов: ${ig.chats}.</div>
-          ${ig.configured ? "" : `<details class="small" style="margin-top:8px"><summary>Как подключить</summary><ol class="muted" style="margin:6px 0 0 18px"><li>Instagram должен быть профессиональным (Business) и привязан к Facebook-странице.</li><li>В том же приложении Meta добавить продукт <b>Messenger</b> → Instagram settings; права pages_messaging, instagram_basic, instagram_manage_messages (для чужих аккаунтов нужна проверка приложения — свой аккаунт работает в режиме разработки).</li><li>Сгенерировать <b>Page access token</b> страницы и вписать в <code>.env</code>: <span class="mono">IG_PAGE_TOKEN=…</span>.</li><li>Webhooks → Instagram → Callback URL: <span class="mono">${esc(mw.url || "")}</span>, verify token как в .env, подписаться на <b>messages</b>.</li><li>В настройках Instagram: Сообщения → Разрешить доступ к сообщениям (подключённые инструменты).</li></ol></details>`}
+          ${admin ? `<div style="margin-top:8px"><button class="btn sm" data-meta>${ig.configured ? "Настроить Instagram и Facebook" : "Подключить — пошаговый мастер"}</button></div>` : ""}
         </div>
         <div class="card"><h3>Telegram — аккаунт компании ${tg.me ? `<span class="muted">${esc(tg.me.phone ? "+" + tg.me.phone : tg.me.name || "")}</span>` : ""}</h3>
           ${state(tg.configured ? (tg.authorized && !tg.error ? true : false) : null, !tg.configured ? "Не настроен" : tg.authorized ? "Подключён" + (tg.error ? " · " + esc(tg.error) : "") : tg.error ? "Ошибка: " + esc(tg.error) : "Не выполнен вход")}
@@ -1086,6 +1095,7 @@
       on("bk-import", async (e) => { const start = e.target.textContent.startsWith("Импорт"); if (start && !confirm("Запустить импорт всей истории Booking? Это займёт от 10 минут до часа, компьютер с экстранетом должен быть свободен.")) return; try { await post("/channels/booking_ext/import", { on: start }); toast(start ? "Импорт запущен" : "Импорт остановлен"); navigate(); } catch (err) { toast(err.message); } });
       on("bk-sel-save", async () => { try { await post("/channels/booking_ext/selectors", { text: $("bk-sel").value }); toast("Селекторы сохранены — расширение подхватит их в течение минуты"); } catch (err) { toast(err.message); } });
       on("wz-hook", async (e) => { e.target.disabled = true; try { const r = await post("/channels/wazzup/webhook"); toast("Вебхук подключён: " + r.url); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
+      $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
       on("fb-sub", (e) => busy(e.target, async () => { const r = await post("/channels/facebook/subscribe"); toast(r.subscribed ? "Страница подписана: сообщения Messenger будут приходить в CRM" : "Запрос отправлен, но подписка не подтверждена — проверьте права токена"); render(); }));
       on("wa-off", async () => { if (!confirm("Отключить WhatsApp? Для возврата нужно будет снова сканировать QR.")) return; try { await post("/channels/whatsapp/logout"); toast("Отключено"); render(); } catch (err) { toast(err.message); } });
       on("tg-send", async (e) => { e.target.disabled = true; try { await post("/channels/telegram/send_code", { phone: val("tg-phone") }); tgStep = "code"; toast("Код отправлен в Telegram"); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
@@ -2076,6 +2086,59 @@
 
   // ---- «Подключения»: one card per service, green works / orange needs action / grey off.
   // The technical pages (keys, QR, logs) stay behind «Подробнее» (Каналы / Интеграции).
+  // ---- v127: Instagram + Facebook wizard: one Page token serves both, no .env, no restart ----------
+  async function metaWizard() {
+    let d;
+    try { d = await get("/meta/setup"); } catch (e) { return toast(e.message); }
+    const ok = (v, yes, no) => `<li class="${v ? "ok" : v === false ? "bad" : "wait"}"><i>${v ? "✓" : v === false ? "!" : "·"}</i><span>${v ? yes : no}</span></li>`;
+    const ig = d.instagram || {}, fb = d.facebook || {};
+    const copyRow = (label, val, id) => `<div class="mw-copy"><small>${label}</small><div><code id="${id}">${esc(val || "—")}</code><button class="btn sm" data-copy="${id}">Копировать</button></div></div>`;
+    const env = d.from_env || {};
+    modal(`<h3>Instagram и Facebook</h3>
+      <p class="muted small" style="margin:4px 0 12px">Один токен страницы Facebook подключает сразу оба канала: Директ Instagram и сообщения странице. Сообщения появятся в «Сообщениях», ответы уйдут обратно гостю.</p>
+      <ul class="mw-state">
+        ${ok(fb.ok, `Страница Facebook: <b>${esc(fb.page || "")}</b>`, fb.configured ? `Страница: ${esc(fb.error || "ошибка токена")}` : "Страница Facebook не подключена")}
+        ${ok(fb.ok ? fb.subscribed !== false : null, "Страница подписана на сообщения", fb.ok ? "Страница не подписана — нажмите «Проверить и подключить» ещё раз" : "Подписка на сообщения — после токена")}
+        ${ok(ig.ok && ig.username ? true : ig.ok ? false : null, `Instagram: <b>@${esc(ig.username || "")}</b>`, ig.ok ? "К странице не привязан Instagram (шаг 1)" : "Instagram — после токена")}
+        ${ok(d.app_secret_set || null, "App secret сохранён — сообщения от Meta проверяются", "App secret не сохранён — без него сообщения не принимаются")}
+        ${ok(d.webhook_https || false, "Адрес для Meta — https", "Нет https-адреса (WEBAPP_URL) — Meta не сможет присылать сообщения")}
+      </ul>
+      <ol class="mw-steps">
+        <li><b>Instagram</b> — профессиональный аккаунт (Бизнес или Автор), привязанный к вашей странице Facebook. В приложении Instagram: Настройки → Сообщения и ответы на истории → Инструменты для сообщений → включить <b>«Разрешить доступ к сообщениям»</b>.</li>
+        <li><b>developers.facebook.com</b> → Мои приложения → Создать приложение (тип «Бизнес»). В приложение добавить продукт <b>Messenger</b> (для Директа — ещё <b>Instagram</b>, вариант «через вход Facebook»).</li>
+        <li><b>Вебхуки.</b> В Messenger → Настройки API → Вебхуки (и так же в Instagram) вставить:
+          ${copyRow("Callback URL", d.webhook_url, "mw-url")}
+          ${copyRow("Подтверждение маркера (Verify token)", d.verify_token, "mw-vt")}
+          Подписаться на поля: <b>messages</b>, <b>messaging_postbacks</b>, <b>message_echoes</b> (у Instagram — <b>messages</b>).</li>
+        <li><b>Токен и секрет.</b> Messenger → Настройки API → «Создать токен» напротив вашей страницы (права pages_messaging, pages_manage_metadata, instagram_manage_messages). App secret — Настройки приложения → Основное → «Секрет приложения» → Показать.
+          <label class="mw-f"><small>Токен страницы${d.token_set ? " · сохранён, вставьте новый, чтобы заменить" : ""}</small><textarea id="mw-token" rows="3" placeholder="EAAG…" autocomplete="off" autocapitalize="off" spellcheck="false" ${env.IG_PAGE_TOKEN ? "disabled" : ""}></textarea></label>
+          <label class="mw-f"><small>App secret${d.app_secret_set ? " · сохранён" : ""}</small><input id="mw-secret" placeholder="32 символа" autocomplete="off" autocapitalize="off" spellcheck="false" ${env.META_APP_SECRET ? "disabled" : ""}/></label>
+          ${env.IG_PAGE_TOKEN || env.META_APP_SECRET ? `<div class="muted small">Часть ключей задана в .env на сервере — они главнее и здесь не меняются.</div>` : ""}</li>
+        <li><b>Для всех гостей.</b> Пока приложение в режиме разработки, писать могут только администраторы и тестировщики приложения — так удобно проверить. Чтобы писали все: Проверка приложения → запросить <b>pages_messaging</b> и <b>instagram_manage_messages</b> → переключить приложение в режим «Опубликовано» (Live).</li>
+      </ol>
+      <div class="btns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn primary" id="mw-save">Проверить и подключить</button>${d.token_set && !env.IG_PAGE_TOKEN ? `<button class="btn" id="mw-off">Отключить</button>` : ""}<button class="btn" id="mw-close">Закрыть</button></div>`, true);
+    const card = $("modal-card");
+    card.onclick = async (e) => {
+      const c = e.target.closest("[data-copy]");
+      if (c) { const t = $(c.dataset.copy).textContent; try { await navigator.clipboard.writeText(t); toast("Скопировано"); } catch (err) { const r = document.createRange(); r.selectNodeContents($(c.dataset.copy)); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Выделено — скопируйте"); } return; }
+      if (e.target.closest("#mw-close")) { closeModal(); if (location.hash.startsWith("#connections")) navigate(); return; }
+      if (e.target.closest("#mw-off")) { try { await del("/meta/setup"); toast("Instagram и Facebook отключены"); metaWizard(); } catch (err) { toast(err.message); } return; }
+      const sv = e.target.closest("#mw-save");
+      if (sv) {
+        const page_token = ($("mw-token").value || "").trim(), app_secret = ($("mw-secret").value || "").trim();
+        if (!page_token && !app_secret && d.token_set) { sv.disabled = true; sv.textContent = "Проверяю…"; try { await post("/channels/facebook/subscribe", {}); } catch (err) { toast(err.message); } return metaWizard(); }
+        if (!page_token && !app_secret) return toast("Вставьте токен страницы и App secret");
+        sv.disabled = true; sv.textContent = "Проверяю…";
+        try {
+          const r = await post("/meta/setup", { page_token, app_secret });
+          toast(r.page ? `Подключено: ${r.page}${r.username ? " · @" + r.username : ""}` : "Сохранено");
+          if (r.subscribe_error) toast("Страница не подписалась: " + r.subscribe_error);
+          metaWizard();
+        } catch (err) { sv.disabled = false; sv.textContent = "Проверить и подключить"; toast(err.message); }
+      }
+    };
+  }
+
   ROUTES.connections = async () => {
     const seq = S.navSeq;
     const admin = S.me.role === "admin";
@@ -2116,8 +2179,8 @@
         ${card("W", "#25D366", "WhatsApp · Wazzup", "основной номер", "Все чаты WhatsApp в «Сообщениях», ответы уходят с вашего номера.", wzState, more("#channels"))}
         ${card("B", "#003580", "Booking.com", "расширение Chrome", "Читает переписку из экстранета на офисном компьютере (вкладка должна быть открыта).", bkState, more("#channels"))}
         ${card("T", "#2AABEE", "Telegram", "аккаунт компании", "Личные сообщения аккаунту приходят в CRM.", tguState, more("#channels"))}
-        ${card("I", "linear-gradient(45deg,#F77737,#D62976,#962FBF)", "Instagram Direct", "бизнес-аккаунт", "Директ в «Сообщениях», ответы уходят обратно.", igState, more("#channels", ig.configured ? "Подробнее" : "Как подключить"))}
-        ${card("f", "#0084FF", "Facebook Messenger", "страница", "Сообщения странице Facebook в «Сообщениях».", fbState, more("#channels", fb.configured ? "Подробнее" : "Как подключить"))}
+        ${card("I", "linear-gradient(45deg,#F77737,#D62976,#962FBF)", "Instagram Direct", "бизнес-аккаунт", "Директ в «Сообщениях», ответы уходят обратно.", igState, admin ? `<button class="btn sm" data-meta>${ig.configured ? "Настроить" : "Подключить"}</button>` : more("#channels"))}
+        ${card("f", "#0084FF", "Facebook Messenger", "страница", "Сообщения странице Facebook в «Сообщениях».", fbState, admin ? `<button class="btn sm" data-meta>${fb.configured ? "Настроить" : "Подключить"}</button>` : more("#channels"))}
         ${card("✦", "#16162A", "ИИ-ассистент", "отвечает гостям", `Включается в каждом чате отдельно.${aiM.n ? ` За месяц: ${aiM.sent || 0} ответов, $${comma((aiM.cost || 0).toFixed(2))}.` : ""}`, aiOn ? st("g", "включён") : st("n", "выключен"), admin ? more("#integrations/ai", "Настроить") : "")}
         ${gb.configured ? card("🤖", "#2AABEE", "Telegram-бот для гостей", gb.me && gb.me.username ? "@" + esc(gb.me.username) : "бот", "Гости пишут боту, ответы — из CRM.", gbState, more("#channels")) : ""}
         ${wc.configured ? card("W", "#128C7E", "WhatsApp Cloud API", "официальный", "Прямое подключение к Meta.", wcState, more("#channels")) : ""}
@@ -2131,6 +2194,7 @@
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
     on("cn-sync", (e) => busy(e.currentTarget, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }));
     on("cn-tg", () => telegramLink());
+    $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
   };
 
   // ---- «Настройки»: one list instead of eight menu items ---------------------------------

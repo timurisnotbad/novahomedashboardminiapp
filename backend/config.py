@@ -219,12 +219,14 @@ WAZZUP_CHANNEL_ID = os.environ.get("WAZZUP_CHANNEL_ID", "").strip()  # optional:
 
 # ---- Official channels through Meta (WhatsApp Cloud API + Instagram Direct)
 # One webhook for both: {WEBAPP_URL}/api/inbox/meta/webhook, verify token below.
-META_VERIFY_TOKEN = os.environ.get("META_VERIFY_TOKEN", "").strip()
-META_APP_SECRET = os.environ.get("META_APP_SECRET", "").strip()      # signature check of webhooks
+# v127: Instagram + Facebook can be connected from the CRM (Подключения → мастер); those values live in
+# data/secrets.json (meta_*), .env still wins when set.
+META_VERIFY_TOKEN = os.environ.get("META_VERIFY_TOKEN", "").strip() or str(_SECRETS.get("meta_verify_token") or "")
+META_APP_SECRET = os.environ.get("META_APP_SECRET", "").strip() or str(_SECRETS.get("meta_app_secret") or "")  # signature check of webhooks
 META_GRAPH = os.environ.get("META_GRAPH_URL", "https://graph.facebook.com/v21.0").rstrip("/")  # overridable for tests
 WA_CLOUD_TOKEN = os.environ.get("WA_CLOUD_TOKEN", "").strip()        # system user / permanent token
 WA_CLOUD_PHONE_ID = os.environ.get("WA_CLOUD_PHONE_ID", "").strip()  # Phone number ID
-IG_PAGE_TOKEN = os.environ.get("IG_PAGE_TOKEN", "").strip()          # Page access token (pages_messaging + instagram_manage_messages)
+IG_PAGE_TOKEN = os.environ.get("IG_PAGE_TOKEN", "").strip() or str(_SECRETS.get("meta_page_token") or "")  # Page access token (pages_messaging + instagram_manage_messages)
 # Facebook Page (Messenger): a Page access token with pages_messaging. The same Page usually carries the
 # Instagram account, so when FB_PAGE_TOKEN is empty the Instagram token is used for Messenger too.
 FB_PAGE_TOKEN = os.environ.get("FB_PAGE_TOKEN", "").strip() or IG_PAGE_TOKEN
@@ -379,7 +381,7 @@ API_PREFIX = "/api"
 # Release number. The frontend carries the same number (frontend/js/api.js) and
 # warns when the running server is older — i.e. restart_all.bat did not replace
 # the old process and the new files on disk are served by old code.
-APP_VERSION = "126"
+APP_VERSION = "127"
 
 
 def features() -> dict:

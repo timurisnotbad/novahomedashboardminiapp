@@ -317,7 +317,7 @@ textarea.ib-field { resize:vertical; min-height:80px; }
   .ib-conv__head { padding:4px 4px 4px 2px; min-height:54px; gap:2px; }
   .ib-conv__who:hover { background:none; }
   .ib-menu { display:grid; width:40px; height:40px; }
-  .ib-receipt { width:40px; height:40px; }
+  .ib-receipt { width:38px; height:38px; padding:0; justify-content:center; border-radius:50%; } .ib-receipt span { display:none; }
   /* ⋮ opens the tools as a dropdown card */
   .ib-tools { display:none; position:absolute; top:calc(100% + 6px); right:8px; width:min(300px, calc(100vw - 16px)); flex-direction:column; align-items:stretch; gap:6px; padding:10px; background:var(--card); border-radius:16px; box-shadow:0 10px 34px rgba(0,0,0,.22); z-index:30; animation:ib-pop .14s ease-out; transform-origin:top right; }
   .ib-tools.open { display:flex; }
@@ -374,8 +374,10 @@ textarea.ib-field { resize:vertical; min-height:80px; }
 @media (max-width: 480px) { .ib-2col { grid-template-columns:1fr; } }
 
 /* «прочитано» for the guest: blue when the guest still sees us as not having read */
-.ib-receipt { color:var(--label-2); position:relative; }
-.ib-receipt::after { content:""; position:absolute; top:7px; right:7px; width:8px; height:8px; border-radius:50%; background:var(--tint); }
+/* v127: a clear pill «✓✓ Обработано» (no dot drawn over the ticks); on a phone just the ticks in a soft circle */
+.ib-receipt { width:auto; height:34px; padding:0 12px 0 9px; border-radius:17px; gap:5px; display:inline-flex; align-items:center; background:var(--tint-soft); color:var(--tint-text); font-size:13px; font-weight:600; white-space:nowrap; flex:none; }
+.ib-receipt svg { width:19px; height:19px; }
+.ib-receipt:hover { background:#E3DFFC; }
 
 /* Booking.com chat: what the extranet says vs the calendar */
 .ib-stay { color:var(--label); font-weight:600; }

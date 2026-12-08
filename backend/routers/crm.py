@@ -1459,6 +1459,35 @@ async def leads_backfill(user: dict = Depends(admin_user)):  # noqa: B008
     return await asyncio.get_event_loop().run_in_executor(None, run)
 
 
+# ---- v127: Instagram + Facebook wizard (Подключения) ----------------------------------------
+class MetaSetupIn(BaseModel):
+    page_token: str = ""
+    app_secret: str = ""
+
+
+@router.get("/meta/setup")
+def meta_setup_state(user: dict = Depends(admin_user)):  # noqa: B008
+    return meta_api.setup_state()
+
+
+@router.post("/meta/setup")
+def meta_setup_save(body: MetaSetupIn, user: dict = Depends(admin_user)):  # noqa: B008
+    if not body.page_token.strip() and not body.app_secret.strip():
+        raise HTTPException(400, "Вставьте токен страницы и/или App secret")
+    try:
+        res = meta_api.save_setup(body.page_token, body.app_secret)
+    except ValueError as exc:
+        raise HTTPException(400, config.redact(str(exc))[:400]) from exc
+    logger.info("Meta (Instagram/Facebook) settings saved from the CRM by %s", user.get("name"))
+    return {**res, "state": meta_api.setup_state()}
+
+
+@router.delete("/meta/setup")
+def meta_setup_clear(user: dict = Depends(admin_user)):  # noqa: B008
+    meta_api.disconnect()
+    return meta_api.setup_state()
+
+
 @router.post("/channels/facebook/subscribe")
 def facebook_subscribe(user: dict = Depends(admin_user)):  # noqa: B008
     try:
