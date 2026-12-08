@@ -98,3 +98,127 @@ def manager_stats(days: int = 30, start: str | None = None, end: str | None = No
                        "bursts": bursts_total, "answered": bursts_answered, "answered_pct": _pct(bursts_answered, bursts_total),
                        "unanswered_now": unanswered_now, **summarize(all_responses)},
             "managers": managers}
+
+
+# ---------------------------------------------------------------------------
+# v128 «Скорость реакции на обращение» (speed to lead / first response time):
+# an inquiry starts with a guest message (or a missed call) in a chat that was silent for
+# GAP_H hours or had no messages at all (a new client). The clock runs to the first reply that
+# is not the automatic «Автоответ». Outcome: did the guest write again after our reply
+# (within CONTINUE_D days) and did a booking of this guest appear (within BOOK_D days).
+# ---------------------------------------------------------------------------
+GAP_H = 24
+CONTINUE_D = 7
+BOOK_D = 14
+AUTO_ONLY = {"Автоответ"}
+BANDS = [(5, "до 5 мин"), (15, "5–15 мин"), (60, "15–60 мин"), (180, "1–3 ч"), (720, "3–12 ч"), (None, "больше 12 ч")]
+NOW = None  # tests pin "now"
+
+
+def _band(mins: float | None) -> str:
+    if mins is None:
+        return "нет ответа"
+    for lim, label in BANDS:
+        if lim is None or mins <= lim:
+            return label
+    return BANDS[-1][1]
+
+
+def _guest_bookings(chat: dict, pins: dict) -> list[dict]:
+    from . import inbox
+    rows = {r["id"]: r for r in pins.get(chat["id"], [])}
+    d = inbox.digits(chat.get("phone") or "")
+    if len(d) >= 7:
+        for r in inbox._bookings_by_phone().get(d[-9:]) or []:  # noqa: SLF001
+            rows.setdefault(r["id"], r)
+    return list(rows.values())
+
+
+def lead_stats(days: int = 30, start: str | None = None, end: str | None = None) -> dict:
+    now = NOW or datetime.now()
+    d1 = date.fromisoformat(end) if end else now.date()
+    d0 = date.fromisoformat(start) if start else d1 - timedelta(days=max(1, days) - 1)
+    lo, hi = datetime.combine(d0, datetime.min.time()), datetime.combine(d1, datetime.max.time())
+    with database.get_conn() as conn:
+        chat_ids = [r[0] for r in conn.execute("SELECT DISTINCT chat_id FROM inbox_messages WHERE direction = 'in' AND at >= ? AND at <= ? AND deleted_at IS NULL",
+                                              (d0.isoformat(), (d1 + timedelta(days=1)).isoformat())).fetchall()]
+        msgs: dict[int, list] = defaultdict(list)
+        chats: dict[int, dict] = {}
+        pins: dict[int, list] = defaultdict(list)
+        for i in range(0, len(chat_ids), 500):
+            part = chat_ids[i:i + 500]
+            qs = ",".join("?" * len(part))
+            for r in conn.execute(f"SELECT chat_id, direction, author, at, kind FROM inbox_messages WHERE chat_id IN ({qs}) AND deleted_at IS NULL "
+                                  "ORDER BY chat_id, at, id", part).fetchall():
+                msgs[r["chat_id"]].append(r)
+            for r in conn.execute(f"SELECT id, name, push_name, phone, channel, username FROM inbox_chats WHERE id IN ({qs})", part).fetchall():
+                chats[r["id"]] = dict(r)
+            try:
+                for r in conn.execute(f"SELECT l.chat_id, b.* FROM crm_booking_chats l JOIN bookings b ON b.id = l.booking_id "
+                                      f"WHERE l.chat_id IN ({qs}) AND COALESCE(b.is_delete, 0) = 0", part).fetchall():
+                    pins[r["chat_id"]].append(dict(r))
+            except Exception:  # noqa: BLE001 — no pin table in old databases
+                pass
+    leads = []
+    for cid, rows in msgs.items():
+        times = [_parse(r["at"]) for r in rows]
+        chat = chats.get(cid) or {"id": cid}
+        bookings = None
+        for i, r in enumerate(rows):
+            if r["direction"] != "in":
+                continue
+            t = times[i]
+            if not (lo <= t <= hi):
+                continue
+            prev = times[i - 1] if i else None
+            if prev is not None and (t - prev) < timedelta(hours=GAP_H):
+                continue
+            kind = "new" if prev is None else "return"
+            ans_at, who = None, None
+            for j in range(i + 1, len(rows)):
+                if rows[j]["direction"] == "out" and (rows[j]["author"] or "").strip() not in AUTO_ONLY:
+                    ans_at, who = times[j], (rows[j]["author"] or "").strip() or "—"
+                    break
+            mins = round((ans_at - t).total_seconds() / 60, 1) if ans_at else None
+            cont = bool(ans_at) and any(rows[k]["direction"] == "in" and ans_at < times[k] <= ans_at + timedelta(days=CONTINUE_D) for k in range(len(rows)))
+            if bookings is None:
+                bookings = _guest_bookings(chat, pins)
+            booked = False
+            for b in bookings:
+                made = (b.get("created_at") or b.get("first_seen") or "")[:19]
+                try:
+                    if made and t - timedelta(hours=1) <= _parse(made) <= t + timedelta(days=BOOK_D):
+                        booked = True
+                        break
+                except ValueError:
+                    continue
+            waiting = ans_at is None and (now - t) < timedelta(days=CONTINUE_D)
+            leads.append({"chat_id": cid, "name": chat.get("name") or chat.get("push_name") or (("+" + chat["phone"]) if chat.get("phone") else "Гость"),
+                          "channel": chat.get("channel"), "at": t.isoformat(timespec="minutes"), "kind": kind, "call": r["kind"] == "call",
+                          "minutes": mins, "band": _band(mins), "by": who, "continued": cont, "booked": booked,
+                          "lost": not booked and not cont and not waiting, "waiting": waiting,
+                          "night": not (9 <= t.hour < 22)})
+    def summary(items: list[dict]) -> dict:
+        ans = sorted(x["minutes"] for x in items if x["minutes"] is not None)
+        n = len(items)
+        return {"n": n, "answered": len(ans), "median": round(statistics.median(ans), 1) if ans else None,
+                "within5": _pct(sum(1 for v in ans if v <= 5), n), "within15": _pct(sum(1 for v in ans if v <= 15), n),
+                "continued": _pct(sum(1 for x in items if x["continued"]), n), "booked": _pct(sum(1 for x in items if x["booked"]), n),
+                "lost": sum(1 for x in items if x["lost"]), "lost_pct": _pct(sum(1 for x in items if x["lost"]), n)}
+    bands = []
+    for label in [b[1] for b in BANDS] + ["нет ответа"]:
+        items = [x for x in leads if x["band"] == label]
+        bands.append({"band": label, "n": len(items), "continued": _pct(sum(1 for x in items if x["continued"]), len(items)),
+                      "booked": _pct(sum(1 for x in items if x["booked"]), len(items)), "lost": sum(1 for x in items if x["lost"])})
+    by: dict[str, list] = defaultdict(list)
+    for x in leads:
+        if x["minutes"] is not None:
+            by[x["by"]].append(x)
+    people = sorted(({"name": k, "label": "С телефона" if k == PHONE_AUTHOR else k, "system": k in SYSTEM_AUTHORS, **summary(v)} for k, v in by.items()),
+                    key=lambda p: (p["system"], -p["n"]))
+    lost = sorted((x for x in leads if x["lost"] or x["waiting"]), key=lambda x: x["at"], reverse=True)[:30]
+    return {"from": d0.isoformat(), "to": d1.isoformat(), "gap_hours": GAP_H, "continue_days": CONTINUE_D, "book_days": BOOK_D,
+            "total": summary(leads), "new": summary([x for x in leads if x["kind"] == "new"]),
+            "return": summary([x for x in leads if x["kind"] == "return"]),
+            "day": summary([x for x in leads if not x["night"]]), "night": summary([x for x in leads if x["night"]]),
+            "bands": bands, "people": people, "lost": lost}

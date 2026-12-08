@@ -1911,6 +1911,35 @@
     if (f) [f, t].forEach((el) => el.addEventListener("change", () => { if (f.value && t.value && f.value <= t.value) { st.start = f.value; st.end = t.value; navigate(); } }));
   }
 
+  // v128 «Скорость реакции на обращение»: first reply to a new client / a client back after a long silence,
+  // and what happened next at each speed (kept talking, booked, dropped off)
+  function leadsCard(L, mins) {
+    if (!L) return "";
+    const t = L.total;
+    if (!t.n) return `<div class="card" style="margin-top:16px"><div class="card__title">Скорость реакции на обращение</div><div class="muted">За период новых обращений не было.</div></div>`;
+    const tile = (title, x, sub) => `<div class="sk"><small>${title}</small><b class="${x.median != null && x.median > 30 ? "bad" : x.median != null && x.median > 10 ? "warn" : x.median != null ? "ok" : ""}">${mins(x.median)}</b><div class="was">${x.n ? `${plural(x.n, "обращение", "обращения", "обращений")} · за 15 мин ${x.within15}%` : "обращений не было"}${sub ? " · " + sub : ""}</div></div>`;
+    const maxN = Math.max(1, ...L.bands.map((b) => b.n));
+    const bandRow = (b) => `<tr class="${b.n ? "" : "muted"}"><td class="ld-b"><b>${esc(b.band)}</b></td><td class="ld-c" data-l="обращений"><div class="ld-n"><i style="width:${Math.round(b.n / maxN * 100)}%"></i><span>${b.n}</span></div></td>
+      <td class="ld-k" data-l="продолжили">${b.n ? `<div class="ld-p"><i style="width:${b.continued}%"></i><span>${b.continued}%</span></div>` : "—"}</td><td class="ld-k ${b.n && b.booked ? "ok" : ""}" data-l="бронь">${b.n ? b.booked + "%" : "—"}</td><td class="ld-k ${b.lost ? "bad" : ""}" data-l="отвалились">${b.n ? b.lost : "—"}</td></tr>`;
+    const ppl = L.people.filter((p) => p.n);
+    const KIND = { new: ["новый", "b-acc"], return: ["вернулся", "b-blue"] };
+    const CH = { wa: "WhatsApp", wz: "WhatsApp", wac: "WhatsApp", tg: "Telegram", tgbot: "Telegram", ig: "Instagram", fb: "Facebook", bk: "Booking" };
+    return `<div class="card ld" style="margin-top:16px"><div class="card__title">Скорость реакции на обращение</div>
+      <div class="note" style="margin:-4px 0 12px">Обращение — первое сообщение нового клиента или сообщение после ${L.gap_hours} ч тишины (в том числе пропущенный звонок). Считается время до первого ответа человека или ИИ; автоответ не считается. «Продолжил» — гость написал ещё раз в течение ${L.continue_days} дней после ответа, «бронь» — его бронь появилась в течение ${L.book_days} дней.</div>
+      <div class="st-kpis">
+        ${tile("Новые клиенты · первый ответ", L.new)}
+        ${tile("Вернулись после перерыва", L.return)}
+        ${tile("Днём (9:00–22:00)", L.day)}
+        <div class="sk"><small>Отвалились</small><b class="${t.lost ? "bad" : ""}">${t.lost}</b><div class="was">${t.lost_pct}% обращений: не написали снова и не забронировали</div></div>
+      </div>
+      <div class="table-wrap"><table class="table ld-t"><thead><tr><th>Скорость ответа</th><th>Обращений</th><th>Продолжили диалог</th><th>Бронь</th><th>Отвалились</th></tr></thead><tbody>${L.bands.map(bandRow).join("")}</tbody></table></div>
+      ${L.night.n ? `<div class="note" style="margin-top:8px">Ночью (22:00–9:00) пришло ${plural(L.night.n, "обращение", "обращения", "обращений")}, медиана ответа ${mins(L.night.median)}.</div>` : ""}
+      ${ppl.length ? `<h4 class="ld-h">Кто отвечал первым</h4><div class="table-wrap"><table class="table ld-pp"><thead><tr><th>Кто</th><th><span class="lg">Обращений</span><span class="sh">Обр.</span></th><th><span class="lg">Медиана</span><span class="sh">Мед.</span></th><th>≤ 5 мин</th><th>≤ 15 мин</th><th>Продолжили</th><th>Бронь</th></tr></thead>
+        <tbody>${ppl.map((p) => `<tr><td><b>${esc(p.label)}</b>${p.system ? ` <span class="muted small">авто</span>` : ""}</td><td>${p.n}</td><td class="${p.median > 30 ? "bad" : p.median > 10 ? "warn" : "ok"}"><b>${mins(p.median)}</b></td><td>${p.within5}%</td><td>${p.within15}%</td><td>${p.continued}%</td><td>${p.booked}%</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${L.lost.length ? `<h4 class="ld-h">Отвалились и ждут ответа</h4><div class="ld-lost">${L.lost.map((x, i) => `${i === 8 ? `<details class="ld-more"><summary>Показать ещё ${L.lost.length - 8}</summary>` : ""}<a class="ld-r" href="#messages/${x.chat_id}"><span class="ld-who"><b>${esc(x.name)}</b><small>${esc(CH[x.channel] || x.channel || "")} · ${esc(dtShort(x.at))}${x.call ? " · 📞 звонок" : ""}</small></span><span class="badge ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span><span class="ld-m ${x.waiting ? "bad" : x.minutes > 60 ? "warn" : ""}">${x.waiting ? "ждёт ответа" : x.minutes == null ? "без ответа" : "ответ через " + mins(x.minutes)}</span></a>`).join("")}${L.lost.length > 8 ? "</details>" : ""}</div>` : ""}
+    </div>`;
+  }
+
   async function managersTab(tabs) {
     const seq = S.navSeq;
     const st = S.cache.an || { days: 30 };
@@ -1935,6 +1964,7 @@
         <div class="stat"><b>${t.people_replies}</b><span>ответов сотрудников · ${t.replies - t.people_replies} авто</span></div>
         <div class="stat ${t.unanswered_now ? "warn" : ""}"><b>${t.unanswered_now}</b><span>без ответа сейчас</span></div>
       </div>
+      ${leadsCard(d.leads, mins)}
       <div class="card" style="margin-top:16px"><div class="card__title">Сотрудники</div>
         <div class="table-wrap"><table class="table an-table"><thead><tr><th>Кто</th><th>Ответов</th><th>Чатов</th><th>Первых ответов</th><th>Медиана</th><th>Среднее</th><th>90% быстрее</th><th>≤ 15 мин</th><th>> 1 часа</th><th>Дней</th><th>Активен</th><th>По часам</th></tr></thead>
         <tbody>${people.map(row).join("") || `<tr><td colspan="12" class="muted">За период сотрудники не писали гостям</td></tr>`}</tbody></table></div>

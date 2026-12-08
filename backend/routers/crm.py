@@ -1531,7 +1531,9 @@ def uptime_view(user: dict = Depends(admin_user)):  # noqa: B008
 def analytics_view(days: int = 30, start: str = "", end: str = "", user: dict = Depends(admin_user)):  # noqa: B008
     from .. import analytics
     try:
-        return analytics.manager_stats(max(1, min(days, 366)), start or None, end or None)
+        out = analytics.manager_stats(max(1, min(days, 366)), start or None, end or None)
+        out["leads"] = analytics.lead_stats(max(1, min(days, 366)), start or None, end or None)
+        return out
     except ValueError as exc:
         _bad(exc)
 
