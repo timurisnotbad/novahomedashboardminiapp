@@ -1223,8 +1223,49 @@ def _to_direct(jid: str) -> None:
             conn.execute("UPDATE inbox_chats SET channel = 'wa', rev = ? WHERE jid = ? AND channel IN ('wz', 'wac')", (_bump(conn), jid))
 
 
+BRIDGE_STATUS_RU = {"offline": "окно «Nova WhatsApp» на компьютере-сервере не запущено", "qr": "телефон не привязан — отсканируйте QR-код",
+                    "logged_out": "телефон отвязан — отсканируйте QR-код заново", "reconnecting": "переподключается",
+                    "starting": "запускается"}
+
+
+def _bridge_number(st: dict) -> str:
+    me = st.get("me") or {}
+    return re.sub(r"\D", "", str(me.get("id") or "").split("@")[0].split(":")[0])
+
+
 def _dispatch_send(channel: str, payload: dict) -> dict:
-    """Hand an outgoing message to its channel; returns {"id": external id}."""
+    """Hand an outgoing message to its channel; returns {"id": external id}.
+    A WhatsApp chat that Wazzup / Cloud API cannot serve (unpaid, channel down)
+    goes out through the direct QR connection when it carries the same number
+    (or the owner switched to «WhatsApp напрямую»)."""
+    try:
+        return _dispatch_send_once(channel, payload)
+    except BridgeError as exc:
+        jid = str(payload.get("jid") or "")
+        if channel not in WA_LIKE or not jid.endswith("@s.whatsapp.net"):
+            raise
+        direct = wa_direct()
+        st = bridge_status(fresh=True)
+        if st.get("status") == "connected" and channel != "wa":
+            same = False
+            if not direct:
+                try:
+                    from . import wazzup
+                    same = bool(_bridge_number(st)) and _bridge_number(st) == wazzup.number_for_jid(jid)
+                except Exception:  # noqa: BLE001
+                    same = False
+            if direct or same:
+                logger.warning("send via %s failed (%s): sent through the direct WhatsApp connection", channel, exc)
+                res = _bridge("POST", "/send", payload, timeout=60)
+                _to_direct(jid)
+                return res
+        if direct and st.get("status") != "connected":
+            why = BRIDGE_STATUS_RU.get(st.get("status") or "", st.get("error") or st.get("status") or "нет связи")
+            raise BridgeError(f"WhatsApp напрямую не подключён: {why}. Запасной путь тоже не сработал — {exc}") from exc
+        raise
+
+
+def _dispatch_send_once(channel: str, payload: dict) -> dict:
     if channel in ("wz", "wac") and str(payload.get("jid") or "").endswith("@s.whatsapp.net") and wa_direct():
         if bridge_status().get("status") == "connected":
             res = _bridge("POST", "/send", payload, timeout=60)

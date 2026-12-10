@@ -111,6 +111,7 @@ STATE_TEXT = {
     "qridle": "нужно заново отсканировать QR-код в Wazzup",
     "openelsewhere": "WhatsApp открыт на другом устройстве / в другом сервисе",
     "notEnoughMoney": "в Wazzup не оплачен тариф",
+    "grace": "в Wazzup закончилась оплата (льготные дни) — пополните баланс или переходите на «WhatsApp напрямую»",
     "foreignphone": "в канал отсканирован чужой номер",
     "unauthorized": "канал не авторизован в Wazzup",
     "waitForPassword": "Wazzup ждёт пароль / код подтверждения",
@@ -118,6 +119,17 @@ STATE_TEXT = {
     "onModeration": "канал на модерации",
     "rejected": "канал отклонён",
 }
+
+
+def number_for_jid(jid: str) -> str:
+    """Digits of the Wazzup channel number a WhatsApp chat goes through ("" when unknown)."""
+    with database.get_conn() as conn:
+        r = conn.execute("SELECT w.channel_id FROM wazzup_chats w JOIN inbox_chats c ON c.id = w.chat_id WHERE c.jid = ?", (jid,)).fetchone()
+    cid = r["channel_id"] if r else default_channel("whatsapp")
+    for c in channels():
+        if c.get("channelId") == cid:
+            return re.sub(r"\D", "", str(c.get("plainId") or ""))
+    return ""
 
 
 def channel_problem(channel_id: str | None) -> str:
