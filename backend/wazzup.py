@@ -76,12 +76,66 @@ def _api(method: str, path: str, timeout: int = 20, **kw):
     except ValueError:
         data = {}
     if resp.status_code >= 400:
-        err = data.get("error") if isinstance(data, dict) else None
-        msg = (err or {}).get("description") if isinstance(err, dict) else (err or data.get("message") if isinstance(data, dict) else None)
+        logger.warning("wazzup %s %s -> HTTP %s %s", method, path, resp.status_code, (resp.text or "")[:1000])
+        msg = _error_text(data)
         if resp.status_code == 401:
             msg = "неверный ключ API (WAZZUP_API_KEY)"
         raise inbox.BridgeError(f"Wazzup: {msg or 'HTTP ' + str(resp.status_code)}")
     return data
+
+
+def _error_text(data) -> str:
+    """Wazzup answers {"error": CODE, "description": text, "data": {...}}; older routes nest it in "error"."""
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        code, desc, extra = err.get("error") or err.get("code"), err.get("description") or err.get("message"), err.get("data")
+    else:
+        code, desc, extra = err, data.get("description") or data.get("message"), data.get("data")
+    parts = [str(x) for x in (code, desc) if x]
+    if extra and not isinstance(extra, (dict, list)):
+        parts.append(str(extra))
+    elif isinstance(extra, (dict, list)) and extra:
+        import json as _json
+        parts.append(_json.dumps(extra, ensure_ascii=False)[:200])
+    return " · ".join(dict.fromkeys(parts))
+
+
+# channel "state" values in GET /v3/channels → what the owner should do
+STATE_TEXT = {
+    "init": "канал запускается",
+    "disabled": "канал выключен в Wazzup",
+    "phoneUnavailable": "телефон с WhatsApp не в сети — включите его и интернет",
+    "qr": "нужно заново отсканировать QR-код в Wazzup",
+    "qridle": "нужно заново отсканировать QR-код в Wazzup",
+    "openelsewhere": "WhatsApp открыт на другом устройстве / в другом сервисе",
+    "notEnoughMoney": "в Wazzup не оплачен тариф",
+    "foreignphone": "в канал отсканирован чужой номер",
+    "unauthorized": "канал не авторизован в Wazzup",
+    "waitForPassword": "Wazzup ждёт пароль / код подтверждения",
+    "blocked": "номер заблокирован WhatsApp",
+    "onModeration": "канал на модерации",
+    "rejected": "канал отклонён",
+}
+
+
+def channel_problem(channel_id: str | None) -> str:
+    """Why a channel cannot send right now, in plain words ("" when it looks fine or is unknown)."""
+    if not channel_id:
+        return ""
+    try:
+        chans = channels(force=True)
+    except Exception:  # noqa: BLE001
+        return ""
+    for c in chans:
+        if c.get("channelId") == channel_id:
+            st = c.get("state")
+            if st in (None, "active"):
+                return ""
+            name = c.get("plainId") or c.get("name") or ""
+            return f"канал {name} в Wazzup: {STATE_TEXT.get(st, st)}".replace("канал  в", "канал в")
+    return "канал, через который шёл чат, больше не найден в Wazzup"
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +149,9 @@ def channels(force: bool = False) -> list[dict]:
     data = _api("GET", "/channels")
     chans = data if isinstance(data, list) else data.get("channels") or data.get("data") or []
     _state["channels"] = [{"channelId": c.get("channelId"), "transport": c.get("transport"), "plainId": c.get("plainId"),
-                           "state": c.get("state"), "name": c.get("name")} for c in chans]
+                           "state": c.get("state"), "name": c.get("name"),
+                           "state_text": STATE_TEXT.get(c.get("state") or "", "") if c.get("state") not in (None, "active") else ""}
+                          for c in chans]
     _state["checked_at"] = time.time()
     return _state["channels"]
 
@@ -152,7 +208,8 @@ def start() -> None:
 def status() -> dict:
     if not configured():
         return {"configured": False}
-    out = {"configured": True, "webhook_url": webhook_url(), "webhook_ok": _state["webhook_ok"], "webhook_error": _state["webhook_error"]}
+    out = {"configured": True, "webhook_url": webhook_url(), "webhook_ok": _state["webhook_ok"], "webhook_error": _state["webhook_error"],
+           "send_error": _state.get("send_error")}
     try:
         out["channels"] = channels()
         out["ok"] = True
@@ -221,7 +278,7 @@ def _message(m: dict) -> dict | None:
             out["media"], out["mime"] = name, mime
         out["file_name"] = (m.get("contentUri") or "").split("?")[0].rsplit("/", 1)[-1] if out["kind"] == "document" else None
     if m.get("status") == "error" and m.get("isEcho"):
-        out["error"] = (m.get("error") or {}).get("description")
+        out["error"] = _error_text({"error": m.get("error")}) if isinstance(m.get("error"), dict) else m.get("error")
     return out
 
 
@@ -299,7 +356,14 @@ def send(payload: dict) -> dict:
     q = payload.get("quoted_id") or ""
     if q.startswith("wz:"):
         body["refMessageId"] = q[3:]
-    data = _api("POST", "/message", timeout=30, json=body)
+    try:
+        data = _api("POST", "/message", timeout=30, json=body)
+    except inbox.BridgeError as exc:
+        why = channel_problem(channel_id)
+        text = f"{exc} — {why}" if why else str(exc)
+        _state["send_error"] = {"at": inbox._now(), "text": text}  # noqa: SLF001
+        raise inbox.BridgeError(text) from exc
+    _state["send_error"] = None
     mid = (data or {}).get("messageId") or uuid.uuid4().hex
     if payload.get("media") and (payload.get("text") or "").strip():
         # Wazzup takes either a file or a text in one message: the caption follows as a second message
