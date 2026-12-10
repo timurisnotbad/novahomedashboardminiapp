@@ -30,12 +30,20 @@ def _load_dotenv(path: Path) -> None:
         return
     # utf-8-sig: Notepad on Windows writes a BOM, which would glue itself to
     # the first key ("﻿RC_TOKEN") and silently disable the token
+    values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip().lstrip("﻿")
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), _clean_value(value))
+        key, value = key.strip(), _clean_value(value)
+        # the first filled value wins; an empty template line («TG_API_ID=» from
+        # .env.example) must not hide a value typed further down the file
+        if not values.get(key):
+            values[key] = value
+    for key, value in values.items():
+        if not os.environ.get(key, "").strip():  # an inherited empty variable must not hide .env either
+            os.environ[key] = value
 
 
 _load_dotenv(BASE_DIR / ".env")
@@ -235,6 +243,11 @@ IG_ACCOUNT_ID = os.environ.get("IG_ACCOUNT_ID", "").strip()          # Instagram
 # ---- Telegram as a guest channel
 TG_API_ID = _int_env("TG_API_ID", 0)                                  # my.telegram.org → API development tools
 TG_API_HASH = os.environ.get("TG_API_HASH", "").strip()
+if not (TG_API_ID and TG_API_HASH):  # entered in CRM → Каналы (or remembered after a working start)
+    try:
+        TG_API_ID, TG_API_HASH = int(_SECRETS.get("tg_api_id") or 0), str(_SECRETS.get("tg_api_hash") or "")
+    except (TypeError, ValueError):
+        TG_API_ID, TG_API_HASH = 0, ""
 TG_GUEST_BOT_TOKEN = os.environ.get("TG_GUEST_BOT_TOKEN", "").strip() # a second bot guests write to (optional)
 DATA_DIR = BASE_DIR / "data"
 
@@ -381,7 +394,7 @@ API_PREFIX = "/api"
 # Release number. The frontend carries the same number (frontend/js/api.js) and
 # warns when the running server is older — i.e. restart_all.bat did not replace
 # the old process and the new files on disk are served by old code.
-APP_VERSION = "130"
+APP_VERSION = "131"
 
 
 def features() -> dict:

@@ -43,6 +43,45 @@ def user_configured() -> bool:
     return bool(config.TG_API_ID and config.TG_API_HASH)
 
 
+def session_saved() -> bool:
+    """A previous login is kept in data/tg_user.session: with the keys back it connects without a code."""
+    return SESSION.with_suffix(".session").exists()
+
+
+def _remember_keys() -> None:
+    """Keep the working keys next to the other secrets, so a lost/edited .env no longer disconnects Telegram."""
+    try:
+        from . import secrets_store
+        secrets_store.save_extra(config.DATA_DIR, tg_api_id=str(config.TG_API_ID), tg_api_hash=config.TG_API_HASH)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not remember Telegram keys", exc_info=True)
+
+
+async def configure(api_id: str, api_hash: str) -> dict:
+    """CRM → Каналы: API ID + API hash from my.telegram.org, no .env editing. Starts the client at once."""
+    global _client, _me, _error
+    api_id, api_hash = re.sub(r"\D", "", str(api_id or "")), str(api_hash or "").strip().lower()
+    if not api_id or len(api_id) > 12:
+        raise inbox.BridgeError("API ID — это число из my.telegram.org (App api_id)")
+    if not re.fullmatch(r"[0-9a-f]{32}", api_hash):
+        raise inbox.BridgeError("API hash — 32 знака (буквы a–f и цифры) из my.telegram.org (App api_hash)")
+    if _client is not None:
+        try:
+            await _client.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+        _client, _me = None, None
+    config.TG_API_ID, config.TG_API_HASH = int(api_id), api_hash
+    _remember_keys()
+    _error = None
+    await start()
+    for _ in range(20):  # a saved login connects in a few seconds: answer with the real state when we can
+        if _me or (_error and _client is not None and _client.is_connected()):
+            break
+        await asyncio.sleep(0.5)
+    return user_status()
+
+
 def _run(coro, timeout: float = 60):
     """Run a coroutine on the server loop from a worker thread."""
     if _loop is None:
@@ -102,6 +141,7 @@ async def _after_login() -> None:
     _client.remove_event_handler(_on_raw)
     _client.add_event_handler(_on_raw, events.Raw())
     logger.info("telegram account connected: %s", _me)
+    _remember_keys()
 
 
 async def _on_raw(update) -> None:
@@ -224,7 +264,7 @@ async def _message_dict(msg, peer) -> dict | None:
 
 def user_status() -> dict:
     if not user_configured():
-        return {"configured": False}
+        return {"configured": False, "session_saved": session_saved()}
     return {"configured": True, "authorized": bool(_me), "me": _me, "pending_phone": _login.get("phone"),
             "password_needed": _login.get("password_needed", False), "error": _error}
 

@@ -1313,6 +1313,20 @@ class TgCodeIn(BaseModel):
     password: str = ""
 
 
+class TgKeysIn(BaseModel):
+    api_id: str
+    api_hash: str
+
+
+@router.post("/channels/telegram/keys")
+async def tg_keys(payload: TgKeysIn, user: dict = Depends(admin_user)):  # noqa: B008
+    """Async on purpose: the Telethon client lives on the server's event loop."""
+    try:
+        return await tg_channels.configure(payload.api_id, payload.api_hash)
+    except inbox.BridgeError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)) from exc
+
+
 @router.post("/channels/telegram/send_code")
 def tg_send_code(payload: TgPhoneIn, user: dict = Depends(admin_user)):  # noqa: B008
     try:
