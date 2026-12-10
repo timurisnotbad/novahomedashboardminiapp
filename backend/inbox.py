@@ -1205,8 +1205,32 @@ def send_album(chat_id: int, author: str, caption: str, items: list) -> list[dic
     return out
 
 
+def wa_direct() -> bool:
+    """Owner's switch «WhatsApp напрямую» (Каналы): every WhatsApp chat, also
+    ones that came through Wazzup / Cloud API, is answered through the QR
+    bridge on the owner's computer while it is connected."""
+    from . import crm
+    try:
+        return crm.get_setting("wa_direct", "0") == "1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _to_direct(jid: str) -> None:
+    """A Wazzup / Cloud chat answered through the bridge becomes a bridge chat (edit/delete work there)."""
+    with database.get_conn() as conn:
+        if conn.execute("SELECT 1 FROM inbox_chats WHERE jid = ? AND channel IN ('wz', 'wac')", (jid,)).fetchone():
+            conn.execute("UPDATE inbox_chats SET channel = 'wa', rev = ? WHERE jid = ? AND channel IN ('wz', 'wac')", (_bump(conn), jid))
+
+
 def _dispatch_send(channel: str, payload: dict) -> dict:
     """Hand an outgoing message to its channel; returns {"id": external id}."""
+    if channel in ("wz", "wac") and str(payload.get("jid") or "").endswith("@s.whatsapp.net") and wa_direct():
+        if bridge_status().get("status") == "connected":
+            res = _bridge("POST", "/send", payload, timeout=60)
+            _to_direct(payload["jid"])
+            return res
+        # the direct connection is down: Wazzup / Cloud stay the fallback while they are configured
     if channel == "wa":
         st = bridge_status()
         if st.get("status") == "connected":

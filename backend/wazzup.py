@@ -297,7 +297,10 @@ def handle_webhook(data: dict) -> None:
 
 
 def _handle(data: dict) -> None:
+    direct = inbox.wa_direct() and inbox.bridge_status().get("status") == "connected"
     for m in data.get("messages") or []:
+        if direct and (m.get("chatType") or "whatsapp") == "whatsapp":
+            continue  # the same number is linked directly: the bridge delivers it, a Wazzup copy would double it
         try:
             msg = _message(m)
             if not msg:

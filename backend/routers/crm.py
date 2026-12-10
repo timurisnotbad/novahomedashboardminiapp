@@ -1274,7 +1274,7 @@ def channels(user: dict = Depends(current_user)):  # noqa: B008
     return _strip_secrets({
         "wazzup": safe("wazzup", wazzup.status),
         "booking_ext": safe("booking_ext", booking_ext.status),
-        "whatsapp": {**st, "chats": counts.get("wa", 0)},
+        "whatsapp": {**st, "chats": counts.get("wa", 0), "direct": inbox.wa_direct()},
         "whatsapp_cloud": {**safe("wa_cloud", meta_api.wa_status), "chats": counts.get("wac", 0)},
         "instagram": {**safe("instagram", meta_api.ig_status), "chats": counts.get("ig", 0)},
         "facebook": {**safe("facebook", meta_api.fb_status), "chats": counts.get("fb", 0)},
@@ -1284,6 +1284,16 @@ def channels(user: dict = Depends(current_user)):  # noqa: B008
         "telegram_guest_bot": {**safe("telegram_bot", tg_channels.bot_status), "chats": counts.get("tgbot", 0)},
         "telegram_bot": {"configured": bool(config.BOT_TOKEN), "notify_targets": config.inbox_notify_targets()},
     }, user)
+
+
+class WaDirectIn(BaseModel):
+    on: bool
+
+
+@router.post("/channels/whatsapp/direct")
+def wa_direct_set(body: WaDirectIn, user: dict = Depends(admin_user)):  # noqa: B008
+    crm.set_setting("wa_direct", "1" if body.on else "0")
+    return {"direct": body.on, "status": inbox.bridge_status(fresh=True).get("status")}
 
 
 @router.post("/channels/wazzup/webhook")
