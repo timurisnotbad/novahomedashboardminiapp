@@ -2,15 +2,18 @@
 # Usage: see deploy/install_server.sh (one command does everything).
 services:
   nova:
+    image: novahome-app
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     restart: unless-stopped
-    env_file: ../.env
+    # the server, the bot and the WhatsApp bridge read /app/.env themselves (inline
+    # comments, quotes and Windows line endings are handled there, not by Docker)
     environment:
       - WA_BRIDGE=${WA_BRIDGE:-1}
     volumes:
       - nova-data:/data
+      - ../.env:/app/.env:ro
     expose:
       - "8000"
 

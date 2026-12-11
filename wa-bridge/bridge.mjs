@@ -48,7 +48,7 @@ function loadEnv(file) {
     if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.endsWith(v[0])) v = v.slice(1, -1);
     else v = v.split(/\s+#/)[0].trim();
     if (v.startsWith("#")) v = "";
-    if (!(key in process.env)) out[key] = v;
+    if (!(key in process.env) && !out[key]) out[key] = v;  // the first filled value wins, like the server
   }
   return out;
 }

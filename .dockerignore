@@ -1,0 +1,13 @@
+# never baked into the server image: keys, data, local sessions, build leftovers
+.env
+env.add
+*.zip
+data/
+logs/
+*.db
+*.db-*
+.git/
+wa-bridge/node_modules/
+wa-bridge/auth/
+**/__pycache__/
+tests/

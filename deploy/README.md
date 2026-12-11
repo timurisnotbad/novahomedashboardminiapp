@@ -1,63 +1,70 @@
-# Nova Home на отдельном сервере (Linux VPS)
+# Nova Home в облаке (Linux-сервер, работает круглосуточно)
 
-Вся система — дашборд, бот, CRM, чаты, Wazzup — переезжает с офисного компьютера на
-сервер, который работает круглосуточно. Заходить можно с любого устройства по
-`https://crm.ваш-домен/crm/`.
+CRM, Telegram-боты, чаты и WhatsApp переезжают с офисного ноутбука на арендованный
+сервер. Адрес остаётся тем же (`https://app.novahomedashboard.com/crm/`), база, чаты,
+входы WhatsApp и Telegram переносятся. Ноутбук больше не нужен, кроме Chrome с
+расширением Booking.com (оно просто шлёт данные на тот же адрес).
 
-## Что нужно
+## 1. Арендовать сервер (5 минут, ~$5–7 в месяц)
 
-1. **VPS** с Ubuntu 22.04/24.04: 1–2 CPU, 2 ГБ RAM, 20 ГБ диск. Подойдут Timeweb Cloud,
-   Hetzner, Selectel, DigitalOcean — ~$5–8/мес. При заказе выбрать Ubuntu и добавить
-   SSH-ключ или получить root-пароль.
-2. **Домен/поддомен**, например `crm.novahomedashboard.com`: в DNS создать A-запись на IP
-   сервера. Если DNS в Cloudflare — оранжевое облако можно оставить.
+Любой хостинг с Ubuntu 24.04: Hetzner Cloud (CX22), DigitalOcean (Basic $6),
+Timeweb Cloud. Параметры: **2 ГБ памяти и больше**, диск 20+ ГБ, образ **Ubuntu 24.04**,
+вход по **паролю root**. После создания хостинг покажет **IP-адрес** и пароль root
+(или пришлёт их письмом).
 
-## Установка — одна команда
+## 2. Переезд — одна кнопка на ноутбуке
 
-Подключиться к серверу (`ssh root@IP`) и выполнить:
+На ноутбуке в папке Nova дважды щёлкнуть **`move_to_cloud.bat`** и ответить на вопросы:
+
+1. IP сервера.
+2. Домен — Enter (оставить `app.novahomedashboard.com`).
+3. Дважды ввести пароль root (символы не видны — это нормально).
+
+Скрипт сам:
+- останавливает Nova на ноутбуке и убирает её из автозапуска (одна и та же сессия
+  WhatsApp/Telegram не может работать в двух местах);
+- упаковывает базу, файлы из чатов, вход WhatsApp, вход Telegram, ключи из CRM и `.env`
+  в `nova-transfer.zip`;
+- отправляет архив на сервер и запускает там установку: Docker, сборка, перенос данных,
+  HTTPS-сертификат, автообновление (новая версия ставится сама в течение 10 минут,
+  если не запустилась — откатывается).
+
+Если что-то пошло не так — на ноутбуке запустить `restart_all.bat`, всё вернётся как было.
+
+## 3. Направить домен на сервер (Cloudflare, 3 минуты)
+
+1. dash.cloudflare.com → домен `novahomedashboard.com`.
+2. Если домен шёл через туннель: **Zero Trust → Networks → Tunnels** → туннель →
+   **Public Hostname** → удалить строку `app.novahomedashboard.com`.
+3. **DNS → Records**: запись `app` (если осталась CNAME на туннель — удалить) →
+   **Add record**: тип **A**, имя `app`, IPv4 = IP сервера, **Proxy status: DNS only**
+   (серое облако) → Save.
+4. Через 1–3 минуты открыть `https://app.novahomedashboard.com/crm/` — сертификат
+   сервер получит сам.
+
+После этого: CRM → Подключения — проверить WhatsApp и Telegram. Если WhatsApp просит
+QR — отсканировать заново (Каналы → «WhatsApp напрямую»).
+
+## Ручная установка (без ноутбука)
 
 ```
-curl -fsSL https://raw.githubusercontent.com/timurisnotbad/novahomedashboardminiapp/main/deploy/install_server.sh | sudo bash -s -- crm.novahomedashboard.com
+ssh root@IP
+curl -fsSL https://raw.githubusercontent.com/timurisnotbad/novahomedashboardminiapp/claude/fervent-planck-gno50t/deploy/install_server.sh | bash -s -- app.novahomedashboard.com
 ```
 
-Скрипт поставит Docker, скачает проект в `/opt/novahome`, создаст `.env`, соберёт и
-запустит всё с автоматическим HTTPS-сертификатом.
+Если перед этим положить архив в `/root/nova-transfer.zip` (на ноутбуке:
+`python export_for_server.py --stop`, затем `scp nova-transfer.zip root@IP:/root/`),
+данные перенесутся. Повторный запуск команды = обновление/починка, данные не трогаются.
 
-Затем вписать ключи: `nano /opt/novahome/.env` (BOT_TOKEN, OWNER_IDS, OWNER_KEY, RC_TOKEN,
-WAZZUP_API_KEY…) и перезапустить:
-
-```
-cd /opt/novahome/deploy && docker compose up -d
-```
-
-## Перенос данных с офисного компьютера
-
-Чтобы не потерять базу, чаты и привязки, скопировать на сервер:
-
-| На компьютере | На сервере (внутри тома `nova-data`) |
-|---|---|
-| `nova_dashboard.db` | `/var/lib/docker/volumes/deploy_nova-data/_data/nova_dashboard.db` |
-| папка `data\inbox_media` | `…/_data/inbox_media/` |
-| папка `wa-bridge\auth` (QR-сессия WhatsApp) | `…/_data/wa-auth/` |
-| `.env` | `/opt/novahome/.env` (поменять `WEBAPP_URL` на новый домен) |
-
-Копировать при остановленном контейнере: `docker compose stop`, скопировать (WinSCP
-или `scp`), `docker compose up -d`.
-
-После переезда на офисном компьютере закрыть окна Nova — две копии бота одновременно
-работать не могут (Telegram отдаёт обновления только одному).
-
-## Обновление
-
-Повторить ту же команду установки — она подтянет новую версию и перезапустит.
-
-## Команды
+## Команды на сервере
 
 ```
 cd /opt/novahome/deploy
-docker compose logs -f nova        # живой лог сервера, бота и моста
-docker compose restart nova        # перезапуск
+docker compose logs -f nova                   # живой журнал сервера, ботов и WhatsApp
+docker compose restart nova                   # перезапуск
 docker compose exec nova python diagnose.py   # самопроверка
+nano /opt/novahome/.env                       # ключи; после правки: docker compose restart nova
+tail -50 /var/log/novahome-update.log         # журнал автообновлений
 ```
 
-Резервная копия базы: `docker cp deploy-nova-1:/data/nova_dashboard.db ./backup.db`
+Резервная копия базы: `docker compose cp nova:/data/nova_dashboard.db ./backup.db`

@@ -1227,7 +1227,9 @@
     const renderUpd = (u) => {
       if (!$("upd-body")) return;
       const avail = u.remote && u.remote.version;
-      $("upd-body").innerHTML = !u.configured
+      $("upd-body").innerHTML = u.docker
+        ? `<div>Сейчас: <b>v${u.current}</b> · облачный сервер</div><div class="muted small" style="margin-top:4px">Новая версия ставится сама в течение 10 минут после выпуска; если она не запустится за 4 минуты, сервер вернёт предыдущую. Данные, .env и входы WhatsApp/Telegram не трогаются.</div>`
+        : !u.configured
         ? `<div class="muted">Самообновление выключено: в <code>.env</code> нет <span class="mono">GITHUB_TOKEN</span>. Как получить: github.com › Settings › Developer settings › Personal access tokens › Fine-grained tokens › Generate new token. Repository access: «Only select repositories» › <b>${esc(u.repo)}</b>. Permissions › Repository › <b>Contents: Read-only</b>. Срок — максимальный. Скопировать токен в <code>.env</code>: <span class="mono">GITHUB_TOKEN=…</span> и запустить <code>restart_all.bat</code>.</div>`
         : `<div>Сейчас: <b>v${u.current}</b>${avail ? ` · на GitHub: <b>v${u.remote.version}</b>${u.available ? ' <span class="tag green">есть обновление</span>' : ' <span class="tag">последняя</span>'}` : ""}${u.error ? ` · <span class="bad">${esc(u.error)}</span>` : ""}</div>
           <div class="muted small" style="margin-top:4px">${!u.auto ? "Автообновление выключено (UPDATE_AUTO=0)." : u.when === "night" ? `Ночью в ${esc(u.time)} сервер сам ставит новую версию и перезапускается, вам придёт сообщение в Telegram.` : "Новая версия ставится сама в течение 10 минут после выпуска; сервер перезапускается примерно на минуту, вам придёт сообщение в Telegram. Если новая версия не запустится, через 4 минуты автоматически вернётся предыдущая."}${u.skip_version ? ` <span class="bad">v${u.skip_version} не запустилась и была откатана.</span>` : ""} Данные, .env и сессия WhatsApp не трогаются; перед заменой файлов сохраняется копия старой версии.${u.windows ? "" : " Перезапуск после обновления — вручную."}</div>
@@ -2199,7 +2201,7 @@
     const wcState = !wc.configured ? st("n", "не подключён") : wc.ok ? st("g", `работает · ${wc.chats || 0} чатов`) : st("r", "ошибка");
     const aiOn = ai && ai.enabled, aiM = (ai && ai.month) || {};
     const tgState = !tg ? st("n", "—") : !tg.configured ? st("n", "бот не настроен") : tg.bot_error ? st("r", "бот не отвечает") : tg.linked ? st("g", `привязан · @${esc(tg.bot || "")}`) : st("o", "вы не привязаны");
-    const updState = !upd ? "" : !upd.configured ? st("o", "нет GITHUB_TOKEN") : upd.last && upd.last.ok === false ? st("o", `v${esc(upd.current)} · последняя попытка не удалась`) : st("g", `v${esc(upd.current)} · ${upd.auto ? "ставятся сами" : "вручную"}`);
+    const updState = !upd ? "" : upd.docker ? st("g", `v${esc(upd.current)} · облачный сервер, ставятся сами`) : !upd.configured ? st("o", "нет GITHUB_TOKEN") : upd.last && upd.last.ok === false ? st("o", `v${esc(upd.current)} · последняя попытка не удалась`) : st("g", `v${esc(upd.current)} · ${upd.auto ? "ставятся сами" : "вручную"}`);
     const upState = !up ? "" : up.month && up.month.count ? st(up.month.availability < 99 ? "o" : "g", `${comma(up.month.availability)}% · ${up.month.count} перерыв(а)`) : st("g", `без перерывов · ${esc(up.uptime || "")}`);
     $("main").innerHTML = `<div class="page-head"><h1>Подключения</h1>${admin ? `<a class="btn" href="#integrations">Все настройки</a>` : ""}</div>
       <div class="page-sub">Откуда CRM берёт данные и куда отправляет. Зелёное — работает, оранжевое — нужно действие, красное — сломалось, серое — не подключено. Ключи и журналы — в «Подробнее».</div>

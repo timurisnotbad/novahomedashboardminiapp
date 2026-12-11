@@ -8,3 +8,8 @@ data/
 wa-bridge/node_modules/
 wa-bridge/auth/
 env.add
+nova-transfer.zip
+nova-transfer.zip.*
+deploy/.env
+deploy/.branch
+deploy/.update-skip

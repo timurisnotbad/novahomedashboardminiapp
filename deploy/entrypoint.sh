@@ -10,9 +10,8 @@ rm -rf /app/data && ln -s /data /app/data
 cd /app
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 &
 SERVER=$!
-if [ -n "$BOT_TOKEN" ]; then
+if python -c "import sys; from backend import config; sys.exit(0 if config.BOT_TOKEN else 1)" 2>/dev/null; then
   python bot.py &
-  BOT=$!
 fi
 if [ "${WA_BRIDGE:-1}" = "1" ]; then
   (cd wa-bridge && node bridge.mjs) &

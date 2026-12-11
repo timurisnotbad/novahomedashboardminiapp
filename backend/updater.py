@@ -43,6 +43,8 @@ AUTO = os.environ.get("UPDATE_AUTO", "1").strip() not in ("0", "false", "no", ""
 UPDATE_TIME = os.environ.get("UPDATE_TIME", "04:40").strip()
 # «now» (default): a new version is installed within ~10 minutes of its release; «night»: only in the night window
 UPDATE_WHEN = os.environ.get("UPDATE_WHEN", "now").strip().lower()
+# the cloud server (Docker): the host's deploy/autoupdate.sh installs releases, never the app itself
+DOCKER = os.environ.get("NOVA_DOCKER", "").strip() == "1"
 HEALTH_URL = os.environ.get("UPDATE_HEALTH_URL", "http://127.0.0.1:8000/api/health").strip()
 GUARD_SECONDS = 240     # the new version must answer /api/health within this time, else it is rolled back
 API = "https://api.github.com"
@@ -251,7 +253,7 @@ def status(check: bool = False) -> dict:
     st = _state()
     out = {"configured": configured(), "repo": REPO, "branch": BRANCH, "auto": AUTO, "time": UPDATE_TIME, "when": UPDATE_WHEN, "current": current_version(),
            "skip_version": st.get("skip_version"),
-           "windows": os.name == "nt", "last": st.get("last"), "log": (st.get("log") or [])[-12:],
+           "windows": os.name == "nt", "docker": DOCKER, "last": st.get("last"), "log": (st.get("log") or [])[-12:],
            "backups": [p.name for p in sorted(UPD_DIR.glob("backup-v*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)] if UPD_DIR.exists() else []}
     if check and configured():
         try:
@@ -265,6 +267,8 @@ def status(check: bool = False) -> dict:
 
 def apply(force: bool = False, do_restart: bool = True, who: str = "") -> dict:
     """Download the branch, back up the current code, install, update libraries, restart. One at a time."""
+    if DOCKER:
+        raise RuntimeError("На облачном сервере новая версия ставится сама в течение 10 минут после выпуска")
     if not _lock.acquire(blocking=False):
         raise RuntimeError("Обновление уже идёт")
     try:
@@ -375,7 +379,7 @@ def on_start() -> None:
 def nightly() -> None:
     """Scheduler (every 10 min). UPDATE_WHEN=now: install a newer version as soon as it is released.
     UPDATE_WHEN=night: only once a day, in the 3-hour window from UPDATE_TIME."""
-    if not (AUTO and configured()):
+    if DOCKER or not (AUTO and configured()):
         return
     now = datetime.now()
     if UPDATE_WHEN != "night":
