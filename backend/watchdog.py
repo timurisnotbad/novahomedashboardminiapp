@@ -54,7 +54,7 @@ def check_bot(now: datetime | None = None) -> str | None:
     if ts is None:
         return None  # the bot never ran on this version yet — nothing to compare
     age_min = (now - ts).total_seconds() / 60
-    owners = config.OWNER_TELEGRAM_IDS or None
+    owners = None  # alerts.broadcast sends «system» notices to the owners in private
     if age_min >= config.BOT_DOWN_AFTER_MIN:
         if not _state["alerted"]:
             _state["alerted"] = True

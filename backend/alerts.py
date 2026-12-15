@@ -59,11 +59,18 @@ def targets(kind: str, uids=None) -> list[int]:
     return out
 
 
+def owner_private() -> list[int]:
+    """Owner ids that are private chats (a negative id is a group or channel)."""
+    return [i for i in dict.fromkeys(getattr(config, "OWNER_TELEGRAM_IDS", None) or []) if isinstance(i, int) and i > 0]
+
+
 def broadcast(kind: str, text: str, base=None, uids=None, topic: str | None = None) -> None:
     """The usual targets (base: the owner's chats by default) get it from the dashboard bot; the users who
     chose this kind get it from the CRM bot — one copy per person."""
     from . import notify
     personal = list(dict.fromkeys(targets(kind, uids)))
+    if base is None and kind == "system":
+        base = owner_private()  # server notices go to the owners in private, never to work groups
     base_list = [t for t in dict.fromkeys(list(base) if base is not None else list(config.notify_targets())) if t not in personal]
     if base_list:
         notify.send(text, targets=base_list, topic=topic)
