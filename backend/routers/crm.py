@@ -1865,6 +1865,34 @@ def staff_pay_del(payment_id: int, user: dict = Depends(admin_user)):  # noqa: B
     return {"success": True}
 
 
+# ---- prices for the website (v143): the chessboard's nightly prices, public feed + widget ----------
+@router.get("/site")
+def site_get(user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import site_prices
+    return site_prices.admin_state()
+
+
+class SiteIn(BaseModel):
+    on: bool = False
+    markup: float = 0
+    book_url: str = ""
+    units: dict = {}
+
+
+@router.post("/site")
+def site_save(body: SiteIn, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import site_prices
+    site_prices.save(body.on, body.markup, body.book_url, body.units)
+    return site_prices.admin_state()
+
+
+@router.get("/site/feed")
+def site_feed(start: str = "", days: int = 60, apartment: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    """The same feed the website gets, also while it is switched off (preview in the settings window)."""
+    from .. import site_prices
+    return site_prices.feed(start, days, apartment, preview=True)
+
+
 # ---- weekly AI review of the chats (v141) ----------------------------------------------
 @router.get("/reviews")
 def reviews(user: dict = Depends(admin_user)):  # noqa: B008

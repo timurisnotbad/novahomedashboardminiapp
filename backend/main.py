@@ -15,6 +15,7 @@ from .routers import (bookings, cleaning, control, dashboard, finance, occupancy
 from .routers import crm as crm_router
 from .routers import inbox as inbox_router
 from .routers import cash as cash_router
+from .routers import site as site_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logsetup.setup("server")  # everything also goes to logs/server.log
@@ -128,6 +129,7 @@ app.include_router(inbox_router.router, prefix=config.API_PREFIX)
 app.include_router(inbox_router.public, prefix=config.API_PREFIX)
 # Nova Home CRM (/crm/): cookie session, its own guards inside the router
 app.include_router(crm_router.router, prefix=config.API_PREFIX)
+app.include_router(site_router.router, prefix=config.API_PREFIX)  # public price feed for the website widget
 # «Оплаты»: same access as the chats page (cookie / personal key / Telegram signature)
 app.include_router(cash_router.router, prefix=config.API_PREFIX)
 

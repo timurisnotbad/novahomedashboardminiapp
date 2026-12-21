@@ -2364,6 +2364,58 @@
   // ---- «Подключения»: one card per service, green works / orange needs action / grey off.
   // The technical pages (keys, QR, logs) stay behind «Подробнее» (Каналы / Интеграции).
   // ---- v127: Instagram + Facebook wizard: one Page token serves both, no .env, no restart ----------
+  // ---- «Цены на сайт» (v143): prices from the chessboard on the website through one embeddable script ----
+  function widgetScript() {
+    if (window.NovaPrices) return Promise.resolve();
+    return new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = `/widget/prices.js?v=${window.NH_VERSION || ""}`; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc); });
+  }
+  async function siteWizard() {
+    let d;
+    try { d = await get("/site"); } catch (e) { return toast(e.message); }
+    const r = d.rates || {};
+    const shown = d.apartments.filter((a) => a.show).length;
+    const code = `<div data-nova-prices data-lang="ru"></div>\n<script src="${location.origin}/widget/prices.js" async></script>`;
+    modal(`<h3>Цены на сайт</h3>
+      <p class="muted small" style="margin:4px 0 12px">Сайт показывает цены за ночь из Шахматки (RealtyCalendar) и какие ночи свободны. Цены меняете в Шахматке — на сайте они обновятся в течение часа. Гость выбирает даты, видит сумму и нажимает «Забронировать».</p>
+      <div class="sw-rates ${r.rows ? "ok" : "warn"}"><span>${r.rows ? `Цены из Шахматки: ${r.apartments} кв. до ${esc(dShort(r.to))} · обновлены ${r.synced ? esc(dtShort(r.synced)) : "—"}` : "Цены из Шахматки ещё не загружены — сайт ничего не покажет"}</span><button class="btn sm" id="sw-sync">Обновить цены</button></div>
+      <label class="sw-on"><input type="checkbox" id="sw-on" ${d.on ? "checked" : ""}/> <b>Показывать цены на сайте</b></label>
+      <div class="sw-2">
+        <div><label class="lbl" for="sw-mk">Наценка или скидка для сайта, %</label><input class="field" id="sw-mk" type="number" inputmode="decimal" step="1" min="-50" max="100" value="${d.markup || 0}"><div class="muted small">0 — как в Шахматке, −10 — на 10% дешевле</div></div>
+        <div><label class="lbl" for="sw-book">Куда ведёт «Забронировать»</label><input class="field" id="sw-book" inputmode="url" placeholder="https://wa.me/998901234567" value="${esc(d.book_url || "")}"><div class="muted small">Ссылка WhatsApp получит готовый текст: квартира, даты, сумма</div></div>
+      </div>
+      <details class="sw-apts"><summary>Квартиры на сайте — ${shown} из ${d.apartments.length}</summary>
+        <div class="muted small" style="margin:6px 0">Снимите галочку, чтобы спрятать квартиру. Название — как её показать гостю (по желанию).</div>
+        ${d.apartments.map((a, i) => `<div class="sw-apt"><label><input type="checkbox" data-show="${i}" ${a.show ? "checked" : ""}/> ${esc(a.name)}</label><input class="field" data-title="${i}" placeholder="Название на сайте" value="${esc(a.title || "")}"></div>`).join("")}
+      </details>
+      <div class="sw-h">Код для сайта</div>
+      <div class="muted small">Вставьте в страницу сайта блоком «HTML» / «Код». Для страницы одной квартиры добавьте <code>data-apartment="A-207"</code>, для английской версии — <code>data-lang="en"</code>, узбекской — <code>data-lang="uz"</code>.</div>
+      <pre class="sw-code" id="sw-code">${esc(code)}</pre>
+      <button class="btn sm" id="sw-copy">Скопировать код</button>
+      <div class="sw-h">Как это выглядит${d.on ? "" : " <span class=\"muted small\">(на сайте пока выключено)</span>"}</div>
+      <div class="sw-prev"><div id="sw-prev" data-nova-prices data-lang="ru" data-src="${API}/site/feed?days=180"></div></div>
+      <div class="row-actions"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="sw-save">Сохранить</button></div>`, true);
+    widgetScript().then(() => { const el = $("sw-prev"); if (el) window.NovaPrices.mount(el); }).catch(() => {});
+    $("modal-card").onclick = async (e) => {
+      if (e.target.closest("[data-close]")) { closeModal(); if (location.hash.startsWith("#connections")) navigate(); return; }
+      if (e.target.closest("#sw-copy")) {
+        try { await navigator.clipboard.writeText(code); toast("Код скопирован"); } catch (err) { const rg = document.createRange(); rg.selectNodeContents($("sw-code")); getSelection().removeAllRanges(); getSelection().addRange(rg); toast("Выделено — скопируйте"); }
+        return;
+      }
+      const sy = e.target.closest("#sw-sync");
+      if (sy) return busy(sy, async () => { const x = await post("/rc/rates/sync"); toast(x.ok ? `Цены обновлены: ${x.rows}` : (x.error || "Цены не загрузились")); siteWizard(); });
+      const sv = e.target.closest("#sw-save");
+      if (sv) {
+        const units = {};
+        d.apartments.forEach((a, i) => { units[a.name] = { show: $("modal-card").querySelector(`[data-show="${i}"]`).checked, title: $("modal-card").querySelector(`[data-title="${i}"]`).value.trim() }; });
+        return busy(sv, async () => {
+          await post("/site", { on: $("sw-on").checked, markup: parseFloat(($("sw-mk").value || "0").replace(",", ".")) || 0, book_url: $("sw-book").value.trim(), units });
+          toast($("sw-on").checked ? "Сохранено — цены на сайте включены" : "Сохранено — на сайте выключено");
+          siteWizard();
+        });
+      }
+    };
+  }
+
   async function metaWizard() {
     let d;
     try { d = await get("/meta/setup"); } catch (e) { return toast(e.message); }
@@ -2422,6 +2474,7 @@
     const [ch, it, upd, up, tg, ai] = await Promise.all([get("/channels").catch(() => ({})), get("/integrations").catch(() => ({})),
       admin ? get("/update").catch(() => null) : null, admin ? get("/uptime").catch(() => null) : null,
       get("/me/telegram").catch(() => null), get("/ai/stats").catch(() => null)]);
+    const site = admin ? await get("/site").catch(() => null) : null;
     if (stale(seq)) return;
     const st = (cls, text) => `<span class="dotl ${cls}">${text}</span>`;
     const card = (lg, bg, name, sub, p, state, btn) => `<div class="ig"><div class="h"><div class="lg" style="background:${bg}">${lg}</div><div><b>${name}</b><small>${sub}</small></div></div><p>${p}</p><div class="st">${state}${btn || ""}</div></div>`;
@@ -2449,6 +2502,7 @@
       <div class="igrid">
         ${card("RC", "#F2C230", "RealtyCalendar", "брони и шахматка", `${(rc.bookings || 0).toLocaleString("ru-RU")} броней, ${rc.apartments || 0} квартир. Обновляется каждые ${rc.interval_min || 15} мин.`, rcState, admin ? `<button class="btn sm" id="cn-sync">Обновить</button>` : "")}
         ${card("G", "#1E9E63", "Google-таблица оплат", "лист «Операции»", "Оплаты из CRM и бота пишутся строками в таблицу. Ошибки повторяются каждые 10 минут.", cashState, more("#cash", "Оплаты"))}
+        ${site ? card("⌂", "#0E8F6B", "Цены на сайт", "из шахматки", "Сайт показывает цены за ночь и свободные даты, гость сразу видит сумму. Цены меняете в Шахматке.", site.on ? (rates.rows ? st("g", `включено · ${site.apartments.filter((a) => a.show).length} кв.`) : st("o", "включено, но цены не загружены")) : st("n", "выключено"), `<button class="btn sm" id="cn-site">${site.on ? "Настроить" : "Включить"}</button>`) : ""}
         ${card("$", "#5B47E0", "Цены для ИИ", "тарифы из шахматки", rates.rows ? `ИИ называет стоимость по ценам календаря. Обновлено ${rates.synced ? esc(dtShort(rates.synced)) : "—"}.` : "Без цен ИИ не сможет называть стоимость.", ratesState, admin ? more("#integrations/ai", "Настроить") : "")}
       </div>
       <div class="gh2">Сообщения гостей</div>
@@ -2471,6 +2525,7 @@
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
     on("cn-sync", (e) => busy(e.currentTarget, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }));
     on("cn-tg", () => telegramLink());
+    on("cn-site", () => siteWizard());
     $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
   };
 
