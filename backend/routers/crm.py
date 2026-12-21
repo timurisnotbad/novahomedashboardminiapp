@@ -1865,6 +1865,40 @@ def staff_pay_del(payment_id: int, user: dict = Depends(admin_user)):  # noqa: B
     return {"success": True}
 
 
+# ---- weekly AI review of the chats (v141) ----------------------------------------------
+@router.get("/reviews")
+def reviews(user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import chat_review
+    return chat_review.latest()
+
+
+@router.get("/reviews/{review_id}")
+def review_one(review_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import chat_review
+    r = chat_review.get(review_id)
+    if not r:
+        raise HTTPException(404, "Разбор не найден")
+    return r
+
+
+@router.post("/reviews/run")
+def review_run(user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import ai, chat_review
+    if not ai.api_key():
+        raise HTTPException(400, "Нет ключа ИИ: Подключения → ИИ-ассистент")
+    return chat_review.start_background()
+
+
+class ReviewAutoIn(BaseModel):
+    on: bool
+
+
+@router.post("/reviews/auto")
+def review_auto(body: ReviewAutoIn, user: dict = Depends(admin_user)):  # noqa: B008
+    crm.set_setting("chat_review_auto", "1" if body.on else "0")
+    return {"success": True, "auto": body.on}
+
+
 @router.get("/staff/supplies")
 def staff_supplies(user: dict = Depends(admin_user)):  # noqa: B008
     from . import control

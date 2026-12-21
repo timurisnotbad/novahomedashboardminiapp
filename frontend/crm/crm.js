@@ -1832,8 +1832,9 @@
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
     tab = admin ? (tab || "stats") : "debts";
-    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
+    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Разбор переписок</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
     if (tab === "managers") return managersTab(tabs);
+    if (tab === "review") return reviewTab(tabs);
     if (tab === "staff") return staffTab(tabs);
     if (tab === "debts") return debtsTab(tabs);
     return statsTab(tabs);
@@ -2021,6 +2022,64 @@
       ${systems.length ? `<div class="card" style="margin-top:16px"><div class="card__title">Автоматика</div><div class="table-wrap"><table class="table an-table"><thead><tr><th>Кто</th><th>Ответов</th><th>Чатов</th><th>Первых ответов</th><th>Медиана</th></tr></thead><tbody>${systems.map((m) => `<tr><td>${esc(m.label)}</td><td>${m.replies}</td><td>${m.chats}</td><td>${m.n}</td><td>${mins(m.median)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       <div class="card" style="margin-top:16px"><div class="card__title">Обращения гостей</div><div class="small">За период гости начинали разговор <b>${t.bursts}</b> раз; получили ответ <b>${t.answered}</b> (${t.answered_pct}%). Из ответов: за 5 минут — ${t.within5}%, за 15 минут — ${t.within15}%, за час — ${t.within60}%, дольше часа — ${t.over60}.</div></div>`;
     $("an-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
+  }
+
+  // ---- weekly AI review of the chats (v141): politeness, speed, sales, quotes with better wording ----
+  async function reviewTab(tabs) {
+    const seq = S.navSeq;
+    const st = S.cache.rv || { id: 0 };
+    S.cache.rv = st;
+    const L = await get("/reviews");
+    if (stale(seq)) return;
+    const r = st.id ? await get(`/reviews/${st.id}`) : L.review;
+    if (stale(seq)) return;
+    const rep = (r && r.report) || null, map = (r && r.chat_map) || {}, loc = (r && r.stats) || {};
+    const chatLink = (lbl) => map[lbl] ? `<a href="#messages/${map[lbl]}">${esc(lbl)}</a>` : esc(lbl || "");
+    const sc = (v) => v == null ? "" : v >= 8 ? "ok" : v >= 6 ? "warn" : "bad";
+    const per = (x) => `${dShort(x.period_from)} – ${dShort(x.period_to)}`;
+    const hist = (L.history || []).filter((h) => h.status === "ok");
+    const running = L.running;
+    const head = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}
+      <div class="pl-bar"><div class="rv-tools">${hist.length > 1 ? `<select class="field" id="rv-pick">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}${h.auto ? "" : " · вручную"}</option>`).join("")}</select>` : ""}
+        <label class="small rv-auto"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> каждый понедельник</label></div>
+        <button class="btn primary" id="rv-run" ${running ? "disabled" : ""}>${running ? "ИИ читает переписки…" : "Разобрать сейчас"}</button></div>`;
+    let body = running ? `<div class="card rv-wait"><b>ИИ читает переписки за последние 7 дней.</b> Обычно 1–3 минуты — страница обновится сама.</div>` : "";
+    if (L.last_error && !running) body += `<div class="card note bad" style="margin-bottom:16px">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>`;
+    if (!rep) {
+      body += `<div class="card"><div class="empty-s">Разборов ещё не было. Каждый понедельник утром ИИ читает переписки команды с гостями за неделю и пишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть и что им написать, советы каждому менеджеру и готовые фразы. Можно запустить сейчас кнопкой выше.</div></div>`;
+    } else {
+      const s = rep.scores || {};
+      const tile = (k, t) => `<div class="sk"><small>${t}</small><b class="${sc(s[k])}">${s[k] != null ? s[k] + " / 10" : "—"}</b></div>`;
+      const mloc = Object.fromEntries((loc.managers || []).map((m) => [m.name, m]));
+      const fmtMin = (v) => v < 60 ? v + " мин" : (v / 60).toFixed(1).replace(".", ",") + " ч";
+      body += `<div class="note pl-note">Неделя ${esc(per(r))} · разобрано ${plural(r.chats || 0, "чат", "чата", "чатов")}${loc.guests != null ? ` из ${loc.guests}, без ответа команды — ${loc.unanswered}` : ""} · ${esc(dtShort(r.created_at))}${r.cost ? ` · $${Number(r.cost).toFixed(2)}` : ""}</div>
+        <div class="st-kpis">${tile("politeness", "Вежливость")}${tile("speed", "Скорость")}${tile("sales", "Продажи")}${tile("clarity", "Ясность")}</div>
+        <div class="card"><div class="ch"><h3>Главное за неделю</h3></div><p class="rv-sum">${esc(rep.summary || "")}</p>
+          ${(rep.strengths || []).length ? `<div class="rv-sub">Что получается</div><ul class="rv-list ok">${rep.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>
+        ${(rep.recommendations || []).length ? `<div class="card"><div class="ch"><h3>Что делать на этой неделе</h3></div><ol class="rv-recs">${rep.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : ""}
+        ${(rep.problems || []).length ? `<div class="card"><div class="ch"><h3>Ошибки с примерами</h3><span class="muted small">цитата → как лучше</span></div>${rep.problems.map((p) => `<div class="rv-pr">
+            <div class="rv-pt"><b>${esc(p.title)}</b><span class="muted small">${chatLink(p.chat)}</span></div>
+            <div class="rv-q">«${esc(p.quote)}»</div><div class="rv-b"><span>Лучше:</span> ${esc(p.better)}</div><div class="muted small">${esc(p.why)}</div></div>`).join("")}</div>` : ""}
+        ${(rep.lost || []).length ? `<div class="card"><div class="ch"><h3>Гости, которых можно вернуть</h3></div>${rep.lost.map((x) => `<div class="pl-r rv-lost"><span class="pl-apt">${chatLink(x.chat)}</span><span class="pl-who" style="white-space:normal">${esc(x.what)}<div class="ok small">→ ${esc(x.do)}</div></span></div>`).join("")}</div>` : ""}
+        ${(rep.managers || []).length ? `<div class="card"><div class="ch"><h3>Менеджеры</h3></div><div class="pl-people">${rep.managers.map((m) => { const l = mloc[m.name]; return `<div class="pl-p">
+            <div class="pl-pt"><b>${esc(m.name)}</b>${l ? `<span class="muted small">${l.messages} сообщ. · ${plural(l.chats, "чат", "чата", "чатов")}</span>` : ""}</div>
+            <div class="pl-kv"><span>Вежливость</span><b class="${sc(m.politeness)}">${m.politeness}/10</b></div>
+            <div class="pl-kv"><span>Продажи</span><b class="${sc(m.sales)}">${m.sales}/10</b></div>
+            ${l && l.reply_med != null ? `<div class="pl-kv"><span>Обычно отвечает за</span><b>${fmtMin(l.reply_med)}</b></div>` : ""}
+            <div class="small"><span class="ok">✓</span> ${esc(m.good)}</div><div class="small"><span class="warn">→</span> ${esc(m.tip)}</div></div>`; }).join("")}</div></div>` : ""}
+        ${(rep.phrases || []).length ? `<div class="card"><div class="ch"><h3>Готовые фразы</h3><span class="muted small">нажмите, чтобы скопировать</span></div>${rep.phrases.map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}</div>` : ""}`;
+    }
+    $("main").innerHTML = `${head}<div class="pl-wrap rv">${body}</div>`;
+    const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
+    $("rv-run").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }));
+    $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });
+    const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });
+    onMain((e) => {
+      const c = e.target.closest("[data-copy]"); if (!c) return;
+      const t = c.dataset.copy;
+      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))).then(() => toast("Скопировано"), () => toast(t));
+    });
+    if (running) setTimeout(() => { if (!stale(seq) && location.hash === "#analytics/review") navigate(); }, 5000);
   }
 
   // ---- «Уборки и приходы» (v125): what the Telegram dashboard showed in «Контроль» —

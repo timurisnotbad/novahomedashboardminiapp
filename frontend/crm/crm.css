@@ -1052,3 +1052,20 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
   .ld .table.ld-pp th { white-space:nowrap; font-size:12px; }
   .ld .table.ld-pp td:first-child { word-break:normal; overflow-wrap:anywhere; }
 }
+
+/* v141 weekly AI review of the chats */
+.rv-tools { display:flex; gap:12px; align-items:center; flex-wrap:wrap; } .rv-tools select { width:auto; min-width:0; }
+.rv-auto { display:flex; gap:6px; align-items:center; color:var(--label-2); }
+.rv-wait { background:var(--acc-soft); color:var(--acc); margin-bottom:16px; }
+.rv .card + .card, .rv .st-kpis + .card { margin-top:16px; }
+.rv-sum { font-size:14.5px; line-height:1.55; margin:0; }
+.rv-sub { font-size:12.5px; font-weight:700; color:var(--label-2); margin:12px 0 4px; }
+.rv-list, .rv-recs { margin:0; padding-left:20px; display:flex; flex-direction:column; gap:6px; font-size:14px; line-height:1.45; }
+.rv-list.ok li::marker { color:var(--green); } .rv-recs li { padding-left:4px; } .rv-recs li::marker { font-weight:700; color:var(--acc); }
+.rv-pr { padding:12px 0; border-bottom:1px solid var(--sep); display:flex; flex-direction:column; gap:6px; } .rv-pr:last-child { border-bottom:0; }
+.rv-pt { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+.rv-q { background:var(--red-soft); border-radius:10px; padding:8px 12px; font-size:13.5px; }
+.rv-b { background:var(--green-soft); border-radius:10px; padding:8px 12px; font-size:13.5px; } .rv-b span { font-weight:700; color:var(--green); }
+.rv-lost .pl-apt { min-width:62px; }
+.rv-ph { display:block; width:100%; text-align:left; border:1px solid var(--sep); border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.4; background:var(--card); color:var(--label); }
+.rv-ph + .rv-ph { margin-top:8px; } .rv-ph small { display:block; color:var(--label-3); font-size:11.5px; margin-bottom:2px; } .rv-ph:hover { border-color:var(--acc); }

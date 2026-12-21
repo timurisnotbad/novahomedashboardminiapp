@@ -144,6 +144,15 @@ def _housekeeping():
     logger.info("Housekeeping done")
 
 
+def _chat_review():
+    """Weekly AI review of the chats (v141): checked every morning, runs on Mondays (chat_review.due)."""
+    try:
+        from . import chat_review
+        chat_review.weekly()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("chat review failed: %s", exc)
+
+
 def _db_backup():
     """Nightly copy of the database into data/backups (v138); also right after a start when today's is missing."""
     try:
@@ -241,6 +250,7 @@ def start() -> None:
     _scheduler.add_job(_housekeeping, "cron", hour=4, minute=17, id="housekeeping", max_instances=1, coalesce=True)
     _scheduler.add_job(_db_backup, "cron", hour=3, minute=41, id="db_backup", max_instances=1, coalesce=True)
     _scheduler.add_job(_db_backup, "date", run_date=datetime.now() + timedelta(minutes=3), id="db_backup_start")
+    _scheduler.add_job(_chat_review, "cron", hour=9, minute=47, id="chat_review", max_instances=1, coalesce=True)
     _scheduler.add_job(_ai_followups, "interval", minutes=10, id="ai_followups", max_instances=1, coalesce=True)
     _scheduler.add_job(_cash_retry, "interval", minutes=10, id="cash_retry", max_instances=1, coalesce=True)
     _scheduler.add_job(_self_update, "interval", minutes=10, id="self_update", max_instances=1, coalesce=True)
