@@ -68,7 +68,7 @@ assert d5["due"] == 2, "the old copy of the B-905 stay must not add a checkout"
 assert [x["apartment"] for x in d5["done"]] == ["A-207"] and [x["apartment"] for x in d5["late"]] == ["B-905"] and not d5["missed"], d5
 assert [x["apartment"] for x in days["2026-12-06"]["extra"]] == ["B-110"]
 assert [x["apartment"] for x in days["2026-12-07"]["waiting"]] == ["A-066"] and not days["2026-12-07"]["missed"]
-assert r["totals"] == {"due": 6, "done": 3, "late": 1, "missed": 1, "waiting": 1, "extra": 2, "missed_days": 1}, r["totals"]
+assert r["totals"] == {"due": 6, "done": 3, "late": 1, "missed": 1, "waiting": 1, "extra": 2, "missed_days": 1, "unnumbered": 0}, r["totals"]
 
 a = control.attendance_stats("2026-12")
 loc = {x["staff"]: x for x in a["log"] if x["time"]}

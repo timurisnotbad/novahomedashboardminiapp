@@ -759,7 +759,7 @@ async def staff_del_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # duration is recorded. Someone else's "103" can't close it — no mix-ups.
 _REPORT_TTL = 15 * 60  # seconds to pair media with a number
 # uid -> [(kind, file_id, ts), ...] — several кружки may precede one number
-_pending_media: dict[int, list[tuple[str, str, float]]] = {}
+_pending_media: dict[int, list[tuple]] = {}  # (kind, file_id, ts, cleaning_reports id)
 _pending_apt: dict[int, tuple[str, str, float]] = {}     # uid -> (apartment, phase, ts)
 _last_media: dict[int, tuple[str, str, float]] = {}      # uid -> last media used in a report
 _album_apt: dict[str, str] = {}                          # media_group_id -> apartment
@@ -768,6 +768,11 @@ _LAST_MEDIA_TTL = 5 * 60  # a «103» right after a кружок closes the sess
 # «103» twice from the same cleaner, at least this many minutes apart = start and finish of one cleaning
 # (a second video a few minutes after the finish is just an extra video)
 RETIME_MIN_GAP = 15
+# v140: cleanings were lost — a кружок without a number got ✅ and nothing was recorded unless the number came
+# within 15 minutes (and every restart forgot the waiting кружки). Now each one is kept in cleaning_reports:
+_LATE_NUMBER_H = 3          # a short «103» up to 3 h later still attaches the waiting кружки (dated by the кружок)
+_NUMBER_REMIND_MIN = 10     # one reply «какая квартира?» if the number has not come after 10 minutes
+_NUMBER_FIRST_TTL = 10 * 60  # «103» written in the group just BEFORE the кружок
 
 _CYR2LAT = str.maketrans({"А": "A", "В": "B", "Б": "B", "С": "C", "Е": "E"})
 
@@ -1083,9 +1088,10 @@ def _session_step(apt: str, phase: str, uid: int, who: str, now: datetime.dateti
     }
 
 
-async def _process_report(context, msg, user, apt: str, phase: str, media: list) -> None:
-    """`media` — one or more (kind, file_id) the person sent for this report."""
-    now = datetime.datetime.now()
+async def _process_report(context, msg, user, apt: str, phase: str, media: list, at=None) -> None:
+    """`media` — one or more (kind, file_id) the person sent for this report; `at` — when the кружок was sent
+    (a number that came much later must not move the cleaning to the time of the number)."""
+    now = at or datetime.datetime.now()
     if media:
         if len(_last_media) > 200:
             _last_media.clear()
@@ -1289,7 +1295,7 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     phase = _report_phase(caption)
     if not apt:
         pend = _pending_apt.get(uid)
-        if pend and now_ts - pend[2] < _REPORT_TTL:
+        if pend and now_ts - pend[2] < (_REPORT_TTL if pend[1] == "start" else _NUMBER_FIRST_TTL):
             apt, phase = pend[0], pend[1]
             # «до 103» stays valid for further кружки (hall, kitchen…) until the
             # TTL; a «после» number is consumed by its first media
@@ -1311,9 +1317,23 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # does not allow reactions at all.
     if len(_pending_media) > 200:
         _pending_media.clear()
+    try:
+        rid = await asyncio.to_thread(
+            database.log_cleaning_report, datetime.datetime.now().isoformat(timespec="seconds"), None, uid,
+            _display_name(user), None, 1, "ждёт номер квартиры", kind, file_id, msg.chat_id, msg.message_id, 0)
+    except Exception:  # noqa: BLE001
+        logger.exception("log unnumbered report failed")
+        rid = None
     lst = [m for m in _pending_media.get(uid, []) if now_ts - m[2] < _REPORT_TTL]
-    lst.append((kind, file_id, now_ts))
+    first = not lst
+    lst.append((kind, file_id, now_ts, rid))
     _pending_media[uid] = lst[-10:]
+    if first and getattr(context, "job_queue", None) and not mgid:
+        try:
+            context.job_queue.run_once(_remind_number, _NUMBER_REMIND_MIN * 60,
+                                       data={"uid": uid, "ts": now_ts, "chat": msg.chat_id, "msg": msg.message_id})
+        except Exception:  # noqa: BLE001
+            logger.exception("schedule number reminder failed")
     if await _react_waiting(context, msg):
         return
     if mgid:
@@ -1354,6 +1374,37 @@ async def _react_waiting(context, msg) -> bool:
     return False
 
 
+async def _remind_number(context) -> None:
+    """The кружок still has no apartment number 10 minutes later: ask once, in reply to it."""
+    d = context.job.data or {}
+    waiting = [m for m in _pending_media.get(d.get("uid"), []) if m[2] >= d.get("ts", 0)]
+    if not waiting:
+        return
+    try:
+        await context.bot.send_message(
+            chat_id=d["chat"], reply_to_message_id=d["msg"], disable_notification=True,
+            text="Какая это квартира? Напишите номер, например «103» (или «до 103», если это до уборки). "
+                 "Без номера уборка не засчитается.")
+    except Exception:  # noqa: BLE001
+        logger.info("number reminder not sent", exc_info=True)
+
+
+def _short_number_text(text: str) -> bool:
+    """«103», «Б-103», «103 готово», «убрала 103» — a report, not a conversation about the apartment."""
+    return len(re.findall(r"[A-Za-zА-Яа-яЁё0-9-]+", text or "")) <= 3
+
+
+def _late_media(uid: int) -> list[dict]:
+    """Кружки of this person still waiting for a number in the database (older than the in-memory window,
+    or forgotten by a restart)."""
+    since = (datetime.datetime.now() - datetime.timedelta(hours=_LATE_NUMBER_H)).isoformat(timespec="seconds")
+    try:
+        return database.unnumbered_reports(since, staff_id=uid)
+    except Exception:  # noqa: BLE001
+        logger.exception("unnumbered_reports failed")
+        return []
+
+
 async def on_text_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Second half of a cleaning report: the apartment number.
 
@@ -1374,29 +1425,36 @@ async def on_text_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     pend_all = _pending_media.get(uid) or []
     pend = [m for m in pend_all if now_ts - m[2] < _REPORT_TTL]
     waiting = bool(pend)
-    expired = bool(pend_all) and not waiting  # asked for a number, answer came too late
 
     if not waiting and not private:
+        apt0 = _match_apartment(msg.text, allow_bare=True) if _short_number_text(msg.text) else None
+        # a number that came late (or after a restart): the кружки kept in the database get it,
+        # dated by the first кружок (v140; it used to be «⌛ пришлите ещё раз» or nothing at all)
+        late = await asyncio.to_thread(_late_media, uid) if apt0 else []
+        if apt0 and late:
+            _pending_media.pop(uid, None)
+            _register(user)
+            at = None
+            try:
+                at = datetime.datetime.fromisoformat(late[0]["at"][:19])
+            except (TypeError, ValueError):
+                pass
+            await asyncio.to_thread(database.resolve_reports, [r["id"] for r in late], apt0, f"номер «{msg.text[:40]}» пришёл позже")
+            await _process_report(context, msg, user, apt0, _report_phase(msg.text),
+                                  [(r["file_kind"], r["file_id"]) for r in late if r.get("file_id")], at=at)
+            return
         # «до 103» written BEFORE the кружок (v138): remember it quietly, the next кружок of this
-        # person within 15 minutes is the «до» report (it used to be dropped as group chatter)
-        if _report_phase(msg.text) == "start":
-            apt0 = _match_apartment(msg.text, allow_bare=True)
+        # person within 15 minutes is the «до» report (it used to be dropped as group chatter).
+        # A short «103» right before the кружок is the finish (v140; the кружок used to wait for a number forever).
+        if apt0 or _report_phase(msg.text) == "start":
+            apt0 = apt0 or _match_apartment(msg.text, allow_bare=True)
             if apt0:
                 if len(_pending_apt) > 200:
                     _pending_apt.clear()
-                _pending_apt[uid] = (apt0, "start", now_ts)
+                _pending_apt[uid] = (apt0, _report_phase(msg.text), now_ts)
                 _pending_media.pop(uid, None)
                 await _react_waiting(context, msg)
                 return
-        if expired and _match_apartment(msg.text, allow_bare=True):
-            _pending_media.pop(uid, None)
-            try:
-                await msg.reply_text(
-                    "⌛ Прошло больше 15 минут — кружок уже не привязать. "
-                    "Пришлите его ещё раз вместе с номером."
-                )
-            except Exception:  # noqa: BLE001
-                pass
         return  # ordinary group chatter — not our business
 
     apt = _match_apartment(msg.text, allow_bare=waiting or private)
@@ -1414,7 +1472,8 @@ async def on_text_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     phase = _report_phase(msg.text)
     if waiting:
         _pending_media.pop(uid, None)
-        await _process_report(context, msg, user, apt, phase, [(k, f) for k, f, _t in pend])
+        await asyncio.to_thread(database.resolve_reports, [m[3] for m in pend], apt, "номер пришёл")
+        await _process_report(context, msg, user, apt, phase, [(m[0], m[1]) for m in pend])
     elif private:
         # «до 103» → кружок → (short cleaning) → кружок → «103»: the second
         # кружок was attached to the open session as "доп. видео ДО", so the

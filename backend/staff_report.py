@@ -71,7 +71,8 @@ def cleaning_days(d0: str, d1: str) -> dict:
     days: dict[str, dict] = {}
 
     def day_of(ds):
-        return days.setdefault(ds, {"date": ds, "due": 0, "done": [], "late": [], "missed": [], "waiting": [], "extra": []})
+        return days.setdefault(ds, {"date": ds, "due": 0, "done": [], "late": [], "missed": [], "waiting": [], "extra": [],
+                                    "unnumbered": []})
 
     pend = []
     for b in sorted(outs, key=lambda x: (str(x["end_date"])[:10], x.get("apartment_name") or "")):
@@ -97,6 +98,14 @@ def cleaning_days(d0: str, d1: str) -> dict:
         if s["id"] in used or s.get("work_date") > d1:
             continue
         day_of(s["work_date"])["extra"].append(_srow(s.get("apartment") or "—", s, None))
+    # кружки that never got an apartment number (kept since v140): the owner says which apartment it was
+    try:
+        orphans = database.unnumbered_reports(d0, d1 + "T99")
+    except Exception:  # noqa: BLE001
+        orphans = []
+    for r in orphans:
+        day_of(str(r["at"])[:10])["unnumbered"].append(
+            {"id": r["id"], "staff": r.get("staff_name") or "", "time": _hm(r.get("at")), "apartment": ""})
     lst = sorted(days.values(), key=lambda x: x["date"], reverse=True)
     for dd in lst:
         for k in ("done", "late", "missed", "waiting", "extra"):
@@ -104,8 +113,39 @@ def cleaning_days(d0: str, d1: str) -> dict:
     tot = {"due": sum(d["due"] for d in lst), "done": sum(len(d["done"]) for d in lst),
            "late": sum(len(d["late"]) for d in lst), "missed": sum(len(d["missed"]) for d in lst),
            "waiting": sum(len(d["waiting"]) for d in lst), "extra": sum(len(d["extra"]) for d in lst),
-           "missed_days": sum(1 for d in lst if d["missed"])}
-    return {"from": d0, "to": d1, "totals": tot, "days": lst}
+           "missed_days": sum(1 for d in lst if d["missed"]),
+           "unnumbered": sum(len(d["unnumbered"]) for d in lst)}
+    try:
+        from . import services
+        apts = services.apartment_names()
+    except Exception:  # noqa: BLE001
+        apts = []
+    return {"from": d0, "to": d1, "totals": tot, "days": lst, "apartments": apts}
+
+
+def mark_cleaned(apartment: str, day: str, staff: str, time: str = "") -> int:
+    """The owner knows a cleaning was done though no report came: count it (no timing)."""
+    hm = time if len(time or "") == 5 and time[2] == ":" else "12:00"
+    sid = database.add_closed_session(apartment, None, staff or "Отмечено в CRM", day, f"{day}T{hm}:00")
+    database.set_cleaning_status(apartment, day, "done")
+    return sid
+
+
+def assign_report(report_id: int, apartment: str) -> int:
+    """A кружок without a number: the owner says which apartment it was → a cleaning at the time of the кружок."""
+    r = database.get_cleaning_report(report_id)
+    if not r or r.get("resolved") != 0:
+        raise ValueError("Этот кружок уже привязан или убран из списка")
+    at = str(r["at"])[:19]
+    day = at[:10]
+    same = [s for s in database.sessions_for_date(day) if s.get("apartment") == apartment]
+    if same:  # already counted that day (e.g. a later report with the number) — just attach the кружок
+        sid = same[0]["id"]
+    else:
+        sid = database.add_closed_session(apartment, r.get("staff_id"), r.get("staff_name") or "", day, at)
+        database.set_cleaning_status(apartment, day, "done")
+    database.resolve_reports([report_id], apartment, "квартиру указали в CRM")
+    return sid
 
 
 def _hm(v) -> str | None:
@@ -113,7 +153,7 @@ def _hm(v) -> str | None:
 
 
 def _srow(apt: str, s: dict, b: dict | None) -> dict:
-    return {"apartment": apt, "staff": s.get("staff_name") or "", "date": s.get("work_date"),
+    return {"id": s.get("id"), "apartment": apt, "staff": s.get("staff_name") or "", "date": s.get("work_date"),
             "end": _hm(s.get("finished_at")), "start": _hm(s.get("started_at")),
             "guest": (b or {}).get("client_name") or ""}
 

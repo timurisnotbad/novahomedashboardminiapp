@@ -315,6 +315,10 @@ def init_db() -> None:
                 raise
 
         _add_column("tasks", "deadline_time", "TEXT")
+        # v140: a кружок without a number is kept (file, message) until the number comes or the CRM assigns it
+        for col, decl in (("file_kind", "TEXT"), ("file_id", "TEXT"), ("chat_id", "INTEGER"), ("msg_id", "INTEGER"),
+                          ("resolved", "INTEGER DEFAULT 1")):
+            _add_column("cleaning_reports", col, decl)
         _add_column("bookings", "client_email", "TEXT")
         _add_column("bookings", "client_phone2", "TEXT")
         # when *we* first saw the booking (the calendar's created_at is not
@@ -864,10 +868,60 @@ def sessions_for_date(work_date: str) -> list[dict]:
         return [dict(r) for r in cur.fetchall()]
 
 
-def log_cleaning_report(at: str, apartment: str, staff_id, staff_name: str, phase: str, media: int, outcome: str) -> None:
+def log_cleaning_report(at: str, apartment, staff_id, staff_name: str, phase, media: int, outcome: str,
+                        file_kind=None, file_id=None, chat_id=None, msg_id=None, resolved: int = 1) -> int:
+    """resolved: 1 = counted (or not a cleaning), 0 = a кружок still waiting for its apartment number,
+    2 = dismissed by the owner in the CRM."""
     with get_conn() as conn:
-        conn.execute("INSERT INTO cleaning_reports (at, apartment, staff_id, staff_name, phase, media, outcome) "
-                     "VALUES (?, ?, ?, ?, ?, ?, ?)", (at, apartment, staff_id, staff_name, phase, int(media), outcome))
+        cur = conn.execute(
+            "INSERT INTO cleaning_reports (at, apartment, staff_id, staff_name, phase, media, outcome, "
+            "file_kind, file_id, chat_id, msg_id, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (at, apartment, staff_id, staff_name, phase, int(media), outcome, file_kind, file_id, chat_id, msg_id,
+             int(resolved)))
+        return cur.lastrowid
+
+
+def unnumbered_reports(since: str, until: str = "9999-12-31T99", staff_id=None) -> list[dict]:
+    """Кружки that never got an apartment number (oldest first). Bounds are full dates: `at` has NUMERIC
+    affinity, so a bare "9999" would be compared as a number and match nothing."""
+    q = "SELECT * FROM cleaning_reports WHERE resolved = 0 AND at >= ? AND at <= ?"
+    args: list = [since, until]
+    if staff_id is not None:
+        q += " AND staff_id = ?"
+        args.append(staff_id)
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(q + " ORDER BY at, id", args).fetchall()]
+
+
+def get_cleaning_report(report_id: int) -> dict | None:
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM cleaning_reports WHERE id = ?", (report_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def resolve_reports(ids, apartment, outcome: str, resolved: int = 1) -> None:
+    ids = [int(i) for i in ids if i]
+    if not ids:
+        return
+    with get_conn() as conn:
+        conn.executemany("UPDATE cleaning_reports SET apartment = COALESCE(?, apartment), outcome = ?, resolved = ? "
+                         "WHERE id = ?", [(apartment, outcome, int(resolved), i) for i in ids])
+
+
+def get_session(session_id: int) -> dict | None:
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM cleaning_sessions WHERE id = ?", (session_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def update_session_apartment(session_id: int, apartment: str) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE cleaning_sessions SET apartment = ? WHERE id = ?", (apartment, session_id))
+
+
+def delete_session(session_id: int) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM cleaning_sessions WHERE id = ?", (session_id,))
 
 
 def cleaning_sessions_month(ym: str) -> list[dict]:

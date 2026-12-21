@@ -63,11 +63,11 @@
     if (f && matchMedia("(hover: hover) and (pointer: fine)").matches) setTimeout(() => f.focus(), 50);
   }
   // «Все квартиры ▾»: one tap opens tiles — all, each block, each apartment; one more tap picks
-  function aptPicker(apts, cur, onPick) {
+  function aptPicker(apts, cur, onPick, only) {  // only = apartments alone, no «Все квартиры» / «Блок A»
     const blocks = [...new Set(apts.map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
     const tile = (v, t) => `<button class="apt-tile ${v === cur ? "is-on" : ""}" data-v="${esc(v)}">${esc(t)}</button>`;
     modal(`<h2>Квартиры</h2>
-      <div class="apt-tiles wide">${tile("", "Все квартиры")}${blocks.length > 1 ? blocks.map((b) => tile(b, "Блок " + b)).join("") : ""}</div>
+      ${only ? "" : `<div class="apt-tiles wide">${tile("", "Все квартиры")}${blocks.length > 1 ? blocks.map((b) => tile(b, "Блок " + b)).join("") : ""}</div>`}
       ${blocks.length > 1 ? blocks.map((b) => `<div class="apt-sec">Блок ${esc(b)}</div><div class="apt-tiles">${apts.filter((a) => a.split("-")[0].toUpperCase() === b).map((a) => tile(a, a)).join("")}</div>`).join("") : `<div class="apt-tiles">${apts.map((a) => tile(a, a)).join("")}</div>`}
       <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
     $("modal-card").onclick = (e) => { const t = e.target.closest("[data-v]"); if (!t) return; closeModal(); onPick(t.dataset.v); };
@@ -2047,6 +2047,23 @@
       closeModal(); toast(k === "bonus" ? "Премия записана" : "Штраф записан"); navigate();
     });
   }
+  function cleanedForm(apt, day, names) {
+    modal(`<h2>${esc(apt)} убрана · ${esc(dShort(day))}</h2>
+      <p class="muted small">Отчёта в Telegram не было, но уборка сделана — она засчитается без времени.</p>
+      <label class="lbl">Кто убирал (необязательно)</label><input class="field" id="cf-who" list="pl-names" autocomplete="off" />${staffOpts(names)}
+      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cf-ok">Засчитать уборку</button></div>`);
+    $("cf-ok").onclick = (e) => busy(e.currentTarget, async () => {
+      await post("/staff/cleanings", { apartment: apt, date: day, staff: val("cf-who") });
+      closeModal(); toast(`${apt}: уборка засчитана`); navigate();
+    });
+  }
+  function fixCleaning(id, apt, pickApt) {
+    modal(`<h2>Уборка ${esc(apt)}</h2>
+      <p class="muted small">Если горничная ошиблась номером — выберите правильную квартиру. Если это не уборка — удалите.</p>
+      <div class="row-actions"><button class="btn danger" id="fx-del">Удалить</button><button class="btn" data-close>Отмена</button><button class="btn primary" id="fx-apt">Другая квартира</button></div>`);
+    $("fx-apt").onclick = () => pickApt(apt, async (v) => { try { await patch(`/staff/cleanings/${id}`, { apartment: v }); toast(`Перенесено на ${v}`); navigate(); } catch (err) { toast(err.message); } });
+    $("fx-del").onclick = (e) => { if (!confirm("Удалить эту уборку?")) return; busy(e.currentTarget, async () => { await del(`/staff/cleanings/${id}`); closeModal(); toast("Уборка удалена"); navigate(); }); };
+  }
   function payForm(who) {
     const r = ((S.cache.staffTeam || {}).people || []).find((x) => x.staff === who) || {};
     modal(`<h2>Выплата · ${esc(who)}</h2>
@@ -2159,22 +2176,25 @@
       const d = await get(`/staff/days?month=${st.ym}`);
       if (stale(seq)) return;
       const t = d.totals, per = d.period;
-      const days = st.onlyMissed ? d.days.filter((x) => x.missed.length) : d.days;
-      const line = (mk, r, txt, cls) => `<div class="pl-r"><span class="pl-mk">${mk}</span><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff || r.guest || "")}</span><span class="pl-t ${cls || ""}">${txt}</span></div>`;
+      S.cache.staffDays = d;
+      const days = st.onlyMissed ? d.days.filter((x) => x.missed.length || x.unnumbered.length) : d.days;
+      const line = (mk, r, txt, cls, act) => `<div class="pl-r"><span class="pl-mk">${mk}</span><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff || r.guest || "")}</span><span class="pl-t ${cls || ""}">${txt}</span>${act || ""}</div>`;
+      const fix = (r) => r.id ? `<button class="pl-ed" data-sfix="${r.id}" data-apt="${esc(r.apartment)}" aria-label="Исправить">✎</button>` : "";
       const dayHtml = (x) => `<div class="pl-day"><div class="pl-dh">${esc(dShort(x.date))}<span>${esc(C.WD ? C.WD[new Date(x.date + "T00:00").getDay()] : "")} · выездов ${x.due}${x.missed.length ? ` · <b class="bad">не убрано ${x.missed.length}</b>` : x.waiting.length ? ` · ждём ${x.waiting.length}` : x.due ? " · всё убрано" : ""}</span></div>
-          ${x.missed.map((r) => line("❌", r, `нет отчёта об уборке${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "bad")).join("")}
+          ${x.unnumbered.map((r) => line("📹", { apartment: "?", staff: r.staff }, `кружок без номера · ${esc(r.time || "")}`, "warn", `<span class="pl-acts2"><a class="btn sm ghost" href="/api/crm/staff/reports/${r.id}/media" target="_blank" rel="noopener">Смотреть</a><button class="btn sm primary" data-rep="${r.id}">Квартира?</button></span>`)).join("")}
+          ${x.missed.map((r) => line("❌", r, `нет отчёта об уборке${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "bad", `<button class="btn sm" data-clean="${esc(r.apartment)}" data-day="${x.date}">Убрано</button>`)).join("")}
           ${x.waiting.map((r) => line("⏳", r, `ждём уборку${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "warn")).join("")}
-          ${x.late.map((r) => line("↪️", r, `убрано на следующий день${r.end ? ` в ${esc(r.end)}` : ""}`, "warn")).join("")}
-          ${x.done.map((r) => line("✅", r, r.start ? `${esc(r.start)}–${esc(r.end || "")}` : r.end ? `в ${esc(r.end)}` : "убрано")).join("")}
-          ${x.extra.map((r) => line("➕", r, `уборка без выезда${r.end ? ` · ${esc(r.end)}` : ""}`, "muted")).join("")}</div>`;
+          ${x.late.map((r) => line("↪️", r, `убрано на следующий день${r.end ? ` в ${esc(r.end)}` : ""}`, "warn", fix(r))).join("")}
+          ${x.done.map((r) => line("✅", r, r.start ? `${esc(r.start)}–${esc(r.end || "")}` : r.end ? `в ${esc(r.end)}` : "убрано", "", fix(r))).join("")}
+          ${x.extra.map((r) => line("➕", r, `уборка без выезда${r.end ? ` · ${esc(r.end)}` : ""}`, "muted", fix(r))).join("")}</div>`;
       const shown = st.all ? days : days.slice(0, 7);
       body = `<div class="st-kpis">
           <div class="sk"><small>Выездов${per.current ? ` с 1 по ${per.days} ${MONTHS_FULL[m - 1]}` : " за месяц"}</small><b>${t.due}</b><div class="was">столько уборок нужно было сделать</div></div>
           <div class="sk"><small>Убрано</small><b class="ok">${t.done + t.late}</b><div class="was">${t.late ? `из них на следующий день: ${t.late}` : "в день выезда"}</div></div>
-          <div class="sk"><small>Не убрано (нет отчёта)</small><b class="${t.missed ? "bad" : ""}">${t.missed}</b><div class="was">${t.missed ? plural(t.missed_days, "день", "дня", "дней") + " с пропусками" : "пропусков нет"}${t.waiting ? ` · сегодня ждём: ${t.waiting}` : ""}</div></div>
+          <div class="sk"><small>Не убрано (нет отчёта)</small><b class="${t.missed ? "bad" : ""}">${t.missed}</b><div class="was">${t.missed ? plural(t.missed_days, "день", "дня", "дней") + " с пропусками" : "пропусков нет"}${t.waiting ? ` · сегодня ждём: ${t.waiting}` : ""}</div>${t.unnumbered ? `<div class="was warn">📹 кружков без номера: ${t.unnumbered} — укажите квартиру ниже</div>` : ""}</div>
           <div class="sk"><small>Уборок без выезда</small><b>${t.extra}</b><div class="was">гость живёт, генеральная или номер квартиры с ошибкой</div></div></div>
-        <div class="note pl-note">Выезды берутся из шахматки, уборки — из отчётов горничных в Telegram. Уборка засчитывается в день выезда или на следующий день. Поэтому «Уборок» на первой вкладке может быть больше или меньше, чем выездов.</div>
-        <div class="card"><div class="ch"><h3>Дни</h3><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pl-miss" ${st.onlyMissed ? "checked" : ""} /> только дни с пропусками</label></div>
+        <div class="note pl-note">Выезды берутся из шахматки, уборки — из отчётов горничных в Telegram. Уборка засчитывается в день выезда или на следующий день. Поэтому «Уборок» на первой вкладке может быть больше или меньше, чем выездов. Ошибку можно поправить: «Убрано» у пропуска, ✎ у неверного номера, «Квартира?» у кружка без номера.</div>
+        <div class="card"><div class="ch"><h3>Дни</h3><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pl-miss" ${st.onlyMissed ? "checked" : ""} /> только с пропусками</label></div>
           <div class="pl-log">${shown.length ? shown.map(dayHtml).join("") : `<div class="empty-s">${st.onlyMissed ? "Дней с пропущенными уборками нет 👍" : "За этот месяц выездов нет"}</div>`}
           ${!st.all && days.length > 7 ? `<button class="btn ghost pl-more" data-more="1">Показать все дни (${days.length})</button>` : ""}</div></div>`;
     } else if (st.view === "team") {
@@ -2234,6 +2254,14 @@
       const mon = e.target.closest("[data-mon]");
       if (mon && !mon.disabled) { st.ym = ymShift(st.ym, parseInt(mon.dataset.mon, 10)); st.all = false; return navigate(); }
       if (e.target.closest("[data-more]")) { st.all = true; return navigate(); }
+      const dd = S.cache.staffDays || {}, aptList = (dd.apartments || []).filter((a) => /\d/.test(a));
+      const pickApt = (cur, fn) => aptPicker(aptList, cur, (v) => { if (aptList.includes(v)) fn(v); }, true);
+      const rp = e.target.closest("[data-rep]");
+      if (rp) return pickApt("", async (apt) => { try { await post(`/staff/reports/${rp.dataset.rep}`, { apartment: apt }); toast(`Засчитано: ${apt}`); navigate(); } catch (err) { toast(err.message); } });
+      const cn = e.target.closest("[data-clean]");
+      if (cn) return cleanedForm(cn.dataset.clean, cn.dataset.day, (S.cache.staffTeam || {}).names);
+      const sf = e.target.closest("[data-sfix]");
+      if (sf) return fixCleaning(sf.dataset.sfix, sf.dataset.apt, pickApt);
       const pn = e.target.closest("[data-pen]");
       if (pn) return penaltyForm(pn.dataset.pen, pn.dataset.who, st.names);
       const py = e.target.closest("[data-pay]");

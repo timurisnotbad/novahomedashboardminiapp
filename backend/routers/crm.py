@@ -1708,6 +1708,98 @@ def staff_days(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
     return {**staff_report.cleaning_days(per["from"], per["to"]), "period": per}
 
 
+class StaffCleanedIn(BaseModel):
+    apartment: str
+    date: str
+    staff: str = ""
+    time: str = ""
+
+
+@router.post("/staff/cleanings")
+def staff_mark_cleaned(body: StaffCleanedIn, user: dict = Depends(admin_user)):  # noqa: B008
+    """«Убрано» on a missed checkout: the cleaning was done, the report did not come."""
+    from datetime import date as _date
+    from .. import staff_report
+    try:
+        _date.fromisoformat(body.date)
+    except ValueError:
+        raise HTTPException(400, "Неверная дата")  # noqa: B904
+    if not body.apartment.strip():
+        raise HTTPException(400, "Укажите квартиру")
+    sid = staff_report.mark_cleaned(body.apartment.strip(), body.date, body.staff.strip()[:60], body.time.strip())
+    return {"success": True, "id": sid}
+
+
+class StaffSessionFix(BaseModel):
+    apartment: str
+
+
+@router.patch("/staff/cleanings/{session_id}")
+def staff_fix_cleaning(session_id: int, body: StaffSessionFix, user: dict = Depends(admin_user)):  # noqa: B008
+    """A report with a wrong apartment number: move it to the right apartment."""
+    s = database.get_session(session_id)
+    if not s:
+        raise HTTPException(404, "Уборка не найдена")
+    apt = body.apartment.strip()
+    if not apt:
+        raise HTTPException(400, "Укажите квартиру")
+    database.update_session_apartment(session_id, apt)
+    if s.get("work_date"):
+        database.set_cleaning_status(apt, s["work_date"], "done")
+    return {"success": True}
+
+
+@router.delete("/staff/cleanings/{session_id}")
+def staff_delete_cleaning(session_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+    if not database.get_session(session_id):
+        raise HTTPException(404, "Уборка не найдена")
+    database.delete_session(session_id)
+    return {"success": True}
+
+
+class StaffReportAssign(BaseModel):
+    apartment: str = ""
+    dismiss: bool = False
+
+
+@router.post("/staff/reports/{report_id}")
+def staff_assign_report(report_id: int, body: StaffReportAssign, user: dict = Depends(admin_user)):  # noqa: B008
+    """A кружок without an apartment number: say which apartment it was, or drop it («не уборка»)."""
+    from .. import staff_report
+    if body.dismiss:
+        database.resolve_reports([report_id], None, "убран из списка в CRM", resolved=2)
+        return {"success": True}
+    if not body.apartment.strip():
+        raise HTTPException(400, "Укажите квартиру")
+    try:
+        sid = staff_report.assign_report(report_id, body.apartment.strip())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))  # noqa: B904
+    return {"success": True, "id": sid}
+
+
+@router.get("/staff/reports/{report_id}/media")
+async def staff_report_media(report_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+    """The кружок itself (downloaded from Telegram by its file id) so the owner can see which apartment it is."""
+    r = database.get_cleaning_report(report_id)
+    if not r or not r.get("file_id") or not config.BOT_TOKEN:
+        raise HTTPException(404, "Видео недоступно")
+    import httpx
+    from fastapi.responses import Response
+    base = f"https://api.telegram.org/bot{config.BOT_TOKEN}"
+    try:
+        async with httpx.AsyncClient(timeout=30) as cl:
+            info = (await cl.get(f"{base}/getFile", params={"file_id": r["file_id"]})).json()
+            path = (info.get("result") or {}).get("file_path")
+            if not path:
+                raise HTTPException(404, "Telegram не отдал файл")
+            data = await cl.get(f"https://api.telegram.org/file/bot{config.BOT_TOKEN}/{path}")
+    except httpx.HTTPError:
+        raise HTTPException(502, "Telegram недоступен")  # noqa: B904
+    kind = "video/mp4" if (r.get("file_kind") or "") != "photo" else "image/jpeg"
+    return Response(data.content, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/staff/team")
 def staff_team(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
     from .. import staff_report
