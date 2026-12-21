@@ -1069,3 +1069,8 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .rv-lost .pl-apt { min-width:62px; }
 .rv-ph { display:block; width:100%; text-align:left; border:1px solid var(--sep); border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.4; background:var(--card); color:var(--label); }
 .rv-ph + .rv-ph { margin-top:8px; } .rv-ph small { display:block; color:var(--label-3); font-size:11.5px; margin-bottom:2px; } .rv-ph:hover { border-color:var(--acc); }
+
+.rv-dl { margin-bottom:16px; display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.rv-dl-t { flex:1 1 280px; min-width:0; display:flex; flex-direction:column; gap:4px; }
+.rv-dl-a { display:flex; gap:8px; align-items:center; }
+.rv-dl-a .field { width:auto; }

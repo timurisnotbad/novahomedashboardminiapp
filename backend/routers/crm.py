@@ -1872,6 +1872,16 @@ def reviews(user: dict = Depends(admin_user)):  # noqa: B008
     return chat_review.latest()
 
 
+@router.get("/reviews/export.txt")
+def review_export(days: int = 7, user: dict = Depends(admin_user)):  # noqa: B008
+    """The period's chats as one text file (with the task on top) — the owner pastes it into an AI chat himself."""
+    from fastapi.responses import Response
+    from .. import chat_review
+    name, text = chat_review.export_text(days)
+    return Response(text.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
 @router.get("/reviews/{review_id}")
 def review_one(review_id: int, user: dict = Depends(admin_user)):  # noqa: B008
     from .. import chat_review

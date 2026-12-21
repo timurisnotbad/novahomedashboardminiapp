@@ -2041,12 +2041,14 @@
     const running = L.running;
     const head = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}
       <div class="pl-bar"><div class="rv-tools">${hist.length > 1 ? `<select class="field" id="rv-pick">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}${h.auto ? "" : " · вручную"}</option>`).join("")}</select>` : ""}
-        <label class="small rv-auto"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> каждый понедельник</label></div>
+        <label class="small rv-auto"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> сам каждый понедельник</label></div>
         <button class="btn primary" id="rv-run" ${running ? "disabled" : ""}>${running ? "ИИ читает переписки…" : "Разобрать сейчас"}</button></div>`;
     let body = running ? `<div class="card rv-wait"><b>ИИ читает переписки за последние 7 дней.</b> Обычно 1–3 минуты — страница обновится сама.</div>` : "";
     if (L.last_error && !running) body += `<div class="card note bad" style="margin-bottom:16px">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>`;
+    const dl = `<div class="card rv-dl"><div class="rv-dl-t"><b>Скачать переписки файлом</b><div class="small muted">Один текстовый файл: переписки за период (без телефонов и e-mail), время ответа менеджеров и задание для разбора. Пришлите его в чат с Claude — ключ ИИ CRM не тратится.</div></div>
+      <div class="rv-dl-a"><select class="field" id="rv-days"><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><a class="btn" id="rv-dl" href="${API}/reviews/export.txt?days=7" download>Скачать</a></div></div>`;
     if (!rep) {
-      body += `<div class="card"><div class="empty-s">Разборов ещё не было. Каждый понедельник утром ИИ читает переписки команды с гостями за неделю и пишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть и что им написать, советы каждому менеджеру и готовые фразы. Можно запустить сейчас кнопкой выше.</div></div>`;
+      body += `<div class="card"><div class="empty-s">Разборов ещё не было. «Разобрать сейчас» — ИИ CRM прочитает переписки за 7 дней и напишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть, советы каждому менеджеру и готовые фразы. Это тратит ключ ИИ (цена видна в разборе). Галочка «сам каждый понедельник» запускает это раз в неделю.</div></div>`;
     } else {
       const s = rep.scores || {};
       const tile = (k, t) => `<div class="sk"><small>${t}</small><b class="${sc(s[k])}">${s[k] != null ? s[k] + " / 10" : "—"}</b></div>`;
@@ -2069,7 +2071,9 @@
             <div class="small"><span class="ok">✓</span> ${esc(m.good)}</div><div class="small"><span class="warn">→</span> ${esc(m.tip)}</div></div>`; }).join("")}</div></div>` : ""}
         ${(rep.phrases || []).length ? `<div class="card"><div class="ch"><h3>Готовые фразы</h3><span class="muted small">нажмите, чтобы скопировать</span></div>${rep.phrases.map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}</div>` : ""}`;
     }
+    body = dl + body;
     $("main").innerHTML = `${head}<div class="pl-wrap rv">${body}</div>`;
+    const dd = $("rv-days"); if (dd) dd.addEventListener("change", () => { $("rv-dl").href = `${API}/reviews/export.txt?days=${dd.value}`; });
     const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
     $("rv-run").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }));
     $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });

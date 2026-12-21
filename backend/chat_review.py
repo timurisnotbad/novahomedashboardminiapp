@@ -92,8 +92,10 @@ def _ts(v):
         return None
 
 
-def collect(d0: str, d1: str) -> dict:
-    """The week's conversations as text, plus local numbers (per manager: messages, chats, median reply)."""
+def collect(d0: str, d1: str, max_chats: int = MAX_CHATS, chat_chars: int = CHAT_CHARS, total_chars: int = TOTAL_CHARS,
+            silent_max: int = 8, with_ids: bool = False) -> dict:
+    """The week's conversations as text, plus local numbers (per manager: messages, chats, median reply).
+    The limits keep the AI request small; the downloadable file (export_text) passes bigger ones."""
     lo, hi = d0, (date.fromisoformat(d1) + timedelta(days=1)).isoformat()
     with database.get_conn() as conn:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(inbox_messages)").fetchall()}
@@ -113,8 +115,8 @@ def collect(d0: str, d1: str) -> dict:
     cand = [(cid, ms) for cid, ms in by_chat.items() if any(m["direction"] == "in" for m in ms)]
     answered = sorted([c for c in cand if any(human_out(m) for m in c[1])], key=lambda c: -len(c[1]))
     silent = sorted([c for c in cand if not any(human_out(m) for m in c[1])], key=lambda c: -len(c[1]))
-    picked = answered[:MAX_CHATS - min(8, len(silent))] + silent[:8]
-    picked = picked[:MAX_CHATS]
+    picked = answered[:max_chats - min(silent_max, len(silent))] + silent[:silent_max]
+    picked = picked[:max_chats]
 
     blocks, chat_map, total = [], {}, 0
     per: dict[str, dict] = {}
@@ -149,10 +151,10 @@ def collect(d0: str, d1: str) -> dict:
                 body = body + wait
             lines.append(f"{(t.strftime('%d.%m %H:%M') if t else '')} [{who}] {body[:600]}")
         text = "\n".join(lines)
-        if len(text) > CHAT_CHARS:
-            text = text[:CHAT_CHARS // 3] + "\n…\n" + text[-(CHAT_CHARS * 2 // 3):]
-        head = f"=== {label} · {CHANNEL_RU.get(ch.get('channel') or '', ch.get('channel') or '')} ==="
-        if total + len(text) > TOTAL_CHARS:
+        if len(text) > chat_chars:
+            text = text[:chat_chars // 3] + "\n…\n" + text[-(chat_chars * 2 // 3):]
+        head = f"=== {label} · {CHANNEL_RU.get(ch.get('channel') or '', ch.get('channel') or '')}{f' · CRM {cid}' if with_ids else ''} ==="
+        if total + len(text) > total_chars:
             break
         total += len(text)
         blocks.append(head + "\n" + text)
@@ -265,13 +267,13 @@ def latest() -> dict:
     from . import crm
     return {"review": _out(dict(last) if last else None), "history": rows,
             "last_error": dict(err) if err and err["status"] != "ok" else None,
-            "auto": crm.get_setting("chat_review_auto", "1") == "1", "running": _bg["running"]}
+            "auto": crm.get_setting("chat_review_auto", "0") == "1", "running": _bg["running"]}
 
 
 def due() -> bool:
     """Monday (or the next day the server is up once the last review is 8+ days old), auto on, nothing in 6 days."""
     from . import crm
-    if crm.get_setting("chat_review_auto", "1") != "1":
+    if crm.get_setting("chat_review_auto", "0") != "1":
         return False
     with database.get_conn() as conn:
         _ensure(conn)
@@ -281,6 +283,44 @@ def due() -> bool:
     if last and now - last < timedelta(days=6):
         return False
     return _today().weekday() == 0 or last is None or now - last >= timedelta(days=8)
+
+
+EXPORT_TASK = SYSTEM.split("Правила разбора:")[0].strip() + """
+
+Что написать (обычным текстом, по-русски, просто и по делу — разбор пойдёт команде):
+1. Оценки от 1 до 10: вежливость, скорость, продажи, ясность — каждая с одной фразой почему.
+2. Главное за период — 3–5 предложений.
+3. Что получается — 2–5 пунктов.
+4. Ошибки с примерами — до 8 самых важных: «Чат N», цитата (коротко), как сказать лучше готовой фразой на языке гостя, почему это важно.
+5. Гости, которых ещё можно вернуть — до 8: «Чат N», что случилось, что написать сейчас.
+6. По каждому менеджеру (по имени в квадратных скобках): вежливость и продажи 1–10, что получается, один главный совет. [Команда] — сообщения без имени (с телефона). [ИИ-ассистент] и [Автоответ] не оценивай.
+7. Правила на следующую неделю — 3–6 пунктов, от самого важного.
+8. Готовые фразы — 4–8 для частых ситуаций (приветствие, цена, «дорого», предоплата, занято, гость замолчал) на языках гостей.
+
+Опирайся только на переписки, цитируй реальные фразы, не выдумывай факты об апартаментах и ценах, не пиши фамилии гостей."""
+
+EXPORT_LIMITS = {"max_chats": 300, "chat_chars": 12000, "total_chars": 700000, "silent_max": 60}
+
+
+def export_text(days: int = 7) -> tuple[str, str]:
+    """One plain-text file with the chats of the last ``days`` days (today included) and the task on top,
+    for the owner to hand to an AI chat himself — no API key, no cost here. Returns (filename, text)."""
+    days = max(1, min(int(days or 7), 31))
+    end = _today()
+    start = end - timedelta(days=days - 1)
+    data = collect(start.isoformat(), end.isoformat(), with_ids=True, **EXPORT_LIMITS)
+    out = [f"Nova Home — переписки команды с гостями за {start:%d.%m}–{end:%d.%m.%Y}",
+           f"Чатов в файле: {data['chats']} (гостей писало {data['guests']}, без ответа команды {data['unanswered']}), "
+           f"сообщений: {data['messages']}. Телефоны и e-mail удалены. «CRM N» — номер чата в CRM.", "",
+           "ЗАДАНИЕ", EXPORT_TASK, ""]
+    if data["stats"]:
+        out.append("ЦИФРЫ ИЗ CRM (ответы команды)")
+        for m in data["stats"]:
+            med = "—" if m["reply_med"] is None else (f"{m['reply_med']} мин" if m["reply_med"] < 120 else f"{m['reply_med'] // 60} ч {m['reply_med'] % 60} мин")
+            out.append(f"- {m['name']}: {m['messages']} сообщ. в {m['chats']} чатах, обычно отвечает за {med}")
+        out.append("")
+    out += ["ПЕРЕПИСКИ", data["text"] or "(за этот период переписок нет)", ""]
+    return f"nova-chats-{start.isoformat()}_{end.isoformat()}.txt", "\n".join(out)
 
 
 _bg = {"running": False, "started": None}
