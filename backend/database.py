@@ -810,6 +810,16 @@ def add_closed_session(apartment, staff_id, staff_name, work_date, finished_at) 
         return cur.lastrowid
 
 
+def retime_session(session_id: int, started_at: str, finished_at: str, duration_min: int) -> None:
+    """A cleaning reported twice with just the number («103» on arrival, «103» when done):
+    the first report becomes the start, the second the finish (v138)."""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE cleaning_sessions SET started_at = ?, finished_at = ?, duration_min = ?, no_before = 0, "
+            "forced = 0 WHERE id = ?", (started_at, finished_at, duration_min, session_id),
+        )
+
+
 def last_finished_session(staff_id: int, work_date: str) -> dict | None:
     """The cleaner's last real «после» today — the reference point for the
     travel time to the next apartment. Force-closed rows are excluded (their

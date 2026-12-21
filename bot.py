@@ -765,6 +765,9 @@ _last_media: dict[int, tuple[str, str, float]] = {}      # uid -> last media use
 _album_apt: dict[str, str] = {}                          # media_group_id -> apartment
 _album_prompted: set[str] = set()                        # albums already asked for a number
 _LAST_MEDIA_TTL = 5 * 60  # a «103» right after a кружок closes the session with that кружок
+# «103» twice from the same cleaner, at least this many minutes apart = start and finish of one cleaning
+# (a second video a few minutes after the finish is just an extra video)
+RETIME_MIN_GAP = 15
 
 _CYR2LAT = str.maketrans({"А": "A", "В": "B", "Б": "B", "С": "C", "Е": "E"})
 
@@ -1049,6 +1052,19 @@ def _session_step(apt: str, phase: str, uid: int, who: str, now: datetime.dateti
             return {
                 "caption": f"✅ ПОСЛЕ · {apt} · {who} · {_hm(last.get('started_at'))}–{hm}{took}",
                 "reply": f"✅ {apt} — уборка завершена{took}. Спасибо!",
+                "status": "done",
+                "ok": True,
+            }
+        # «103» on arrival and «103» when done (no «до»): the first report was the start.
+        # Owner saw every cleaning «без отчёта до» and no times at all (v138).
+        gap = _minutes_between(last.get("finished_at"), now)
+        if (last.get("no_before") and not last.get("started_at") and last.get("staff_id") == uid
+                and gap is not None and RETIME_MIN_GAP <= gap <= max_min):
+            await_ts = last.get("finished_at")
+            database.retime_session(last["id"], await_ts, ts, gap)
+            return {
+                "caption": f"✅ ПОСЛЕ · {apt} · {who} · {_hm(await_ts)}–{hm} · {_fmt_dur(gap)}",
+                "reply": f"✅ {apt} — уборка завершена, {_fmt_dur(gap)}. Спасибо!",
                 "status": "done",
                 "ok": True,
             }
@@ -1355,6 +1371,17 @@ async def on_text_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     expired = bool(pend_all) and not waiting  # asked for a number, answer came too late
 
     if not waiting and not private:
+        # «до 103» written BEFORE the кружок (v138): remember it quietly, the next кружок of this
+        # person within 15 minutes is the «до» report (it used to be dropped as group chatter)
+        if _report_phase(msg.text) == "start":
+            apt0 = _match_apartment(msg.text, allow_bare=True)
+            if apt0:
+                if len(_pending_apt) > 200:
+                    _pending_apt.clear()
+                _pending_apt[uid] = (apt0, "start", now_ts)
+                _pending_media.pop(uid, None)
+                await _react_waiting(context, msg)
+                return
         if expired and _match_apartment(msg.text, allow_bare=True):
             _pending_media.pop(uid, None)
             try:

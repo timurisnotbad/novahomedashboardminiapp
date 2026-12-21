@@ -566,6 +566,23 @@ def export_clients(user: dict = Depends(current_user)):  # noqa: B008
                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.get("/backup/guests.xlsx")
+def backup_guests(user: dict = Depends(admin_user)):  # noqa: B008
+    """«Резервная копия гостей»: client cards + every booking (also the ones gone from the calendar) + every guest."""
+    from fastapi.responses import Response as RawResponse
+    from .. import backup
+    data = backup.guests_xlsx()
+    name = f"nova-guests-backup-{crm._now()[:10]}.xlsx"
+    return RawResponse(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/backup/status")
+def backup_status(user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import backup
+    return backup.status()
+
+
 @router.post("/clients")
 def add_client(payload: dict, user: dict = Depends(current_user)):  # noqa: B008
     try:
