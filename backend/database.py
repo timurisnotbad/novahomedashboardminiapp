@@ -262,6 +262,18 @@ CREATE TABLE IF NOT EXISTS supplies (
     bought_at TIMESTAMP
 );
 
+-- every cleaning report as it came (v139): times can be recomputed later whatever the rules
+CREATE TABLE IF NOT EXISTS cleaning_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TIMESTAMP,
+    apartment TEXT,
+    staff_id INTEGER,
+    staff_name TEXT,
+    phase TEXT,
+    media INTEGER DEFAULT 0,
+    outcome TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_bookings_begin ON bookings(begin_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_end ON bookings(end_date);
 """
@@ -850,6 +862,12 @@ def sessions_for_date(work_date: str) -> list[dict]:
             "SELECT * FROM cleaning_sessions WHERE work_date = ? ORDER BY id", (work_date,)
         )
         return [dict(r) for r in cur.fetchall()]
+
+
+def log_cleaning_report(at: str, apartment: str, staff_id, staff_name: str, phase: str, media: int, outcome: str) -> None:
+    with get_conn() as conn:
+        conn.execute("INSERT INTO cleaning_reports (at, apartment, staff_id, staff_name, phase, media, outcome) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)", (at, apartment, staff_id, staff_name, phase, int(media), outcome))
 
 
 def cleaning_sessions_month(ym: str) -> list[dict]:

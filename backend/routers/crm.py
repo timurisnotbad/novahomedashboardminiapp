@@ -1673,8 +1673,9 @@ def staff_cleaning(month: str = "", user: dict = Depends(admin_user)):  # noqa: 
     p = control.cleaning_stats(per["prev_month"], per["prev_upto"])
     d["period"] = per
     d["prev"] = {"total": p["total"], "avg": p["avg"], "med": p["med"], "max": p["max"], "min": p["min"],
+                 "est_avg": p["est_avg"], "est_max": p["est_max"],
                  "no_before": sum(r["no_before"] for r in p["staff"]), "forced": sum(r["forced"] for r in p["staff"]),
-                 "staff": {r["staff"]: {"count": r["count"], "avg": r["avg"]} for r in p["staff"]}}
+                 "staff": {r["staff"]: {"count": r["count"], "avg": r["avg"], "est_med": r["est_med"]} for r in p["staff"]}}
     return d
 
 
@@ -1697,6 +1698,79 @@ def staff_attendance(month: str = "", user: dict = Depends(admin_user)):  # noqa
     d["totals"] = _att_totals(d["rows"])
     d["prev"] = {**_att_totals(p["rows"]), "staff": {r["staff"]: {"ok": r["ok"], "late": r["late"], "absent": r["absent"], "days": r["days"]} for r in p["rows"]}}
     return d
+
+
+@router.get("/staff/days")
+def staff_days(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    """Checkouts against cleaning reports, day by day (missed / next day / without checkout)."""
+    from .. import staff_report
+    per = _staff_period(month)
+    return {**staff_report.cleaning_days(per["from"], per["to"]), "period": per}
+
+
+@router.get("/staff/team")
+def staff_team(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import staff_report
+    per = _staff_period(month)
+    return {**staff_report.team(per["month"]), "period": per}
+
+
+class StaffPenaltyIn(BaseModel):
+    kind: str = "fine"
+    staff: str
+    amount: float
+    reason: str = ""
+
+
+@router.post("/staff/penalties")
+def staff_penalty_add(body: StaffPenaltyIn, user: dict = Depends(admin_user)):  # noqa: B008
+    from . import penalties
+    r = penalties.add_penalty(penalties.PenaltyIn(kind=body.kind, staff=body.staff, amount=body.amount, reason=body.reason))
+    if not r.get("success"):
+        raise HTTPException(400, "Укажите сотрудника и сумму больше нуля")
+    return r
+
+
+@router.delete("/staff/penalties/{penalty_id}")
+def staff_penalty_del(penalty_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+    database.delete_penalty(penalty_id)
+    return {"success": True}
+
+
+class StaffTermsIn(BaseModel):
+    staff: str
+    salary: float = 0
+
+
+@router.post("/staff/terms")
+def staff_terms(body: StaffTermsIn, user: dict = Depends(admin_user)):  # noqa: B008
+    staff = body.staff.strip()
+    if not staff or body.salary < 0:
+        raise HTTPException(400, "Укажите сотрудника и оклад")
+    old = {t["staff"]: t for t in database.all_staff_terms()}.get(staff) or {}
+    database.set_staff_terms(staff, body.salary, old.get("pay_note") or "")
+    return {"success": True}
+
+
+class StaffPayIn(BaseModel):
+    staff: str
+    amount: float
+    note: str = ""
+
+
+@router.post("/staff/pay")
+def staff_pay(body: StaffPayIn, user: dict = Depends(admin_user)):  # noqa: B008
+    from . import payroll
+    r = payroll.add_payment(payroll.PaymentIn(staff=body.staff, amount=body.amount, note=body.note))
+    if not r.get("success"):
+        raise HTTPException(400, "Укажите сотрудника и сумму больше нуля")
+    return r
+
+
+@router.delete("/staff/pay/{payment_id}")
+def staff_pay_del(payment_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+    database.delete_salary_payment(payment_id)
+    return {"success": True}
 
 
 @router.get("/staff/supplies")

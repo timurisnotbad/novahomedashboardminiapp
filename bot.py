@@ -1099,6 +1099,12 @@ async def _process_report(context, msg, user, apt: str, phase: str, media: list)
         except Exception:  # noqa: BLE001
             pass
         return
+    try:
+        await asyncio.to_thread(database.log_cleaning_report, now.isoformat(timespec="seconds"), apt, user.id,
+                                _display_name(user), phase, len(media or []),
+                                (res.get("caption") or res.get("reply") or "")[:200])
+    except Exception:  # noqa: BLE001
+        logger.exception("log_cleaning_report failed")
     if res.get("caption"):
         for i, (kind, file_id) in enumerate(media):
             cap = res["caption"] if i == 0 else None

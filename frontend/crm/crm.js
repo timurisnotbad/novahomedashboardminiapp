@@ -2027,6 +2027,48 @@
   // cleanings (time per apartment / maid, walk between apartments), arrivals, shopping list.
   function ymShift(ym, n) { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
   const dur = (m) => { if (m == null) return "—"; const h = Math.floor(m / 60), r = m % 60; return h ? `${h} ч ${String(r).padStart(2, "0")} м` : `${r} мин`; };
+  // exact time when the cleaner sent «до», else the estimate between her reports («≈ 48 мин», v139)
+  const tm = (exact, est) => exact != null ? dur(exact) : est != null ? "≈ " + dur(est) : "—";
+  const som = (v) => Math.round(Number(v) || 0).toLocaleString("ru-RU") + " сум";
+  function staffOpts(names, cur) { return `<datalist id="pl-names">${(names || []).map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`; }
+  function penaltyForm(kind, who, names) {
+    modal(`<h2>${kind === "bonus" ? "Премия" : "Штраф"}</h2>
+      <div class="seg" id="pf-kind" style="margin-bottom:10px"><button data-k="fine" class="${kind !== "bonus" ? "is-on" : ""}">Штраф</button><button data-k="bonus" class="${kind === "bonus" ? "is-on" : ""}">Премия</button></div>
+      <label class="lbl">Сотрудник</label><input class="field" id="pf-who" list="pl-names" value="${esc(who || "")}" autocomplete="off" />${staffOpts(names)}
+      <label class="lbl">Сумма, сум</label><input class="field" id="pf-sum" inputmode="numeric" placeholder="50 000" />
+      <label class="lbl">Причина</label><input class="field" id="pf-why" maxlength="200" placeholder="Например: опоздание, не прислала отчёт по B-103" />
+      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="pf-ok">Записать</button></div>`);
+    let k = kind === "bonus" ? "bonus" : "fine";
+    $("pf-kind").onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return; k = b.dataset.k; $("pf-kind").querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === b)); $("modal-card").querySelector("h2").textContent = k === "bonus" ? "Премия" : "Штраф"; };
+    $("pf-ok").onclick = (e) => busy(e.currentTarget, async () => {
+      const amount = Number(val("pf-sum").replace(/[^\d.,]/g, "").replace(",", "."));
+      if (!val("pf-who") || !(amount > 0)) { toast("Укажите сотрудника и сумму"); return; }
+      await post("/staff/penalties", { kind: k, staff: val("pf-who"), amount, reason: val("pf-why") });
+      closeModal(); toast(k === "bonus" ? "Премия записана" : "Штраф записан"); navigate();
+    });
+  }
+  function payForm(who) {
+    const r = ((S.cache.staffTeam || {}).people || []).find((x) => x.staff === who) || {};
+    modal(`<h2>Выплата · ${esc(who)}</h2>
+      <label class="lbl">Сумма, сум</label><input class="field" id="pp-sum" inputmode="numeric" value="${r.balance > 0 ? Math.round(r.balance) : ""}" />
+      <label class="lbl">Комментарий</label><input class="field" id="pp-note" maxlength="200" placeholder="аванс, зарплата за ноябрь…" />
+      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="pp-ok">Записать выплату</button></div>`);
+    $("pp-ok").onclick = (e) => busy(e.currentTarget, async () => {
+      const amount = Number(val("pp-sum").replace(/[^\d.,]/g, "").replace(",", "."));
+      if (!(amount > 0)) { toast("Укажите сумму"); return; }
+      await post("/staff/pay", { staff: who, amount, note: val("pp-note") });
+      closeModal(); toast("Выплата записана"); navigate();
+    });
+  }
+  function termsForm(who, sal) {
+    modal(`<h2>Оклад · ${esc(who)}</h2><label class="lbl">Оклад в месяц, сум</label><input class="field" id="pt-sum" inputmode="numeric" value="${Math.round(Number(sal) || 0) || ""}" />
+      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="pt-ok">Сохранить</button></div>`);
+    $("pt-ok").onclick = (e) => busy(e.currentTarget, async () => {
+      const salary = Number(val("pt-sum").replace(/[^\d.,]/g, "").replace(",", ".")) || 0;
+      await post("/staff/terms", { staff: who, salary });
+      closeModal(); toast("Оклад сохранён"); navigate();
+    });
+  }
   // «▲ 3 · 1–7 нояб.: 24»: change against the same days of the previous month; goodUp colours it (null = neutral)
   function prevLabel(per) { const pm = parseInt(per.prev_month.slice(5), 10) - 1; return per.current ? `1–${parseInt(per.prev_to.slice(8), 10)} ${MONTHS[pm]}` : MONTHS_NOM[pm]; }
   function cmpLine(cur, prev, lbl, goodUp, fv, fd) {
@@ -2049,7 +2091,7 @@
     S.cache.staff = st;
     const [y, m] = st.ym.split("-").map(Number);
     const monthNav = st.view === "buy" ? "" : `<div class="pl-mnav"><button class="ib" data-mon="-1" aria-label="Предыдущий месяц">‹</button><b>${st.ym === thisYm ? `1–${new Date().getDate()} ${MONTHS_FULL[m - 1]}` : `${MONTHS_NOM[m - 1]} ${y}`}</b><button class="ib" data-mon="1" aria-label="Следующий месяц" ${st.ym >= thisYm ? "disabled" : ""}>›</button></div>`;
-    const seg = `<div class="seg" id="pl-seg">${[["clean", "Уборки"], ["att", "Приходы"], ["buy", "Закупки"]].map(([k, t]) => `<button data-view="${k}" class="${st.view === k ? "is-on" : ""}">${t}</button>`).join("")}</div>`;
+    const seg = `<div class="seg" id="pl-seg">${[["clean", "Уборки"], ["days", "По дням"], ["att", "Приходы"], ["team", "Команда"], ["buy", "Закупки"]].map(([k, t]) => `<button data-view="${k}" class="${st.view === k ? "is-on" : ""}">${t}</button>`).join("")}</div>`;
     const head = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}<div class="pl-bar">${seg}${monthNav}</div>`;
     let body = "";
     if (st.view === "clean") {
@@ -2058,27 +2100,29 @@
       if (!d.total) body = `<div class="card"><div class="empty-s">Отчётов об уборках за этот месяц нет. Горничная присылает в группу кружок и «до 103» перед уборкой, а после — кружок и «103».</div></div>`;
       else {
         const forced = d.staff.reduce((a, r) => a + r.forced, 0), noBefore = d.staff.reduce((a, r) => a + r.no_before, 0);
-        const maxApt = Math.max(1, ...d.apartments.map((a) => a.avg || 0));
+        const aAvg = (a) => a.avg != null ? a.avg : a.est_med;
+        const maxApt = Math.max(1, ...d.apartments.map((a) => aAvg(a) || 0));
         const per = d.period, pv = d.prev, pl = prevLabel(per), num = (v) => String(v);
         body = `<div class="st-kpis">
             <div class="sk"><small>Уборок${per.current ? ` с 1 по ${per.days} ${MONTHS_FULL[m - 1]}` : " за месяц"}</small><b>${d.total}</b>${cmpLine(d.total, pv.total, pl, null, num)}<div class="was">${plural(d.apartments.length, "квартира", "квартиры", "квартир")}</div></div>
-            <div class="sk"><small>Среднее время уборки</small><b>${dur(d.avg)}</b>${cmpLine(d.avg, pv.avg, pl, null, dur)}<div class="was">обычно ${dur(d.med)}</div></div>
-            <div class="sk"><small>Самая долгая</small><b>${dur(d.max)}</b>${cmpLine(d.max, pv.max, pl, null, dur)}<div class="was">самая быстрая ${dur(d.min)}</div></div>
+            <div class="sk"><small>Среднее время уборки</small><b>${tm(d.avg, d.est_avg)}</b>${cmpLine(d.avg != null ? d.avg : d.est_avg, pv.avg != null ? pv.avg : pv.est_avg, pl, null, dur)}<div class="was">${d.avg != null ? `обычно ${dur(d.med)}` : d.est_avg != null ? `≈ по ${d.est_n} отчётам, обычно ${dur(d.est_med)}` : "нет отчётов «до»"}</div></div>
+            <div class="sk"><small>Самая долгая</small><b>${tm(d.max, d.est_max)}</b>${cmpLine(d.max != null ? d.max : d.est_max, pv.max != null ? pv.max : pv.est_max, pl, null, dur)}<div class="was">самая быстрая ${tm(d.min, d.est_min)}</div></div>
             <div class="sk"><small>Без отчёта «до» / не закрыто</small><b class="${noBefore + forced ? "warn" : ""}">${noBefore} / ${forced}</b><div class="cmp"><em>${esc(pl)}: ${pv.no_before} / ${pv.forced}</em></div><div class="was">такие уборки без времени</div></div></div>
           <div class="note pl-note">${per.current ? `Считаются дни с 1 по ${per.days} ${MONTHS_FULL[m - 1]} включительно и сравниваются с теми же днями прошлого месяца (${esc(pl)}).` : `Весь месяц; сравнение — с прошлым месяцем (${esc(pl)}).`}</div>
           <div class="card"><div class="ch"><h3>Горничные</h3></div><div class="pl-people">${d.staff.map((r) => `<div class="pl-p">
             <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n">${r.count} <small>${plural(r.count, "уборка", "уборки", "уборок").replace(/^\d+\s/, "")}</small></span></div>
-            <div class="pl-kv"><span>Среднее</span><b>${dur(r.avg)}</b></div>
-            <div class="pl-kv"><span>Быстрее – дольше</span><b>${dur(r.min)} – ${dur(r.max)}</b></div>
+            <div class="pl-kv"><span>Среднее</span><b>${tm(r.avg, r.est_med)}</b></div>
+            <div class="pl-kv"><span>Быстрее – дольше</span><b>${r.min != null ? `${dur(r.min)} – ${dur(r.max)}` : r.est_min != null ? `≈ ${dur(r.est_min)} – ${dur(r.est_max)}` : "—"}</b></div>
             <div class="pl-kv"><span>Переход</span><b class="${r.travel_avg > 60 ? "warn" : ""}">${r.travel_avg != null ? `${dur(r.travel_avg)} (макс ${dur(r.travel_max)})` : "—"}</b></div>
-            ${pv.staff[r.staff] ? `<div class="pl-prev">${esc(pl)}: ${plural(pv.staff[r.staff].count, "уборка", "уборки", "уборок")} · ср. ${dur(pv.staff[r.staff].avg)}</div>` : `<div class="pl-prev">${esc(pl)}: уборок не было</div>`}
+            ${pv.staff[r.staff] ? `<div class="pl-prev">${esc(pl)}: ${plural(pv.staff[r.staff].count, "уборка", "уборки", "уборок")} · ср. ${tm(pv.staff[r.staff].avg, pv.staff[r.staff].est_med)}</div>` : `<div class="pl-prev">${esc(pl)}: уборок не было</div>`}
             ${r.no_before || r.forced ? `<div class="pl-tags">${r.no_before ? `<span class="badge b-warn">без «до»: ${r.no_before}</span>` : ""}${r.forced ? `<span class="badge b-bad">не закрыто: ${r.forced}</span>` : ""}</div>` : ""}</div>`).join("")}</div></div>
-          <div class="card"><div class="ch"><h3>Квартиры · среднее время</h3></div><div class="pl-apts">${d.apartments.map((a) => `<div class="pl-a"><b>${esc(a.apartment)}</b><div class="pl-bar-t"><i style="width:${Math.round((a.avg || 0) / maxApt * 100)}%"></i></div><span>${dur(a.avg)}</span><small>${a.count} уб.${a.min != null && a.max !== a.min ? ` · ${dur(a.min)}–${dur(a.max)}` : ""}</small></div>`).join("")}</div></div>
+          <div class="card"><div class="ch"><h3>Квартиры · среднее время уборки</h3></div><div class="pl-apts">${d.apartments.map((a) => `<div class="pl-a"><b>${esc(a.apartment)}</b><div class="pl-bar-t"><i style="width:${Math.round((aAvg(a) || 0) / maxApt * 100)}%"></i></div><span>${tm(a.avg, a.est_med)}</span><small>${a.count} уб.${a.avg != null ? (a.min != null && a.max !== a.min ? ` · ${dur(a.min)}–${dur(a.max)}` : "") : a.est_n ? ` · оценка по ${a.est_n}${a.est_n > 1 && a.est_max !== a.est_min ? ` · ${dur(a.est_min)}–${dur(a.est_max)}` : ""}` : " · без времени"}</small></div>`).join("")}</div>
+            ${d.avg == null || d.est_n > d.staff.reduce((x, r) => x + (r.timed || 0), 0) ? `<div class="note" style="margin-top:10px">≈ — оценка: время между двумя отчётами одной горничной за день (переход между квартирами входит; первая квартира дня без оценки, паузы больше 3 часов не считаются), по квартире — обычное значение. Точное время считается, когда перед уборкой присылают кружок и «до 103».</div>` : ""}</div>
           <div class="card"><div class="ch"><h3>Журнал уборок</h3></div><div class="pl-log">${byDate(d.log, (r) => {
             let t, cls = "";
             if (r.open) { t = `начата ${esc(r.start)} · ещё идёт`; cls = "warn"; }
             else if (r.forced) { t = `${esc(r.start || "—")} → не закрыта горничной`; cls = "bad"; }
-            else if (r.no_before) { t = `закончена ${esc(r.end)} · без отчёта «до»`; cls = "warn"; }
+            else if (r.no_before) { t = r.est_min != null ? `закончена ${esc(r.end)} · <b>≈ ${dur(r.est_min)}</b>` : `закончена ${esc(r.end)} · без отчёта «до»`; cls = r.est_min != null ? "" : "warn"; }
             else t = `${esc(r.start)}–${esc(r.end)} · <b>${dur(r.duration_min)}</b>`;
             return `<div class="pl-r"><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t ${cls}">${t}${r.travel_min != null ? ` <em class="${r.travel_min > 60 ? "warn" : ""}">🚶 ${dur(r.travel_min)}</em>` : ""}</span></div>`;
           }, st.all ? 0 : 7)}</div></div>`;
@@ -2103,12 +2147,64 @@
             <div class="pl-kv"><span>Опозданий</span><b class="${r.late ? "warn" : ""}">${r.late}${r.late_min ? ` · ${dur(r.late_min)}` : ""}</b></div>
             <div class="pl-kv"><span>Неявок</span><b class="${r.absent ? "bad" : ""}">${r.absent}</b></div>
             <div class="pl-kv"><span>Средний приход</span><b>${esc(r.avg_arrival || "—")}</b></div>
+            ${r.far ? `<div class="pl-kv"><span>Отметка не у объекта</span><b class="warn">${r.far}</b></div>` : ""}
             <div class="pl-prev">${pv.staff[r.staff] ? `${esc(pl)}: вовремя ${pv.staff[r.staff].ok} · опозданий ${pv.staff[r.staff].late} · неявок ${pv.staff[r.staff].absent}` : `${esc(pl)}: отметок не было`}</div></div>`; }).join("")}</div></div>
-          <div class="card"><div class="ch"><h3>Журнал приходов</h3></div><div class="pl-log">${byDate(d.log, (r) => {
+          <div class="card"><div class="ch"><h3>Журнал приходов</h3><span class="muted small">📍 — где отметился, расстояние до объекта</span></div><div class="pl-log">${byDate(d.log, (r) => {
             const s = r.status === "absent" ? `<span class="bad">неявка</span>` : r.status === "late" ? `<b>${esc(r.time || "")}</b> <span class="warn">опоздание ${dur(r.late_minutes)}</span>` : `<b>${esc(r.time || "")}</b> <span class="ok">вовремя</span>`;
-            return `<div class="pl-r"><span class="pl-mk">${r.status === "absent" ? "❌" : r.status === "late" ? "⚠️" : "✅"}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t">${s}</span></div>`;
+            const loc = r.lat != null ? ` <a class="pl-loc${r.far ? " warn" : ""}" href="https://maps.google.com/?q=${r.lat},${r.lng}" target="_blank" rel="noopener" title="Открыть на карте">📍 ${r.dist_m < 1000 ? r.dist_m + " м" : (r.dist_m / 1000).toFixed(1).replace(".", ",") + " км"}</a>` : "";
+            return `<div class="pl-r"><span class="pl-mk">${r.status === "absent" ? "❌" : r.status === "late" ? "⚠️" : "✅"}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t">${s}${loc}</span></div>`;
           }, st.all ? 0 : 7)}</div></div>`;
       }
+    } else if (st.view === "days") {
+      const d = await get(`/staff/days?month=${st.ym}`);
+      if (stale(seq)) return;
+      const t = d.totals, per = d.period;
+      const days = st.onlyMissed ? d.days.filter((x) => x.missed.length) : d.days;
+      const line = (mk, r, txt, cls) => `<div class="pl-r"><span class="pl-mk">${mk}</span><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff || r.guest || "")}</span><span class="pl-t ${cls || ""}">${txt}</span></div>`;
+      const dayHtml = (x) => `<div class="pl-day"><div class="pl-dh">${esc(dShort(x.date))}<span>${esc(C.WD ? C.WD[new Date(x.date + "T00:00").getDay()] : "")} · выездов ${x.due}${x.missed.length ? ` · <b class="bad">не убрано ${x.missed.length}</b>` : x.waiting.length ? ` · ждём ${x.waiting.length}` : x.due ? " · всё убрано" : ""}</span></div>
+          ${x.missed.map((r) => line("❌", r, `нет отчёта об уборке${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "bad")).join("")}
+          ${x.waiting.map((r) => line("⏳", r, `ждём уборку${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "warn")).join("")}
+          ${x.late.map((r) => line("↪️", r, `убрано на следующий день${r.end ? ` в ${esc(r.end)}` : ""}`, "warn")).join("")}
+          ${x.done.map((r) => line("✅", r, r.start ? `${esc(r.start)}–${esc(r.end || "")}` : r.end ? `в ${esc(r.end)}` : "убрано")).join("")}
+          ${x.extra.map((r) => line("➕", r, `уборка без выезда${r.end ? ` · ${esc(r.end)}` : ""}`, "muted")).join("")}</div>`;
+      const shown = st.all ? days : days.slice(0, 7);
+      body = `<div class="st-kpis">
+          <div class="sk"><small>Выездов${per.current ? ` с 1 по ${per.days} ${MONTHS_FULL[m - 1]}` : " за месяц"}</small><b>${t.due}</b><div class="was">столько уборок нужно было сделать</div></div>
+          <div class="sk"><small>Убрано</small><b class="ok">${t.done + t.late}</b><div class="was">${t.late ? `из них на следующий день: ${t.late}` : "в день выезда"}</div></div>
+          <div class="sk"><small>Не убрано (нет отчёта)</small><b class="${t.missed ? "bad" : ""}">${t.missed}</b><div class="was">${t.missed ? plural(t.missed_days, "день", "дня", "дней") + " с пропусками" : "пропусков нет"}${t.waiting ? ` · сегодня ждём: ${t.waiting}` : ""}</div></div>
+          <div class="sk"><small>Уборок без выезда</small><b>${t.extra}</b><div class="was">гость живёт, генеральная или номер квартиры с ошибкой</div></div></div>
+        <div class="note pl-note">Выезды берутся из шахматки, уборки — из отчётов горничных в Telegram. Уборка засчитывается в день выезда или на следующий день. Поэтому «Уборок» на первой вкладке может быть больше или меньше, чем выездов.</div>
+        <div class="card"><div class="ch"><h3>Дни</h3><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pl-miss" ${st.onlyMissed ? "checked" : ""} /> только дни с пропусками</label></div>
+          <div class="pl-log">${shown.length ? shown.map(dayHtml).join("") : `<div class="empty-s">${st.onlyMissed ? "Дней с пропущенными уборками нет 👍" : "За этот месяц выездов нет"}</div>`}
+          ${!st.all && days.length > 7 ? `<button class="btn ghost pl-more" data-more="1">Показать все дни (${days.length})</button>` : ""}</div></div>`;
+    } else if (st.view === "team") {
+      const d = await get(`/staff/team?month=${st.ym}`);
+      if (stale(seq)) return;
+      st.names = d.names; S.cache.staffTeam = d;
+      const t = d.totals;
+      const kc = (v) => v == null ? "" : v >= 90 ? "ok" : v >= 70 ? "warn" : "bad";
+      const person = (r) => `<div class="pl-p">
+          <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n ${kc(r.kpi)}">${r.kpi != null ? r.kpi + "%" : "—"} <small>KPI</small></span></div>
+          ${r.parts.map((x) => `<div class="pl-kpi"><span>${esc(x.label)}</span><div class="pl-bar-t"><i style="width:${x.pct || 0}%"></i></div><b class="${kc(x.pct)}">${x.pct}%</b><small>${esc(x.text)}</small></div>`).join("")}
+          <div class="pl-kv"><span>Приходы</span><b>${r.days ? `${r.days} · опозд. ${r.late}${r.late_min ? ` (${dur(r.late_min)})` : ""}${r.absent ? ` · неявок ${r.absent}` : ""}` : r.absent ? `неявок ${r.absent}` : "—"}</b></div>
+          <div class="pl-kv"><span>Уборки</span><b>${r.cleanings ? `${r.cleanings} · ср. ${tm(r.avg, r.est_med)}` : "—"}</b></div>
+          <div class="pl-money">
+            <div class="pl-kv"><span>Оклад</span><b><button class="lnk" data-terms="${esc(r.staff)}" data-sal="${r.salary || 0}">${som(r.salary)} ✎</button></b></div>
+            ${r.bonuses ? `<div class="pl-kv"><span>Премии</span><b class="ok">+${som(r.bonuses)}</b></div>` : ""}
+            ${r.fines ? `<div class="pl-kv"><span>Штрафы</span><b class="bad">−${som(r.fines)}</b></div>` : ""}
+            <div class="pl-kv"><span>К выплате</span><b>${som(r.due)}</b></div>
+            <div class="pl-kv"><span>Выплачено</span><b>${som(r.paid)}</b></div>
+            <div class="pl-kv"><span>Остаток</span><b class="${r.balance > 0 ? "warn" : ""}">${som(r.balance)}</b></div></div>
+          <div class="pl-acts"><button class="btn sm" data-pen="fine" data-who="${esc(r.staff)}">− Штраф</button><button class="btn sm" data-pen="bonus" data-who="${esc(r.staff)}">+ Премия</button><button class="btn sm" data-pay="${esc(r.staff)}">Выплата</button></div></div>`;
+      body = `<div class="st-kpis">
+          <div class="sk"><small>Штрафы за месяц</small><b class="${t.fines ? "bad" : ""}">${som(t.fines)}</b><div class="was">${plural(d.penalties.filter((x) => x.kind === "fine").length, "запись", "записи", "записей")}</div></div>
+          <div class="sk"><small>Премии</small><b class="${t.bonuses ? "ok" : ""}">${som(t.bonuses)}</b><div class="was">${plural(d.penalties.filter((x) => x.kind === "bonus").length, "запись", "записи", "записей")}</div></div>
+          <div class="sk"><small>Выплачено</small><b>${som(t.paid)}</b><div class="was">оклады ${som(t.salary)}</div></div>
+          <div class="sk"><small>Осталось выплатить</small><b class="${t.balance > 0 ? "warn" : ""}">${som(t.balance)}</b><div class="was">оклад + премии − штрафы − выплаты</div></div></div>
+        <div class="note pl-note">KPI — среднее из трёх долей: явка (отметился геолокацией, а не неявка), пришёл вовремя (до ${esc(d.shift_start || "начала смены")}), уборки с отчётом «до» и «после». Штрафы, премии и выплаты — те же, что в Telegram-дашборде.</div>
+        <div class="card"><div class="ch"><h3>Сотрудники</h3><button class="btn sm" data-pen="fine" data-who="">− Штраф / + премия</button></div>${d.people.length ? `<div class="pl-people">${d.people.map(person).join("")}</div>` : `<div class="empty-s">За этот месяц нет ни приходов, ни уборок, ни выплат.</div>`}</div>
+        <div class="card"><div class="ch"><h3>Штрафы и премии</h3></div><div class="pl-log">${d.penalties.length ? d.penalties.map((x) => `<div class="pl-r"><span class="pl-mk">${x.kind === "bonus" ? "🎁" : "⚠️"}</span><span class="pl-who"><b>${esc(x.staff)}</b> <span class="muted small">${esc(x.reason || "")}</span></span><span class="pl-t"><b class="${x.kind === "bonus" ? "ok" : "bad"}">${x.kind === "bonus" ? "+" : "−"}${som(x.amount)}</b> <span class="muted small">${esc(dShort(x.at))}</span></span><button class="pl-del" data-pdel="${x.id}" aria-label="Удалить">×</button></div>`).join("") : `<div class="empty-s">Штрафов и премий за месяц нет</div>`}</div></div>
+        <div class="card"><div class="ch"><h3>Выплаты</h3></div><div class="pl-log">${d.payments.length ? d.payments.map((x) => `<div class="pl-r"><span class="pl-mk">💸</span><span class="pl-who"><b>${esc(x.staff)}</b> <span class="muted small">${esc(x.note || "")}</span></span><span class="pl-t"><b>${som(x.amount)}</b> <span class="muted small">${esc(dShort(x.at))}</span></span><button class="pl-del" data-paydel="${x.id}" aria-label="Удалить">×</button></div>`).join("") : `<div class="empty-s">Выплат за месяц нет</div>`}</div></div>`;
     } else {
       const d = await get("/staff/supplies");
       if (stale(seq)) return;
@@ -2125,6 +2221,7 @@
     $("main").innerHTML = `${head}<div class="pl-wrap">${body}</div>`;
     const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
     $("pl-seg").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (!b || b.dataset.view === st.view) return; st.view = b.dataset.view; st.all = false; navigate(); });
+    const om = $("pl-miss"); if (om) om.addEventListener("change", () => { st.onlyMissed = om.checked; st.all = false; navigate(); });
     const f = $("pl-add");
     if (f) f.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -2137,6 +2234,16 @@
       const mon = e.target.closest("[data-mon]");
       if (mon && !mon.disabled) { st.ym = ymShift(st.ym, parseInt(mon.dataset.mon, 10)); st.all = false; return navigate(); }
       if (e.target.closest("[data-more]")) { st.all = true; return navigate(); }
+      const pn = e.target.closest("[data-pen]");
+      if (pn) return penaltyForm(pn.dataset.pen, pn.dataset.who, st.names);
+      const py = e.target.closest("[data-pay]");
+      if (py) return payForm(py.dataset.pay);
+      const tr = e.target.closest("[data-terms]");
+      if (tr) return termsForm(tr.dataset.terms, tr.dataset.sal);
+      const pd = e.target.closest("[data-pdel]");
+      if (pd) { if (!confirm("Удалить эту запись?")) return; try { await del(`/staff/penalties/${pd.dataset.pdel}`); navigate(); } catch (err) { toast(err.message); } return; }
+      const pyd = e.target.closest("[data-paydel]");
+      if (pyd) { if (!confirm("Удалить эту выплату?")) return; try { await del(`/staff/pay/${pyd.dataset.paydel}`); navigate(); } catch (err) { toast(err.message); } return; }
       const bu = e.target.closest("[data-buy]");
       if (bu) { try { await patch(`/staff/supplies/${bu.dataset.buy}`, { bought: bu.dataset.b === "1" }); navigate(); } catch (err) { toast(err.message); } return; }
       const sd = e.target.closest("[data-sdel]");

@@ -52,12 +52,12 @@ with TestClient(app) as cl:
     assert [a["apartment"] for a in d["apartments"]] == ["A-207", "B-905"] and len(d["log"]) == 3, d
     # v126: the running month = 1–7 Dec, compared with 1–7 Nov (the 28 Nov cleaning is outside)
     assert d["period"]["current"] and d["period"]["to"] == "2026-12-07" and d["period"]["prev_to"] == "2026-11-07", d["period"]
-    assert d["prev"]["total"] == 1 and d["prev"]["avg"] == 90 and d["prev"]["staff"] == {"Мадина": {"count": 1, "avg": 90}}, d["prev"]
+    assert d["prev"]["total"] == 1 and d["prev"]["avg"] == 90 and d["prev"]["staff"] == {"Мадина": {"count": 1, "avg": 90, "est_med": 90}}, d["prev"]
     n = cl.get("/api/crm/staff/cleaning?month=2026-11").json()
     assert n["total"] == 2 and not n["period"]["current"] and n["period"]["to"] == "2026-11-30" and n["prev"]["total"] == 0, n["period"]
     a = cl.get("/api/crm/staff/attendance?month=2026-12").json()
     dil = next(x for x in a["rows"] if x["staff"] == "Дилноза"); mad = next(x for x in a["rows"] if x["staff"] == "Мадина")
-    assert dil == {"staff": "Дилноза", "days": 2, "ok": 1, "late": 1, "late_min": 20, "absent": 0, "avg_arrival": "09:07"}, dil
+    assert dil == {"staff": "Дилноза", "days": 2, "ok": 1, "late": 1, "late_min": 20, "absent": 0, "avg_arrival": "09:07", "far": 0}, dil
     assert mad["absent"] == 1 and mad["days"] == 0 and len(a["log"]) == 3, a
     assert a["totals"] == {"days": 2, "ok": 1, "late": 1, "late_min": 20, "absent": 1, "ok_pct": 50}, a["totals"]
     assert a["prev"]["days"] == 1 and a["prev"]["late"] == 1 and a["prev"]["ok_pct"] == 0 and a["prev"]["staff"]["Мадина"]["late"] == 1, a["prev"]
