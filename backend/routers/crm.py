@@ -1257,6 +1257,14 @@ def _strip_secrets(d: dict, user: dict) -> dict:
     return d
 
 
+@router.get("/channels/whatsapp/qr")
+def whatsapp_qr(user: dict = Depends(admin_user)):  # noqa: B008
+    """Light poll for the QR card: WhatsApp changes the code every ~20 s and refuses an old one
+    («Scan the QR code again»), so the page refreshes just the picture every few seconds."""
+    st = inbox.bridge_status(fresh=True)
+    return {k: st.get(k) for k in ("status", "qr", "qrAt", "error", "code", "events", "me")}
+
+
 @router.get("/channels")
 def channels(user: dict = Depends(current_user)):  # noqa: B008
     st = inbox.bridge_status(fresh=True)  # the QR / connection page must not show a stale state

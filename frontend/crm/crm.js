@@ -1003,10 +1003,11 @@
   }
 
   // ---- channels ---------------------------------------------------------------
-  let chTimer = null;
+  let chTimer = null, qrTimer = null;
   let tgStep = null; // telegram login: null | "code" | "password"
+  const waEvents = (w) => w.events && w.events.length ? w.events.slice().reverse().map((e) => `${esc(dtShort(e.at))} — ${esc(e.text)}${e.times > 1 ? ` <b>×${e.times}</b>` : ""}`).join("<br>") : "";
   ROUTES.channels = async () => {
-    clearInterval(chTimer);
+    clearInterval(chTimer); clearInterval(qrTimer);
     const seq = S.navSeq;
     const admin = S.me.role === "admin";
     const render = async () => {
@@ -1060,9 +1061,9 @@
             <div class="muted small">Как WhatsApp Web: бесплатно, телефон работает как обычно. Чатов: ${w.chats}</div></div>
           <div class="row-actions" style="justify-content:flex-end">${admin && wz.configured ? `<button class="btn ${w.direct ? "" : "primary"}" id="wa-direct">${w.direct ? "Вернуть ответы через Wazzup" : "Отвечать напрямую, без Wazzup"}</button>` : ""}${ok && admin ? `<button class="btn danger" id="wa-off">Отключить</button>` : ""}</div></div>
           ${w.direct && wz.configured ? `<div class="muted small" style="margin-top:8px">Компьютер-сервер с окном «Nova WhatsApp» должен быть включён. Когда ответы пошли напрямую — подписку Wazzup можно отключить.</div>` : ""}
-          ${w.qr && admin && (w.direct || !wz.configured) ? `<ol class="muted small" style="margin:14px 0 0 18px"><li>WhatsApp на рабочем телефоне → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" src="${esc(w.qr)}" alt="QR" /><div class="muted small" style="text-align:center">Код обновляется сам</div>` : ""}
+          ${w.qr && admin && (w.direct || !wz.configured) ? `<ol class="muted small" style="margin:14px 0 0 18px"><li>WhatsApp на рабочем телефоне → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" id="wa-qr" src="${esc(w.qr)}" alt="QR"${w.status === "qr" ? "" : ' style="opacity:.25"'} /><div class="muted small" style="text-align:center">Код обновляется сам каждые ~20 секунд — сканируйте тот, что на экране сейчас</div>` : ""}
           ${!ok && w.status !== "offline" && !admin ? `<div class="muted small" style="margin-top:10px">QR-код видит администратор.</div>` : ""}
-          ${!ok && admin && w.events && w.events.length ? `<details class="small" style="margin-top:10px"${w.code && w.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" style="margin-top:6px">${w.events.slice().reverse().map((e) => `${esc(dtShort(e.at))} — ${esc(e.text)}${e.times > 1 ? ` <b>×${e.times}</b>` : ""}`).join("<br>")}</div></details>` : ""}
+          ${!ok && admin && w.events && w.events.length ? `<details class="small" style="margin-top:10px"${w.code && w.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" id="wa-events" style="margin-top:6px">${waEvents(w)}</div></details>` : ""}
           ${w.status === "offline" && !wz.configured ? `<div class="muted small" style="margin-top:10px">На компьютере с ботом запустите <b>restart_all.bat</b>. Нужен Node.js (README, раздел «Чаты»).</div>` : ""}
         </div>
         <div class="card"><h3>WhatsApp Business — официальный Cloud API ${wc.phone ? `<span class="muted">${esc(wc.phone)}</span>` : ""}</h3>
@@ -1113,6 +1114,20 @@
     await render();
     // the page fans out to the bridge, Wazzup, Meta and Telegram on every render: not more often
     // than every 30 s, not while the tab is hidden, and not while the user is typing or reading an opened <details>
+    // the QR picture alone, every 3 s: WhatsApp refuses a code older than ~20 s («Scan the QR code again»)
+    qrTimer = setInterval(async () => {
+      if (S.route !== "channels" || stale(seq)) { clearInterval(qrTimer); return; }
+      if (document.visibilityState !== "visible" || !$("wa-qr")) return;
+      try {
+        const st = await get("/channels/whatsapp/qr");
+        if (st.status === "connected") { toast("WhatsApp подключён"); render(); return; }
+        const img = $("wa-qr");
+        if (img && st.qr && img.getAttribute("src") !== st.qr) img.setAttribute("src", st.qr);
+        if (img) img.style.opacity = st.qr && st.status === "qr" ? "1" : "0.25";  // no fresh code right now: don't offer an old one
+        const ev = $("wa-events");
+        if (ev) ev.innerHTML = waEvents(st);
+      } catch (e) { /* the next tick */ }
+    }, 3000);
     chTimer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       const main = $("main");

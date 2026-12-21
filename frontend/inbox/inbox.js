@@ -816,7 +816,7 @@
       else html += `<div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
     } else if (st.status === "offline") {
       html += `<p>Программа-мост WhatsApp не запущена на компьютере. Запустите <b>restart_all.bat</b> (или <b>start_wa.bat</b>) — должно открыться окно «Nova WhatsApp».</p><div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
-    } else if (st.qr && S.me.owner) {
+    } else if (st.qr && st.status === "qr" && S.me.owner) {  // an old code (between connections) is refused by WhatsApp
       html += `<ol><li>Откройте WhatsApp на рабочем телефоне</li><li>Настройки → <b>Связанные устройства</b> → Привязка устройства</li><li>Наведите камеру на этот код</li></ol>
         <img class="ib-qr" src="${esc(st.qr)}" alt="QR" /><p style="text-align:center">Код обновляется сам каждые ~20 секунд</p>
         <div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
