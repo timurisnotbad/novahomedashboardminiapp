@@ -1062,6 +1062,7 @@
           ${w.direct && wz.configured ? `<div class="muted small" style="margin-top:8px">Компьютер-сервер с окном «Nova WhatsApp» должен быть включён. Когда ответы пошли напрямую — подписку Wazzup можно отключить.</div>` : ""}
           ${w.qr && admin && (w.direct || !wz.configured) ? `<ol class="muted small" style="margin:14px 0 0 18px"><li>WhatsApp на рабочем телефоне → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" src="${esc(w.qr)}" alt="QR" /><div class="muted small" style="text-align:center">Код обновляется сам</div>` : ""}
           ${!ok && w.status !== "offline" && !admin ? `<div class="muted small" style="margin-top:10px">QR-код видит администратор.</div>` : ""}
+          ${!ok && admin && w.events && w.events.length ? `<details class="small" style="margin-top:10px"${w.code && w.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" style="margin-top:6px">${w.events.slice().reverse().map((e) => `${esc(dtShort(e.at))} — ${esc(e.text)}${e.times > 1 ? ` <b>×${e.times}</b>` : ""}`).join("<br>")}</div></details>` : ""}
           ${w.status === "offline" && !wz.configured ? `<div class="muted small" style="margin-top:10px">На компьютере с ботом запустите <b>restart_all.bat</b>. Нужен Node.js (README, раздел «Чаты»).</div>` : ""}
         </div>
         <div class="card"><h3>WhatsApp Business — официальный Cloud API ${wc.phone ? `<span class="muted">${esc(wc.phone)}</span>` : ""}</h3>

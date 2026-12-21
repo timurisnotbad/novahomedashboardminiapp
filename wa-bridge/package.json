@@ -5,10 +5,14 @@
   "description": "WhatsApp connection for the Nova Home shared inbox (QR login, like WhatsApp Web)",
   "type": "module",
   "main": "bridge.mjs",
-  "scripts": { "start": "node bridge.mjs" },
-  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bridge.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "@whiskeysockets/baileys": "7.2.4",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4"
   }

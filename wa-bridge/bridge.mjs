@@ -70,8 +70,38 @@ fs.mkdirSync(MEDIA_DIR, { recursive: true });
 const logger = pino({ level: ENV.WA_LOG_LEVEL || "warn" });
 const log = (...a) => console.log(new Date().toISOString().slice(0, 19).replace("T", " "), ...a);
 
+// what WhatsApp answered recently: the CRM shows it under the QR code (status → events)
+function note(text) {
+  text = String(text).slice(0, 300);
+  const last = state.events[state.events.length - 1];
+  if (last && last.text === text) { last.at = new Date().toISOString(); last.times = (last.times || 1) + 1; return; }  // a reconnect loop: one line with a count
+  state.events.push({ at: new Date().toISOString(), text });
+  if (state.events.length > 12) state.events.splice(0, state.events.length - 12);
+}
+
+// close codes in words (Baileys DisconnectReason)
+const CODE_RU = {
+  401: "WhatsApp отвязал это устройство (вышли на телефоне или привязка не прошла) — нужен новый QR",
+  403: "WhatsApp запретил вход для этого номера",
+  405: "WhatsApp отклонил версию клиента",
+  408: "нет связи с WhatsApp (сеть сервера)",
+  411: "несовпадение устройств — нужен новый QR",
+  428: "WhatsApp закрыл соединение",
+  440: "этот вход открыт в другом месте (работает вторая копия моста?)",
+  500: "сессия повреждена — нужен новый QR",
+  503: "WhatsApp временно недоступен",
+  515: "перезапуск после привязки — это нормально",
+};
+
+// the session folder may be a link to the data volume (Docker): empty it, never remove it
+function clearAuth() {
+  try {
+    for (const f of fs.readdirSync(AUTH_DIR)) fs.rmSync(path.join(AUTH_DIR, f), { recursive: true, force: true });
+  } catch (e) { /* nothing saved yet */ }
+}
+
 // ---- state ------------------------------------------------------------------
-const state = { status: "starting", qr: null, qrAt: null, me: null, error: null, since: Date.now() };
+const state = { status: "starting", qr: null, qrAt: null, me: null, error: null, code: null, since: Date.now(), events: [] };
 let sock = null;
 let reconnectTimer = null;
 
@@ -237,7 +267,7 @@ const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(()
 async function pickVersion() {
   const pinned = String(ENV.WA_VERSION || "").trim().split(/[.,\s]+/).map(Number);
   if (pinned.length === 3 && pinned.every((n) => Number.isInteger(n) && n > 0)) return { version: pinned, from: "WA_VERSION" };
-  const sources = [["web.whatsapp.com", fetchLatestWaWebVersion], ["library list", fetchLatestBaileysVersion]];
+  const sources = [["library list", fetchLatestBaileysVersion], ["web.whatsapp.com", fetchLatestWaWebVersion]];
   if (versionTurn % 2) sources.reverse();
   for (const [from, fn] of sources) {
     try {
@@ -272,17 +302,21 @@ async function connect() {
   me.ev.on("connection.update", async (u) => {
     if (me !== sock) return;
     if (u.qr) {
+      if (state.status !== "qr") note("показан QR-код");  // once per series: the code itself refreshes every ~20 s
       state.status = "qr";
       state.qr = await QRCode.toDataURL(u.qr, { margin: 1, width: 320 });
       state.qrAt = Date.now();
       log("QR code ready — open «Чаты» → Подключение and scan it with the business phone");
     }
+    if (u.isNewLogin) note("телефон привязал устройство — переподключаюсь с новым входом");
     if (u.connection === "open") {
       state.status = "connected";
       state.qr = null;
       state.error = null;
       state.since = Date.now();
       state.me = me.user ? { id: jidNormalizedUser(me.user.id), name: me.user.name || null } : null;
+      state.code = null;
+      note("подключено: " + ((state.me && state.me.id) || ""));
       log("connected as", state.me && state.me.id);
       post({ event: "status", status: "connected", me: state.me });
     }
@@ -290,13 +324,16 @@ async function connect() {
       const code = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output
         ? u.lastDisconnect.error.output.statusCode : 0;
       const loggedOut = code === DisconnectReason.loggedOut;
-      state.error = (u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.message) || null;
-      log("connection closed, code", code, state.error || "");
+      const why = (u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.message) || "";
+      state.code = code || null;
+      state.error = [code ? `${code}${CODE_RU[code] ? " — " + CODE_RU[code] : ""}` : "", why].filter(Boolean).join(" · ") || null;
+      note("соединение закрыто: " + (state.error || "без кода"));
+      log("connection closed, code", code, why);
       if (loggedOut) {
         // unlinked from the phone: forget the session and show a fresh QR
         state.status = "logged_out";
         state.me = null;
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        clearAuth();
         post({ event: "status", status: "logged_out" });
         reconnectTimer = setTimeout(connect, 2000);
       } else {
@@ -480,7 +517,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && req.url === "/logout") {
       try { if (sock) await sock.logout(); } catch (e) { /* already gone */ }
-      fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+      clearAuth();
       state.status = "logged_out";
       state.me = null;
       setTimeout(connect, 1500);
