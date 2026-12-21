@@ -27,7 +27,7 @@ r = inbox._dispatch_send("wz", {"jid": JID, "text": "a"}); assert r["id"] == "wz
 
 # switch on: through the bridge, the chat becomes a direct one
 crm.set_setting("wa_direct", "1")
-r = inbox._dispatch_send("wz", {"jid": JID, "text": "b"}); assert r == {"id": "B1"} and BR[0] == ("/send", {"jid": JID, "text": "b"}) and len(WZ) == 1, (r, BR, WZ)
+r = inbox._dispatch_send("wz", {"jid": JID, "text": "b"}); assert r == {"id": "B1"} and BR[0] == ("/send", {"jid": JID, "text": "b", "account": "main"}) and len(WZ) == 1, (r, BR, WZ)
 assert chan() == "wa", chan()
 
 # bridge down: Wazzup is still the fallback

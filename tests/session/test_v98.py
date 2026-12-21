@@ -44,7 +44,7 @@ for who, mid_, msg in ((other, m1, "Чужое"), (staff, m1 + 1, "только 
     try: inbox.edit_sent(mid_, "x", who); raise AssertionError(msg)
     except inbox.BridgeError as exc: assert msg.lower() in str(exc).lower(), (msg, exc)
 m = inbox.edit_sent(m1, "Привет!", staff)
-assert m["text"] == "Привет!" and m["edited_at"] and CH[-1] == ("wa", "edit", {"jid": "edit-test@c.us", "id": "ABC123", "text": "Привет!", "has_media": False}), (m, CH)
+assert m["text"] == "Привет!" and m["edited_at"] and CH[-1] == ("wa", "edit", {"jid": "edit-test@c.us", "id": "ABC123", "text": "Привет!", "has_media": False, "account": ""}), (m, CH)
 m = inbox.delete_sent(m1, owner)
 assert m["deleted_at"] and CH[-1][1] == "delete"
 try: inbox.edit_sent(m1, "y", owner); raise AssertionError("edited deleted")

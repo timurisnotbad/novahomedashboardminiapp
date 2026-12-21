@@ -1250,6 +1250,8 @@ def _strip_secrets(d: dict, user: dict) -> dict:
     wz.pop("webhook_url", None)
     wa = d.get("whatsapp") or {}
     wa.pop("qr", None)
+    for a in wa.get("accounts") or []:
+        a.pop("qr", None)
     tg = d.get("telegram")
     if isinstance(tg, dict):
         for f in ("phone", "username"):
@@ -1262,7 +1264,22 @@ def whatsapp_qr(user: dict = Depends(admin_user)):  # noqa: B008
     """Light poll for the QR card: WhatsApp changes the code every ~20 s and refuses an old one
     («Scan the QR code again»), so the page refreshes just the picture every few seconds."""
     st = inbox.bridge_status(fresh=True)
-    return {k: st.get(k) for k in ("status", "qr", "qrAt", "error", "code", "events", "me")}
+    keys = ("id", "status", "qr", "qrAt", "error", "code", "events", "me", "linked")
+    return {**{k: st.get(k) for k in keys if k != "id"},
+            "accounts": [{k: a.get(k) for k in keys} for a in inbox.bridge_accounts()]}
+
+
+def _wa_accounts() -> list[dict]:
+    """The added WhatsApp numbers (not the main one) with their chat counts."""
+    with database.get_conn() as conn:
+        per = {r[0] or "": r[1] for r in conn.execute(
+            "SELECT wa_account, COUNT(*) FROM inbox_chats WHERE channel = 'wa' GROUP BY wa_account").fetchall()}
+    out = []
+    for a in inbox.bridge_accounts():
+        acc = inbox.wa_acc(a.get("id"))
+        if acc:
+            out.append({**a, "id": acc, "label": inbox.wa_label(acc), "chats": per.get(acc, 0)})
+    return out
 
 
 @router.get("/channels")
@@ -1282,7 +1299,7 @@ def channels(user: dict = Depends(current_user)):  # noqa: B008
     return _strip_secrets({
         "wazzup": safe("wazzup", wazzup.status),
         "booking_ext": safe("booking_ext", booking_ext.status),
-        "whatsapp": {**st, "chats": counts.get("wa", 0), "direct": inbox.wa_direct()},
+        "whatsapp": {**st, "chats": counts.get("wa", 0), "direct": inbox.wa_direct(), "accounts": _wa_accounts(), "multi": "accounts" in st},
         "whatsapp_cloud": {**safe("wa_cloud", meta_api.wa_status), "chats": counts.get("wac", 0)},
         "instagram": {**safe("instagram", meta_api.ig_status), "chats": counts.get("ig", 0)},
         "facebook": {**safe("facebook", meta_api.fb_status), "chats": counts.get("fb", 0)},
@@ -1357,13 +1374,27 @@ def tg_logout(user: dict = Depends(admin_user)):  # noqa: B008
     return {"ok": True}
 
 
+class WaAccountIn(BaseModel):
+    account: str = ""
+
+
 @router.post("/channels/whatsapp/logout")
-def wa_logout(user: dict = Depends(admin_user)):  # noqa: B008
+def wa_logout(body: WaAccountIn | None = None, user: dict = Depends(admin_user)):  # noqa: B008
+    """«Выйти» for one number: the main one shows a new QR code, an added one is removed (its chats stay)."""
     try:
-        inbox.bridge_logout()
+        res = inbox.bridge_logout((body.account if body else "") or "")
     except inbox.BridgeError as exc:
         raise HTTPException(status_code=424, detail=str(exc)) from exc
-    return {"ok": True}
+    return {"ok": True, "removed": bool(res.get("removed"))}
+
+
+@router.post("/channels/whatsapp/accounts")
+def wa_add_account(user: dict = Depends(admin_user)):  # noqa: B008
+    """«Добавить номер»: one more WhatsApp number with its own QR code."""
+    try:
+        return inbox.bridge_add_account()
+    except inbox.BridgeError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)) from exc
 
 
 def _cash_sheet_state() -> dict:

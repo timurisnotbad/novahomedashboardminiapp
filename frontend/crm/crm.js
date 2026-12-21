@@ -181,7 +181,7 @@
     S.route = r;
     const seq = ++S.navSeq;
     const TAB4 = ["home", "messages", "bookings", "cash"];
-    const navR = ({ revenue: "analytics", debts: "analytics", channels: "connections", integrations: "settings", commands: "settings", fields: "settings", pipelines: "settings", users: "settings" })[r] || r;
+    const navR = r === "analytics" && arg === "staff" ? "staff" : ({ revenue: "analytics", debts: "analytics", channels: "connections", integrations: "settings", commands: "settings", fields: "settings", pipelines: "settings", users: "settings" })[r] || r;
     document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === navR));
     document.querySelectorAll("#tabbar a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === (TAB4.includes(r) ? r : "more")));
     $("side").classList.remove("open");
@@ -1005,6 +1005,7 @@
   // ---- channels ---------------------------------------------------------------
   let chTimer = null, qrTimer = null;
   let tgStep = null; // telegram login: null | "code" | "password"
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
   const waEvents = (w) => w.events && w.events.length ? w.events.slice().reverse().map((e) => `${esc(dtShort(e.at))} — ${esc(e.text)}${e.times > 1 ? ` <b>×${e.times}</b>` : ""}`).join("<br>") : "";
   ROUTES.channels = async () => {
     clearInterval(chTimer); clearInterval(qrTimer);
@@ -1021,6 +1022,16 @@
       const ok = w.status === "connected";
       const num = w.me ? "+" + (w.me.id || "").split("@")[0].split(":")[0] : "";
       const state = (good, text) => `<div class="small ${good === true ? "ok" : good === false ? "bad" : "muted"}">${text}</div>`;
+      const waAcc = (a) => {
+        const on = a.status === "connected";
+        const anum = a.me ? "+" + (a.me.id || "").split("@")[0].split(":")[0] : "";
+        const txt = on ? "Подключён" : a.status === "offline" ? "Мост не запущен" : a.qr && a.status === "qr" ? "Отсканируйте QR-код телефоном этого номера" : a.linked ? "Переподключается… " + esc(a.error || "") : "Готовлю QR-код…";
+        return `<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div><b>${esc(a.label || "WhatsApp №" + a.id)}</b>${anum ? ` <span class="muted">${esc(anum)}</span>` : ""}${a.me && a.me.name ? ` <span class="muted">· ${esc(a.me.name)}</span>` : ""}${state(on ? true : a.linked ? false : null, txt)}${on || a.chats ? `<div class="muted small">Чатов: ${a.chats || 0}</div>` : ""}</div>
+            ${admin ? `<button class="btn sm ${on ? "danger" : ""}" data-wa-off="${esc(a.id)}">${on || a.linked ? "Выйти" : "Отменить"}</button>` : ""}</div>
+          ${admin && !on && !a.linked ? `<ol class="muted small" style="margin:8px 0 0 18px"><li>На телефоне с этим номером: WhatsApp → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" data-qr="${esc(a.id)}" data-st="${esc(a.status || "")}" src="${esc(a.qr || BLANK)}" alt="QR"${a.qr && a.status === "qr" ? "" : ' style="opacity:.25"'} />` : ""}
+          ${admin && !on && a.events && a.events.length ? `<details class="small" style="margin-top:6px"${a.code && a.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" data-ev="${esc(a.id)}" style="margin-top:6px">${waEvents(a)}</div></details>` : ""}</div>`;
+      };
       const cfgRow = (name, hint) => `<div class="muted small">${name}: <span class="mono">${esc(hint)}</span></div>`;
       const tgForm = !tg.configured ? "" : tg.authorized ? "" : !admin ? `<div class="muted small">Вход выполняет администратор.</div>` :
         tgStep === "code" || tg.pending_phone && tgStep !== "password" ? `<div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">Код из Telegram (${esc(tg.pending_phone || "")})</label><input class="field" id="tg-code" inputmode="numeric" placeholder="12345" /></div><div><button class="btn primary" id="tg-sign">Войти</button> <button class="btn link" id="tg-again">другой номер</button></div></div>`
@@ -1059,12 +1070,16 @@
         <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div><h3>WhatsApp напрямую (QR) ${num ? `<span class="muted">${esc(num)}</span>` : ""}</h3>${state(ok ? true : wz.configured && !w.direct ? null : false, ok ? (w.direct ? "Подключён · все ответы WhatsApp уходят напрямую, Wazzup не нужен" : wz.configured ? "Подключён · ответы пока идут через Wazzup" : "Подключён") : w.direct && w.status === "offline" ? "Включено, но мост не запущен (окно «Nova WhatsApp» на компьютере-сервере) — пока отвечаем через Wazzup, если он есть" : w.direct ? "Включено — отсканируйте QR-код ниже" : wz.configured ? "Не используется — WhatsApp идёт через Wazzup" : w.status === "offline" ? "Мост не запущен (окно «Nova WhatsApp»)" : w.status === "qr" || w.status === "logged_out" ? "Не привязан — отсканируйте QR-код" : "Подключение… " + esc(w.error || ""))}
             <div class="muted small">Как WhatsApp Web: бесплатно, телефон работает как обычно. Чатов: ${w.chats}</div></div>
-          <div class="row-actions" style="justify-content:flex-end">${admin && wz.configured ? `<button class="btn ${w.direct ? "" : "primary"}" id="wa-direct">${w.direct ? "Вернуть ответы через Wazzup" : "Отвечать напрямую, без Wazzup"}</button>` : ""}${ok && admin ? `<button class="btn danger" id="wa-off">Отключить</button>` : ""}</div></div>
+          <div class="row-actions" style="justify-content:flex-end">${admin && wz.configured ? `<button class="btn ${w.direct ? "" : "primary"}" id="wa-direct">${w.direct ? "Вернуть ответы через Wazzup" : "Отвечать напрямую, без Wazzup"}</button>` : ""}${ok && admin ? `<button class="btn danger" id="wa-off">Выйти</button>` : ""}</div></div>
           ${w.direct && wz.configured ? `<div class="muted small" style="margin-top:8px">Компьютер-сервер с окном «Nova WhatsApp» должен быть включён. Когда ответы пошли напрямую — подписку Wazzup можно отключить.</div>` : ""}
-          ${w.qr && admin && (w.direct || !wz.configured) ? `<ol class="muted small" style="margin:14px 0 0 18px"><li>WhatsApp на рабочем телефоне → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" id="wa-qr" src="${esc(w.qr)}" alt="QR"${w.status === "qr" ? "" : ' style="opacity:.25"'} /><div class="muted small" style="text-align:center">Код обновляется сам каждые ~20 секунд — сканируйте тот, что на экране сейчас</div>` : ""}
+          ${w.qr && admin && (w.direct || !wz.configured) ? `<ol class="muted small" style="margin:14px 0 0 18px"><li>WhatsApp на рабочем телефоне → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" id="wa-qr" data-qr="main" src="${esc(w.qr)}" alt="QR"${w.status === "qr" ? "" : ' style="opacity:.25"'} /><div class="muted small" style="text-align:center">Код обновляется сам каждые ~20 секунд — сканируйте тот, что на экране сейчас</div>` : ""}
           ${!ok && w.status !== "offline" && !admin ? `<div class="muted small" style="margin-top:10px">QR-код видит администратор.</div>` : ""}
-          ${!ok && admin && w.events && w.events.length ? `<details class="small" style="margin-top:10px"${w.code && w.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" id="wa-events" style="margin-top:6px">${waEvents(w)}</div></details>` : ""}
+          ${!ok && admin && w.events && w.events.length ? `<details class="small" style="margin-top:10px"${w.code && w.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" id="wa-events" data-ev="main" style="margin-top:6px">${waEvents(w)}</div></details>` : ""}
           ${w.status === "offline" && !wz.configured ? `<div class="muted small" style="margin-top:10px">На компьютере с ботом запустите <b>restart_all.bat</b>. Нужен Node.js (README, раздел «Чаты»).</div>` : ""}
+          ${w.multi && (admin || (w.accounts || []).length) ? `<div style="margin-top:14px;border-top:1px solid var(--line2);padding-top:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>Другие номера WhatsApp</b>${admin ? `<button class="btn sm primary" id="wa-add">+ Добавить номер</button>` : ""}</div>
+            ${(w.accounts || []).length ? w.accounts.map(waAcc).join("") : `<div class="muted small" style="margin-top:4px">Можно подключить ещё номера WhatsApp или WhatsApp Business — каждый своим QR-кодом. Чаты всех номеров приходят сюда, ответ уходит с того номера, на который написал гость.</div>`}
+          </div>` : ""}
         </div>
         <div class="card"><h3>WhatsApp Business — официальный Cloud API ${wc.phone ? `<span class="muted">${esc(wc.phone)}</span>` : ""}</h3>
           ${state(wc.configured ? wc.ok : null, !wc.configured ? "Не настроен" : wc.ok ? `Подключён${wc.name ? " · " + esc(wc.name) : ""}${wc.quality ? " · качество " + esc(wc.quality) : ""}` : "Ошибка: " + esc(wc.error || ""))}
@@ -1103,7 +1118,13 @@
       on("wz-hook", async (e) => { e.target.disabled = true; try { const r = await post("/channels/wazzup/webhook"); toast("Вебхук подключён: " + r.url); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
       $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
       on("fb-sub", (e) => busy(e.target, async () => { const r = await post("/channels/facebook/subscribe"); toast(r.subscribed ? "Страница подписана: сообщения Messenger будут приходить в CRM" : "Запрос отправлен, но подписка не подтверждена — проверьте права токена"); render(); }));
-      on("wa-off", async () => { if (!confirm("Отключить WhatsApp? Для возврата нужно будет снова сканировать QR.")) return; try { await post("/channels/whatsapp/logout"); toast("Отключено"); render(); } catch (err) { toast(err.message); } });
+      on("wa-off", async () => { if (!confirm("Выйти из основного WhatsApp? Устройство пропадёт из «Связанных устройств» на телефоне, для возврата нужно снова сканировать QR. Чаты останутся.")) return; try { await post("/channels/whatsapp/logout", { account: "main" }); toast("Вышли — появится новый QR-код"); render(); } catch (err) { toast(err.message); } });
+      on("wa-add", (e) => busy(e.target, async () => { const r = await post("/channels/whatsapp/accounts"); toast(r.existing ? "QR-код для нового номера уже ждёт сканирования" : "Готовлю QR-код для нового номера…"); render(); }));
+      $("main").querySelectorAll("[data-wa-off]").forEach((b) => b.addEventListener("click", async () => {
+        const id = b.dataset.waOff, a = (w.accounts || []).find((x) => x.id === id) || {};
+        if ((a.status === "connected" || a.linked) && !confirm(`Выйти из WhatsApp №${id}? Номер отключится от CRM и пропадёт из «Связанных устройств» на телефоне. Чаты останутся, ответы в них пойдут с основного номера.`)) return;
+        busy(b, async () => { await post("/channels/whatsapp/logout", { account: id }); toast(a.status === "connected" || a.linked ? `WhatsApp №${id} отключён` : "Отменено"); render(); });
+      }));
       on("tg-keys", (e) => busy(e.target, async () => { const r = await post("/channels/telegram/keys", { api_id: val("tg-api-id"), api_hash: val("tg-api-hash") }); toast(r.authorized ? "Telegram подключён" : "Ключи сохранены — теперь войдите номером"); navigate(); }));
       on("tg-send", async (e) => { e.target.disabled = true; try { await post("/channels/telegram/send_code", { phone: val("tg-phone") }); tgStep = "code"; toast("Код отправлен в Telegram"); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
       on("tg-again", () => { tgStep = "phone"; render(); });
@@ -1117,15 +1138,19 @@
     // the QR picture alone, every 3 s: WhatsApp refuses a code older than ~20 s («Scan the QR code again»)
     qrTimer = setInterval(async () => {
       if (S.route !== "channels" || stale(seq)) { clearInterval(qrTimer); return; }
-      if (document.visibilityState !== "visible" || !$("wa-qr")) return;
+      const imgs = [...document.querySelectorAll("img[data-qr]")];
+      if (document.visibilityState !== "visible" || !imgs.length) return;
       try {
         const st = await get("/channels/whatsapp/qr");
-        if (st.status === "connected") { toast("WhatsApp подключён"); render(); return; }
-        const img = $("wa-qr");
-        if (img && st.qr && img.getAttribute("src") !== st.qr) img.setAttribute("src", st.qr);
-        if (img) img.style.opacity = st.qr && st.status === "qr" ? "1" : "0.25";  // no fresh code right now: don't offer an old one
-        const ev = $("wa-events");
-        if (ev) ev.innerHTML = waEvents(st);
+        const accs = st.accounts || [{ ...st, id: "main" }];
+        for (const img of imgs) {
+          const a = accs.find((x) => x.id === img.dataset.qr);
+          if (!a || a.status === "connected") { toast(a ? (a.id === "main" ? "WhatsApp подключён" : `WhatsApp №${a.id} подключён`) : "Номер убран"); render(); return; }
+          if (img.dataset.st && img.dataset.st !== a.status && (a.status === "qr" || img.dataset.st === "qr")) { render(); return; }  // the words under the number follow
+          if (a.qr && img.getAttribute("src") !== a.qr) img.setAttribute("src", a.qr);
+          img.style.opacity = a.qr && a.status === "qr" ? "1" : "0.25";  // no fresh code right now: don't offer an old one
+        }
+        document.querySelectorAll("[data-ev]").forEach((ev) => { const a = accs.find((x) => x.id === ev.dataset.ev); if (a) ev.innerHTML = waEvents(a); });
       } catch (e) { /* the next tick */ }
     }, 3000);
     chTimer = setInterval(() => {
@@ -1803,6 +1828,7 @@
   // ---- analytics: bookings & revenue (from the chessboard), managers, debts ---------------
   ROUTES.revenue = () => { location.replace("#analytics"); };
   ROUTES.debts = () => { location.replace("#analytics/debts"); };
+  ROUTES.staff = () => { location.replace("#analytics/staff"); };  // the menu item «Уборки и приходы»
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
     tab = admin ? (tab || "stats") : "debts";

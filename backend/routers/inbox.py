@@ -81,6 +81,7 @@ def status(user: dict = Depends(inbox_user)):  # noqa: B008
     st = inbox.bridge_status(fresh=True)  # the QR modal polls this
     if not user["owner"]:
         st.pop("qr", None)  # only owners link the phone
+        st["accounts"] = [{k: v for k, v in a.items() if k != "qr"} for a in st.get("accounts") or []]
     st["wazzup"] = wazzup.configured()  # WhatsApp works through Wazzup: the QR bridge is only a backup
     return st
 
@@ -563,22 +564,23 @@ async def hook(request: Request, x_inbox_secret: str = Header(default="")):  # n
         raise HTTPException(status_code=400, detail="bad json")
     from starlette.concurrency import run_in_threadpool
     ev = data.get("event")
+    account = str(data.get("account") or "")  # which WhatsApp number on the bridge (v137; older bridges: the main one)
     if ev == "message":
         # "append" messages are the phone's older history: no unread, no alert
         notify = bool(data.get("notify"))
-        await run_in_threadpool(inbox.store_message, data.get("message") or {}, notify, not notify)
+        await run_in_threadpool(inbox.store_message, {**(data.get("message") or {}), "account": account}, notify, not notify)
     elif ev == "history":
-        await run_in_threadpool(inbox.store_history, data.get("messages") or [])
+        await run_in_threadpool(inbox.store_history, [{**m, "account": account} for m in data.get("messages") or [] if isinstance(m, dict)])
     elif ev == "contacts":
         await run_in_threadpool(inbox.store_contacts, data.get("contacts") or [])
     elif ev == "edit":
         await run_in_threadpool(inbox.edit_message, str(data.get("id") or ""), data.get("text") or "")
     elif ev == "call":
-        await run_in_threadpool(inbox.on_missed_call, data.get("jid") or "", str(data.get("id") or ""), data.get("status") or "", data.get("at") or "")
+        await run_in_threadpool(inbox.on_missed_call, data.get("jid") or "", str(data.get("id") or ""), data.get("status") or "", data.get("at") or "", account)
     elif ev == "ack":
         await run_in_threadpool(inbox.store_ack, data.get("id") or "", data.get("status") or "")
     elif ev == "status":
-        await run_in_threadpool(inbox.on_bridge_status, data.get("status") or "")
+        await run_in_threadpool(inbox.on_bridge_status, data.get("status") or "", account, str(data.get("why") or ""), str(data.get("by") or ""))
     return {"ok": True}
 
 

@@ -142,6 +142,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE inbox_messages ADD COLUMN edited_at TEXT")  # the guest (or we) edited the message in the messenger
         if "deleted_at" not in mcols:
             conn.execute("ALTER TABLE inbox_messages ADD COLUMN deleted_at TEXT")  # we deleted it for the guest; the row stays
+        # several WhatsApp numbers on the QR bridge (v137): which one the conversation / message goes through ('' = the main one)
+        if "wa_account" not in ccols:
+            conn.execute("ALTER TABLE inbox_chats ADD COLUMN wa_account TEXT")
+        if "wa_account" not in mcols:
+            conn.execute("ALTER TABLE inbox_messages ADD COLUMN wa_account TEXT")
     config.INBOX_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -483,10 +488,23 @@ def _receipt_text(c: dict) -> str | None:
     return f"прочитано: {RECEIPT_HOW.get(info[0], info[0])} {when}"
 
 
+def wa_acc(account) -> str:
+    """Bridge account id as stored: '' = the main number, else "2", "3", …"""
+    a = str(account or "").strip()
+    return "" if a in ("", "main", "1") else a
+
+
+def wa_label(account) -> str:
+    a = wa_acc(account)
+    return f"WhatsApp №{a}" if a else "WhatsApp"
+
+
 def _chat_out(r) -> dict:
     c = dict(r)
     c["channel"] = c.get("channel") or "wa"
     c["channel_name"] = CHANNELS.get(c["channel"], c["channel"])
+    if c["channel"] == "wa" and wa_acc(c.get("wa_account")):
+        c["channel_name"] = wa_label(c["wa_account"])
     c["title"] = c.get("name") or c.get("push_name") or (("+" + c["phone"]) if c.get("phone") else c["channel_name"])
     pb = _pinned_booking(c["id"])
     b = pb or booking_for(c.get("phone") or "") or booking_by_name(c)
@@ -834,6 +852,7 @@ def _store_message(m: dict, notify: bool, history: bool) -> dict | None:
     out = bool(m.get("from_me"))
     at = _local(m.get("at"))
     channel = m.get("channel") or "wa"
+    acc = wa_acc(m.get("account")) if channel == "wa" else None
     with database.get_conn() as conn:
         if m.get("kind") == "reaction":
             target = m.get("reaction_to")
@@ -869,15 +888,20 @@ def _store_message(m: dict, notify: bool, history: bool) -> dict | None:
                 conn.execute("UPDATE inbox_messages SET wa_id = ?, status = 'sent', rev = ? WHERE id = ?",
                              (m["id"], _bump(conn), pend["id"]))
                 return None
+        if acc is not None:
+            # the conversation continues through the number of its latest message (a live one always; history only when newer)
+            lr = conn.execute("SELECT last_at FROM inbox_chats WHERE id = ?", (chat_id,)).fetchone()
+            if not history or not lr["last_at"] or at >= lr["last_at"]:
+                conn.execute("UPDATE inbox_chats SET wa_account = ? WHERE id = ?", (acc or None, chat_id))
         rev = _bump(conn)
         conn.execute(
             "INSERT INTO inbox_messages (chat_id, wa_id, direction, author, kind, text, media, mime, "
-            "file_name, voice, lat, lng, quoted_wa_id, status, at, rev) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "file_name, voice, lat, lng, quoted_wa_id, status, at, rev, wa_account) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (chat_id, m["id"], "out" if out else "in", "Телефон" if out else "",
              m.get("kind") or "text", m.get("text") or "", m.get("media"), m.get("mime"),
              m.get("file_name"), 1 if m.get("voice") else 0, m.get("lat"), m.get("lng"),
-             m.get("quoted_id"), "sent" if out else None, at, rev),
+             m.get("quoted_id"), "sent" if out else None, at, rev, acc or None),
         )
         _touch_chat(conn, chat_id, at, "out" if out else "in", m.get("kind") or "text",
                     m.get("text") or "", "sent" if out else None,
@@ -970,11 +994,25 @@ def store_ack(wa_id: str, status: str) -> None:
                          (status, rev, r["chat_id"]))
 
 
-def on_bridge_status(status: str) -> None:
-    if status == "logged_out":
-        _tg_send_all(config.OWNER_TELEGRAM_IDS,
+def on_bridge_status(status: str, account: str = "", why: str = "", by: str = "") -> None:
+    _bridge_cache["at"] = 0.0  # the next status read asks the bridge again
+    acc = wa_acc(account)
+    if by == "crm":
+        return  # someone pressed «Выйти» in the CRM: no alarm
+    if status == "logged_out" and not acc:
+        _tg_send_all(alert_targets(),
                      "⚠️ WhatsApp отключился от «Чатов» (устройство отвязано на телефоне).\n"
-                     "Откройте /chats → «Подключение» и отсканируйте QR-код заново.")
+                     "Откройте CRM → Каналы и отсканируйте QR-код заново.")
+    elif status == "removed" and acc and why and "CRM" not in why and "10 минут" not in why:
+        _tg_send_all(alert_targets(), f"⚠️ {wa_label(acc)} отключён: {why}.\nДобавить снова: CRM → Каналы → «Добавить номер».")
+
+
+def alert_targets() -> list[int]:
+    try:
+        from . import alerts
+        return alerts.owner_private() or list(config.OWNER_TELEGRAM_IDS or [])
+    except Exception:  # noqa: BLE001
+        return list(config.OWNER_TELEGRAM_IDS or [])
 
 
 # ---------------------------------------------------------------------------
@@ -1017,8 +1055,41 @@ def bridge_status(fresh: bool = False) -> dict:
     return dict(st)
 
 
-def bridge_logout() -> None:
-    _bridge("POST", "/logout")
+def bridge_logout(account: str = "") -> dict:
+    """«Выйти»: the main number shows a new QR code, an added number is removed."""
+    res = _bridge("POST", "/logout", {"account": wa_acc(account) or "main"}, timeout=20)
+    _bridge_cache["at"] = 0.0
+    return res
+
+
+def bridge_add_account() -> dict:
+    """«Добавить номер»: the bridge opens one more session and shows its QR code."""
+    st = bridge_status(fresh=True)
+    if st.get("status") == "offline":
+        raise BridgeError("WhatsApp-мост не запущен")
+    if "accounts" not in st:
+        raise BridgeError("Мост старой версии — перезапустите сервер, чтобы добавить второй номер")
+    res = _bridge("POST", "/accounts", {}, timeout=20)
+    _bridge_cache["at"] = 0.0
+    return res
+
+
+def bridge_accounts(fresh: bool = False) -> list[dict]:
+    """Every number on the bridge: [{id ('main', '2', …), status, me, qr, …}]."""
+    st = bridge_status(fresh)
+    accs = st.get("accounts")
+    if accs is None:  # an older bridge or offline: just the main one
+        accs = [{**{k: v for k, v in st.items() if k != "accounts"}, "id": "main"}]
+    return accs
+
+
+def account_state(account) -> dict | None:
+    """The bridge state of one number; None when the bridge has no such number (removed)."""
+    acc = wa_acc(account) or "main"
+    for a in bridge_accounts():
+        if str(a.get("id")) == acc:
+            return a
+    return None if acc != "main" else {"status": bridge_status().get("status")}
 
 
 def mark_read(chat_id: int) -> None:
@@ -1039,14 +1110,14 @@ def send_receipt(chat_id: int, how: str = "button") -> bool:
     """Tell the guest's messenger we read the chat (two blue ticks). Called when
     we answer (how='reply'), or by the «✓✓» button in the chat header."""
     with database.get_conn() as conn:
-        r = conn.execute("SELECT jid, channel, receipt_pending FROM inbox_chats WHERE id = ?", (chat_id,)).fetchone()
+        r = conn.execute("SELECT jid, channel, receipt_pending, wa_account FROM inbox_chats WHERE id = ?", (chat_id,)).fetchone()
         if not r or not r["receipt_pending"]:
             return False
         ids = [x["wa_id"] for x in conn.execute(
             "SELECT wa_id FROM inbox_messages WHERE chat_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 30", (chat_id,)).fetchall()]
         conn.execute("UPDATE inbox_chats SET receipt_pending = 0, unread = 0, receipt_info = ?, rev = ? WHERE id = ?",
                      (f"{how}|{_now()}", _bump(conn), chat_id))
-    bg.run(_safe_read, r["channel"] or "wa", r["jid"], ids)
+    bg.run(_safe_read, r["channel"] or "wa", r["jid"], ids, r["wa_account"] or "")
     return True
 
 
@@ -1062,10 +1133,10 @@ def receipt_external(jid: str, where: str) -> None:
                      (f"device|{_now()}|{where}", _bump(conn), r["id"]))
 
 
-def _safe_read(channel, jid, ids) -> None:
+def _safe_read(channel, jid, ids, account: str = "") -> None:
     try:
         if channel == "wa":
-            _bridge("POST", "/read", {"jid": jid, "ids": ids}, timeout=10)
+            _bridge("POST", "/read", {"jid": jid, "ids": ids, "account": wa_acc(account) or "main"}, timeout=10)
         elif channel == "tg":
             from . import tg_channels
             tg_channels.user_read(jid)
@@ -1111,8 +1182,8 @@ def send(chat_id: int, author: str, text: str = "", media: str | None = None, mi
                                   (quoted_id,)).fetchone()
         cur = conn.execute(
             "INSERT INTO inbox_messages (chat_id, wa_id, direction, author, kind, text, media, mime, "
-            "file_name, quoted_wa_id, status, at, rev) VALUES (?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
-            (chat_id, local_id, author, kind, text, media, mime, file_name, quoted_id, at, _bump(conn)),
+            "file_name, quoted_wa_id, status, at, rev, wa_account) VALUES (?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+            (chat_id, local_id, author, kind, text, media, mime, file_name, quoted_id, at, _bump(conn), chat["wa_account"]),
         )
         mid = cur.lastrowid
         _touch_chat(conn, chat_id, at, "out", kind, text, "pending", 0)
@@ -1120,7 +1191,8 @@ def send(chat_id: int, author: str, text: str = "", media: str | None = None, mi
         if not chat["assignee"]:
             # the first one to answer takes the chat
             conn.execute("UPDATE inbox_chats SET assignee = ? WHERE id = ?", (author, chat_id))
-    payload = {"jid": chat["jid"], "text": text, "media": media, "mime": mime, "file_name": file_name}
+    payload = {"jid": chat["jid"], "text": text, "media": media, "mime": mime, "file_name": file_name,
+               "account": wa_acc(chat["wa_account"])}
     if quoted_id and quoted:
         payload.update(quoted_id=quoted_id, quoted_from_me=quoted["direction"] == "out",
                        quoted_text=quoted["text"] or "")
@@ -1138,6 +1210,11 @@ def send(chat_id: int, author: str, text: str = "", media: str | None = None, mi
         dup = conn.execute("SELECT id FROM inbox_messages WHERE wa_id = ? AND id != ?", (res["id"], mid)).fetchone()
         if dup:  # the echo from WhatsApp got stored first: keep ours (it has the author)
             conn.execute("DELETE FROM inbox_messages WHERE id = ?", (dup["id"],))
+        if "account" in res and (chat["channel"] or "wa") in WA_LIKE:  # the number it really went out from
+            used = wa_acc(res["account"])
+            conn.execute("UPDATE inbox_messages SET wa_account = ? WHERE id = ?", (used or None, mid))
+            if used != wa_acc(chat["wa_account"]):
+                conn.execute("UPDATE inbox_chats SET wa_account = ? WHERE id = ?", (used or None, chat_id))
         if res.get("status") == "pending":  # handed to the Booking.com extension: confirmed later
             conn.execute("UPDATE inbox_messages SET wa_id = ?, rev = ? WHERE id = ?", (res["id"], rev, mid))
         else:
@@ -1242,21 +1319,27 @@ def _dispatch_send(channel: str, payload: dict) -> dict:
         return _dispatch_send_once(channel, payload)
     except BridgeError as exc:
         jid = str(payload.get("jid") or "")
-        if channel not in WA_LIKE or not jid.endswith("@s.whatsapp.net"):
+        if channel not in WA_LIKE or not jid.endswith("@s.whatsapp.net") or (channel == "wa" and wa_acc(payload.get("account"))):
             raise
         direct = wa_direct()
         st = bridge_status(fresh=True)
-        if st.get("status") == "connected" and channel != "wa":
-            same = False
-            if not direct:
-                try:
-                    from . import wazzup
-                    same = bool(_bridge_number(st)) and _bridge_number(st) == wazzup.number_for_jid(jid)
-                except Exception:  # noqa: BLE001
-                    same = False
-            if direct or same:
-                logger.warning("send via %s failed (%s): sent through the direct WhatsApp connection", channel, exc)
-                res = _bridge("POST", "/send", payload, timeout=60)
+        if channel != "wa":
+            # the Wazzup number linked on the bridge too (main or an added number), or «напрямую» via the main one
+            via = None
+            try:
+                from . import wazzup
+                wz_num = wazzup.number_for_jid(jid)
+            except Exception:  # noqa: BLE001
+                wz_num = ""
+            for a in bridge_accounts():
+                if a.get("status") == "connected" and wz_num and _bridge_number(a) == wz_num:
+                    via = a
+                    break
+            if via is None and direct and st.get("status") == "connected":
+                via = {"id": "main"}
+            if via is not None:
+                logger.warning("send via %s failed (%s): sent through the direct WhatsApp connection %s", channel, exc, via.get("id"))
+                res = _bridge("POST", "/send", {**payload, "account": via.get("id") or "main"}, timeout=60)
                 _to_direct(jid)
                 return res
         if direct and st.get("status") != "connected":
@@ -1268,11 +1351,25 @@ def _dispatch_send(channel: str, payload: dict) -> dict:
 def _dispatch_send_once(channel: str, payload: dict) -> dict:
     if channel in ("wz", "wac") and str(payload.get("jid") or "").endswith("@s.whatsapp.net") and wa_direct():
         if bridge_status().get("status") == "connected":
-            res = _bridge("POST", "/send", payload, timeout=60)
+            res = _bridge("POST", "/send", {**payload, "account": "main"}, timeout=60)
             _to_direct(payload["jid"])
             return res
         # the direct connection is down: Wazzup / Cloud stay the fallback while they are configured
+    if channel == "wa" and wa_acc(payload.get("account")):
+        # an added number: its guests know only that number, so no Wazzup fallback
+        acc = wa_acc(payload["account"])
+        a = account_state(acc)
+        if a is None:
+            # the number was removed (Выйти): the conversation continues from the main number
+            logger.warning("WhatsApp №%s is gone: replying from the main number", acc)
+            payload = {**payload, "account": ""}
+        elif a.get("status") != "connected":
+            why = BRIDGE_STATUS_RU.get(a.get("status") or "", a.get("error") or a.get("status") or "нет связи")
+            raise BridgeError(f"{wa_label(acc)} не подключён: {why}")
+        else:
+            return _bridge("POST", "/send", payload, timeout=60)
     if channel == "wa":
+        payload = {**payload, "account": "main"}
         st = bridge_status()
         if st.get("status") == "connected":
             return _bridge("POST", "/send", payload, timeout=60)
@@ -1336,13 +1433,14 @@ def guest_language(chat: dict) -> str:
     return "ru" if any(d.startswith(p) for p in RU_PHONE_PREFIXES) else "en"
 
 
-def on_missed_call(jid: str, call_id: str, status: str = "timeout", at: str = "") -> dict:
+def on_missed_call(jid: str, call_id: str, status: str = "timeout", at: str = "", account: str = "") -> dict:
     from . import crm
     if not jid:
         return {}
     now = _now()
     with database.get_conn() as conn:
         chat_id = _ensure_chat(conn, jid, None, None, "wa", phone_of_jid(jid))
+        conn.execute("UPDATE inbox_chats SET wa_account = ? WHERE id = ?", (wa_acc(account) or None, chat_id))  # call back / reply from the number that was called
         key = f"call:{call_id or now}"
         if call_id and conn.execute("SELECT 1 FROM inbox_messages WHERE wa_id = ?", (key,)).fetchone():
             return {"chat_id": chat_id, "dup": True}
@@ -1371,7 +1469,7 @@ EDITABLE = {"wa": "WhatsApp", "tg": "Telegram", "tgbot": "Telegram-бот"}
 
 
 def _own_message(conn, message_id: int, who: dict):
-    r = conn.execute("SELECT m.*, c.channel, c.jid FROM inbox_messages m JOIN inbox_chats c ON c.id = m.chat_id WHERE m.id = ?", (message_id,)).fetchone()
+    r = conn.execute("SELECT m.*, c.channel, c.jid, c.wa_account AS chat_account FROM inbox_messages m JOIN inbox_chats c ON c.id = m.chat_id WHERE m.id = ?", (message_id,)).fetchone()
     if not r:
         raise BridgeError("Сообщение не найдено")
     if r["direction"] != "out":
@@ -1390,9 +1488,11 @@ def _own_message(conn, message_id: int, who: dict):
 
 def _dispatch_change(channel: str, action: str, payload: dict) -> None:
     if channel == "wa":
-        if bridge_status().get("status") != "connected":
-            raise BridgeError("WhatsApp (QR) не подключён — изменить сообщение нельзя")
-        _bridge("POST", f"/{action}", payload, timeout=60)
+        acc = wa_acc(payload.get("account"))
+        a = account_state(acc)
+        if not a or a.get("status") != "connected":
+            raise BridgeError(f"{wa_label(acc)} (QR) не подключён — изменить сообщение нельзя")
+        _bridge("POST", f"/{action}", {**payload, "account": acc or "main"}, timeout=60)
         return
     from . import tg_channels
     if channel == "tg":
@@ -1401,6 +1501,15 @@ def _dispatch_change(channel: str, action: str, payload: dict) -> None:
         (tg_channels.bot_edit if action == "edit" else tg_channels.bot_delete)(payload)
     else:
         raise BridgeError("Канал не поддерживает правку")
+
+
+def _msg_account(r: dict) -> str:
+    """The number a message went out from (older rows: the chat's number)."""
+    return wa_acc(r.get("wa_account") if r.get("wa_account") is not None else r.get("chat_account"))
+
+
+def _acc_part(r: dict) -> dict:
+    return {"account": _msg_account(r)} if (r.get("channel") or "wa") == "wa" else {}
 
 
 def edit_sent(message_id: int, text: str, who: dict) -> dict:
@@ -1412,7 +1521,7 @@ def edit_sent(message_id: int, text: str, who: dict) -> dict:
         r = _own_message(conn, message_id, who)
     if r["kind"] not in ("text", "image", "video", "document"):
         raise BridgeError("Этот тип сообщения не редактируется")
-    _dispatch_change(r["channel"] or "wa", "edit", {"jid": r["jid"], "id": r["wa_id"], "text": text, "has_media": bool(r["media"])})
+    _dispatch_change(r["channel"] or "wa", "edit", {"jid": r["jid"], "id": r["wa_id"], "text": text, "has_media": bool(r["media"]), **_acc_part(r)})
     with database.get_conn() as conn:
         _apply_edit(conn, message_id, text)
         conn.execute("UPDATE inbox_chats SET last_text = ? WHERE id = ? AND (SELECT MAX(id) FROM inbox_messages WHERE chat_id = ?) = ?",
@@ -1425,7 +1534,7 @@ def delete_sent(message_id: int, who: dict) -> dict:
     """Delete our own message for the guest; the row stays in the CRM, marked «удалено»."""
     with database.get_conn() as conn:
         r = _own_message(conn, message_id, who)
-    _dispatch_change(r["channel"] or "wa", "delete", {"jid": r["jid"], "id": r["wa_id"]})
+    _dispatch_change(r["channel"] or "wa", "delete", {"jid": r["jid"], "id": r["wa_id"], **_acc_part(r)})
     with database.get_conn() as conn:
         rev = _bump(conn)
         conn.execute("UPDATE inbox_messages SET deleted_at = ?, rev = ? WHERE id = ?", (_now(), rev, message_id))
@@ -1467,6 +1576,11 @@ def new_chat_channels() -> list[dict]:
         out.append({"code": "wz", "name": "WhatsApp (Wazzup)", "ready": ok, "check": False, "hint": "" if ok else hint})
     out.append({"code": "wa", "name": "WhatsApp (QR)", "ready": st.get("status") == "connected", "check": True,
                 "hint": "" if st.get("status") == "connected" else "Телефон не привязан (нужен QR)"})
+    for a in bridge_accounts():
+        acc = wa_acc(a.get("id"))
+        if acc and a.get("status") == "connected":
+            num = _bridge_number(a)
+            out.append({"code": f"wa:{acc}", "name": f"{wa_label(acc)} (+{num})" if num else wa_label(acc), "ready": True, "check": True, "hint": ""})
     if config.TG_API_ID and config.TG_API_HASH:
         from . import tg_channels
         ts = tg_channels.user_status()
@@ -1478,8 +1592,8 @@ def new_chat_channels() -> list[dict]:
 def check_contact(phone: str, channel: str) -> dict:
     """Is the number reachable through this channel? exists: True / False / None (can't tell)."""
     d = _norm_phone(phone)
-    if channel == "wa":
-        res = _bridge("POST", "/check", {"phone": d}, timeout=20)
+    if channel == "wa" or channel.startswith("wa:"):
+        res = _bridge("POST", "/check", {"phone": d, "account": wa_acc(channel[3:]) or "main"}, timeout=20)
         return {"exists": bool(res.get("exists")), "phone": d, "jid": res.get("jid"),
                 "note": "Номер есть в WhatsApp" if res.get("exists") else "У этого номера нет WhatsApp"}
     if channel == "tg":
@@ -1497,15 +1611,25 @@ def start_chat(phone: str, name: str = "", channel: str = "wa") -> dict:
     """«+ Новый чат»: check the number is reachable through the channel, create (or find) the chat."""
     d = _norm_phone(phone)
     channel = channel or "wa"
-    if channel == "wa":
-        st = bridge_status()
-        if st.get("status") != "connected" and config.WAZZUP_API_KEY:
-            channel = "wz"  # the QR bridge is down: Wazzup carries WhatsApp
-    if channel == "wa":
-        res = _bridge("POST", "/check", {"phone": d}, timeout=20)
+    acc = None
+    if channel.startswith("wa:"):  # an added number
+        acc, channel = wa_acc(channel[3:]), "wa"
+        res = _bridge("POST", "/check", {"phone": d, "account": acc or "main"}, timeout=20)
         if not res.get("exists"):
             raise BridgeError("У этого номера нет WhatsApp")
         jid, phone_val = res["jid"], None
+    elif channel == "wa":
+        st = bridge_status()
+        if st.get("status") != "connected" and config.WAZZUP_API_KEY:
+            channel = "wz"  # the QR bridge is down: Wazzup carries WhatsApp
+    if acc is not None:
+        pass
+    elif channel == "wa":
+        res = _bridge("POST", "/check", {"phone": d, "account": "main"}, timeout=20)
+        if not res.get("exists"):
+            raise BridgeError("У этого номера нет WhatsApp")
+        jid, phone_val = res["jid"], None
+        acc = ""
     elif channel == "wz":
         jid, phone_val = f"{d}@s.whatsapp.net", d
     elif channel == "tg":
@@ -1519,6 +1643,8 @@ def start_chat(phone: str, name: str = "", channel: str = "wa") -> dict:
         raise BridgeError("Через этот канал нельзя начать чат по номеру")
     with database.get_conn() as conn:
         chat_id = _ensure_chat(conn, jid, None, None, channel, phone_val)
+        if acc is not None:
+            conn.execute("UPDATE inbox_chats SET wa_account = ? WHERE id = ?", (acc or None, chat_id))
         if name.strip():
             conn.execute("UPDATE inbox_chats SET name = ?, rev = ? WHERE id = ?", (name.strip(), _bump(conn), chat_id))
         conn.execute("UPDATE inbox_chats SET last_at = COALESCE(last_at, ?), rev = ? WHERE id = ?",
