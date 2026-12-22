@@ -31,7 +31,7 @@ assert mehmon.parse_mrz(["hello"]) is None and mehmon.parse_mrz(None) is None
 raw = dict(is_document=True, surname="Weber", given="Lena", sex="F", birth="1994-03-07", citizenship="D", number="C01X00T47", issued="11.02.2023", issuer="Stadt Bonn",
            expiry="2033-02-10", mrz=zone("WEBER", "LENA", "D<<", "C01X00T47", "1994-03-07", "F", "2033-02-10"))
 f, w, ok = mehmon._merge(raw)
-assert ok and not w and f["citizenship"] == "DEU" and f["issued"] == "2023-02-11" and f["issuer"] == "STADT BONN", (f, w)
+assert ok and not w and f["citizenship"] == "DEU" and f["issued"] == "2023-02-11" and f["issuer"] == "DEU", (f, w)
 f, w, ok = mehmon._merge({**raw, "number": "C01X00T41"})  # printed number misread: the zone wins
 assert f["number"] == "C01X00T47" and not w
 f, w, ok = mehmon._merge({**raw, "issued": "", "mrz": []})
@@ -122,11 +122,16 @@ with TestClient(app) as c:
     ai.api_key = lambda: ""
     r = mehmon.read_passport(b"x")
     assert r["ok"] and r["fields"]["surname"] == "ERIKSSON" and r["fields"]["given"] == "ANNA MARIA" and r["fields"]["birth"] == "1974-08-12", r
-    assert r["fields"]["issued"] == "2020-04-16" and list(r["warn"]) == ["issuer"] and "ключ" in r["note"], r
+    assert r["fields"]["issued"] == "2020-04-16" and r["fields"]["issuer"] == "DEU", r
+    assert set(r["warn"]) == {"surname", "given"} and "ключ" in r["note"], r  # the names stand only in the zone, nothing confirms them
     ai.api_key = lambda: "k"
     def cut(*_a): raise mehmon._Stopped("cut")
     mehmon._ask = cut
     assert mehmon.read_passport(b"x")["ok"] and "оборвался" in mehmon.read_passport(b"x")["note"]
+    rows[:0] = ["Surname ERIKSSON", "Given names ANNA MARIA"]  # printed as well: everything is proved, the AI is not asked
+    def never(*_a): raise AssertionError("AI asked")
+    mehmon._ask = never; r = mehmon.read_passport(b"x"); assert r["ok"] and not r["warn"] and not r["note"], r
+    mehmon._ask = cut
     passport_ocr.read = lambda jpeg: None
     r = mehmon.read_passport(b"x"); assert not r["ok"] and r["error"] == "cut" and r["note"], r
     passport_ocr.read, mehmon._ask, ai.api_key = keep

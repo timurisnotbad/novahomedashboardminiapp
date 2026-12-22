@@ -44,7 +44,7 @@
   if (!T[lang]) { const n = (navigator.language || "ru").slice(0, 2); lang = T[n] ? n : "en"; }
   const t = (k) => T[lang][k];
   const S = { stay: null, view: "home", draft: null, url: "", child: false, editing: false, err: "", errs: {} };
-  const ADULT = ["surname", "given", "birth", "sex", "citizenship", "number", "issued", "issuer"];
+  const ADULT = ["surname", "given", "birth", "sex", "citizenship", "number", "issued"];
   const CHILD = ["surname", "given", "birth", "sex"];
   const FIRST = ["RUS", "KAZ", "KGZ", "TJK", "TKM", "CHN", "TUR", "KOR", "IND", "AZE", "BLR", "UKR", "DEU", "GBR", "USA"];
 
@@ -99,7 +99,7 @@
   function check(err) {
     const d = S.draft, list = S.child ? CHILD : ADULT;
     // read well → a short summary and one button; only doubtful fields come as inputs
-    const open = list.filter((k) => S.editing || d.warn[k] || S.errs[k] || (!d[k] && k !== "issuer"));
+    const open = list.filter((k) => S.editing || d.warn[k] || S.errs[k] || (!d[k]));
     const sure = list.filter((k) => !open.includes(k));
     const rows = sure.length ? `<div class="rows">${sure.map((k) => `<div class="row"><span>${t("s_" + k) || t(k)}</span><b>${esc(show(k, d[k]) || "—")}</b></div>`).join("")}</div>` : "";
     return `<h1>${S.child ? t("childH") : t("check")}</h1><p class="sub">${S.child ? t("childSub") : t("checkSub")}</p>
@@ -141,7 +141,7 @@
     const d = S.draft, list = S.child ? CHILD : ADULT, errs = {};
     for (const k of list) {
       if ((k === "birth" || k === "issued") && d["_" + k] != null) { d[k] = toIso(d["_" + k]); if (!d[k] && d["_" + k]) errs[k] = t("badDate"); }
-      if (!d[k] && !errs[k] && k !== "issuer" && !(S.child && k === "surname")) errs[k] = t("need");
+      if (!d[k] && !errs[k] && !(S.child && k === "surname")) errs[k] = t("need");
     }
     if (Object.keys(errs).length) { S.errs = errs; S.err = ""; draw(); const f = document.querySelector(".f.look"); if (f) f.scrollIntoView({ block: "center" }); return; }
     btn.disabled = true;

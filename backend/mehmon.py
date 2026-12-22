@@ -218,11 +218,10 @@ READ_SCHEMA = {
         "citizenship": {"type": "string", "description": "код ISO 3166-1 alpha-3"},
         "number": {"type": "string", "description": "серия и номер без пробелов"},
         "issued": {"type": "string", "description": "дата выдачи, YYYY-MM-DD"},
-        "issuer": {"type": "string", "description": "орган, выдавший документ, латиницей как напечатано"},
         "expiry": {"type": "string", "description": "YYYY-MM-DD"},
         "mrz": {"type": "array", "items": {"type": "string"}, "description": "строки машиночитаемой зоны внизу, символ в символ, включая <"},
     },
-    "required": ["is_document", "surname", "given", "sex", "birth", "citizenship", "number", "issued", "issuer", "expiry", "mrz"],
+    "required": ["is_document", "surname", "given", "sex", "birth", "citizenship", "number", "issued", "expiry", "mrz"],
 }
 READ_PROMPT = ("Прочитай страницу документа с данными человека. Имена — латиницей, как в машиночитаемой зоне. Даты на паспортах обычно ДД.ММ.ГГГГ; "
                "верни их как YYYY-MM-DD. Строки машиночитаемой зоны перепиши точно, ничего не исправляя. Чего не видно — пустая строка. "
@@ -266,11 +265,12 @@ def _merge(raw: dict) -> tuple[dict, dict, bool]:
             out["surname"], out["given"] = m["surname"], m["given"] or out["given"]
     else:
         warn.update({k: "сверьте с паспортом" for k in ("number", "birth")})
-    for k in ("surname", "given", "issuer"):
+    for k in ("surname", "given"):
         out[k] = out[k].upper()
+    out["issuer"] = out["citizenship"]  # owner's rule: «Кем выдан» is always the code of the country
     for k in ("birth", "issued", "expiry"):
         out[k] = _iso_date(out[k])
-    for k in ("surname", "number", "birth", "citizenship", "sex", "issued", "issuer"):
+    for k in ("surname", "number", "birth", "citizenship", "sex", "issued"):
         if not out[k]:
             warn[k] = "не прочиталось — впишите"
     return out, warn, bool(m and all(m["ok"].values()))
@@ -291,12 +291,23 @@ def _why(exc: Exception) -> str:
 
 def read_passport(jpeg: bytes) -> dict:
     """{ok, fields, warn, error, note}. Two readers check each other: the text recogniser on this server (reads the
-    zone at the bottom, proved by its check digits) and the AI (reads the printed page: issuer, date of issue).
-    Either one is enough on its own. Never raises: the data can always be typed in."""
+    zone at the bottom, proved by its check digits) and the AI. When the server has read and proved everything,
+    the AI is not asked at all: free, and the picture stays here. Either one is enough on its own. Never raises: the data can always be typed in."""
     from . import ai, passport_ocr
     rows = passport_ocr.read(jpeg) or []
     lines = find_mrz(rows)
     local = _score(parse_mrz(lines))
+    own = None
+    if lines:
+        m = parse_mrz(lines)
+        fields, warn, proven = _merge({"mrz": lines, "issued": passport_ocr.issued(rows, m["birth"], m["expiry"])})
+        # names have no check digit: the same words must also stand in the printed part of the page
+        page = "".join(re.sub(r"[^A-Z]", "", r.upper()) for r in rows if r not in lines and re.sub(r"[^A-Z0-9<]", "", r.upper()) not in lines)
+        if not all(w in page for w in f"{fields['surname']} {fields['given']}".split()):
+            warn.update({k: "сверьте с паспортом" for k in ("surname", "given") if fields[k]})
+        own = {"ok": True, "fields": fields, "warn": warn}
+        if proven and not warn:
+            return {**own, "note": ""}
     best, why = None, "no_key" if not ai.api_key() else "budget" if ai.budget_left() <= 0 else ""
     for model in () if why else dict.fromkeys((ai.setting("ai_model_triage"), ai.setting("ai_model"))):
         try:
@@ -316,10 +327,8 @@ def read_passport(jpeg: bytes) -> dict:
         best = {"ok": True, "fields": fields, "warn": warn}
         if proven:
             break
-    if not (best or {}).get("ok") and lines:
-        m = parse_mrz(lines)
-        fields, warn, _ = _merge({"mrz": lines, "issued": passport_ocr.issued(rows, m["birth"], m["expiry"])})
-        best = {"ok": True, "fields": fields, "warn": warn}
+    if own and not (best or {}).get("ok"):
+        best = own
     best = best or {"ok": False, "error": why or "failed"}
     best["note"] = AI_WHY.get(why, "") if why and not (best["ok"] and not best["warn"]) else ""
     return best
@@ -432,7 +441,7 @@ def _iso_date(v) -> str:
 
 def _clean(data: dict, child: bool) -> dict:
     out = {k: " ".join(str(data.get(k) or "").split())[:80] for k in FIELDS}
-    for k in ("surname", "given", "patronymic", "issuer"):
+    for k in ("surname", "given", "patronymic"):
         out[k] = out[k].upper()
     out["number"] = re.sub(r"[^A-Z0-9]", "", out["number"].upper())[:20]
     out["sex"] = out["sex"].upper() if out["sex"].upper() in ("M", "F") else ""
@@ -452,7 +461,7 @@ def _clean(data: dict, child: bool) -> dict:
             raise ValueError("Проверьте дату выдачи паспорта")
         if out["expiry"] and out["expiry"] <= out["issued"]:
             raise ValueError("Паспорт не может закончиться раньше, чем выдан")
-        out["issuer"] = out["issuer"] or out["citizenship"]
+    out["issuer"] = "" if child else out["citizenship"]
     return out
 
 
@@ -859,7 +868,7 @@ def queue() -> dict:
             if g["kind"] != "adult" or not (g["status"] == "ready" or renew) or g["citizenship"] == "UZB":
                 continue
             out.append({"id": g["id"], **{k: x[k] for k in ("apartment", "checkin", "checkout", "days", "gap", "owner", "owner_name", "cadastre", "limit", "taken", "people")},
-                        "over": bool(row.get("over")), "renew": renew, "since": g["reg_until"] if renew else x["checkin"], **{k: g[k] or "" for k in FIELDS}, "iso2": ISO3.get(g["citizenship"], ""), "children": kids if g["id"] == first else []})
+                        "over": bool(row.get("over")), "renew": renew, "since": g["reg_until"] if renew else x["checkin"], **{k: g[k] or "" for k in FIELDS}, "issuer": g["citizenship"] or "", "iso2": ISO3.get(g["citizenship"], ""), "children": kids if g["id"] == first else []})
     return {"guests": out, "owners": setup()["owners"], "form": FORM, "version": config.APP_VERSION}
 
 
