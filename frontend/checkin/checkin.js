@@ -7,7 +7,7 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const T = {
     ru: { name: "RU", h: "Регистрация гостей", sub: "По закону Узбекистана иностранных гостей нужно зарегистрировать. Сфотографируйте паспорт — остальное сделаем мы.",
-      shoot: "Сфотографировать паспорт", pick: "Выбрать фото", hand: "Заполнить вручную", privacy: (n) => `Данные нужны только для регистрации. Фото удалим через ${n} дней после выезда.`,
+      shoot: "Сфотографировать паспорт", pick: "Выбрать фото", hand: "Вписать самому", privacy: (n) => `Данные нужны только для регистрации. Фото удалим через ${n} дней после выезда.`,
       reading: "Читаем паспорт…", readingSub: "Обычно это несколько секунд", check: "Проверьте данные", checkSub: "Сверьте с паспортом", okBtn: "Всё верно", edit: "Исправить", again: "Переснять", save: "Сохранить",
       surname: "Фамилия, как в паспорте", given: "Имя, как в паспорте", birth: "Дата рождения", sex: "Пол", M: "Мужской", F: "Женский", citizenship: "Гражданство", number: "Серия и номер паспорта", issued: "Дата выдачи", issuer: "Кем выдан", expiry: "Действует до",
       s_surname: "Фамилия", s_given: "Имя", s_number: "Паспорт", choose: "Выберите", dmy: "ДД.ММ.ГГГГ", look: "Сверьте с паспортом", none: "Не удалось прочитать — впишите", need: "Заполните это поле", badDate: "Проверьте дату",
@@ -50,6 +50,7 @@
 
   const I = {
     cam: '<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg>',
+    kid: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4"/><path d="M5.5 20c.6-4 3-6 6.5-6s5.9 2 6.5 6"/></svg>',
     ck: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     guide: '<svg viewBox="0 0 270 176" aria-hidden="true"><rect x="14" y="10" width="242" height="156" rx="12" fill="#fff"/><rect x="30" y="28" width="62" height="78" rx="6" fill="#D9D4FA"/><circle cx="61" cy="57" r="13" fill="#8F7FFF"/><path d="M38 106c2-17 12-24 23-24s21 7 23 24z" fill="#8F7FFF"/><g fill="#C9CCDA"><rect x="106" y="30" width="86" height="8" rx="4"/><rect x="106" y="48" width="124" height="8" rx="4"/><rect x="106" y="66" width="70" height="8" rx="4"/><rect x="106" y="84" width="100" height="8" rx="4"/></g><g fill="#5B47E0"><rect x="30" y="124" width="210" height="8" rx="2"/><rect x="30" y="140" width="210" height="8" rx="2"/></g><g fill="none" stroke="#5B47E0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 26V8a6 6 0 0 1 6-6h18M242 2h18a6 6 0 0 1 6 6v18M266 150v18a6 6 0 0 1-6 6h-18M28 174H10a6 6 0 0 1-6-6v-18"/></g></svg>',
   };
@@ -85,11 +86,11 @@
     if (S.view === "gone") app.innerHTML = `<h1>${t("gone")}</h1><p class="sub">${t("goneSub")}</p>`;
     else if (S.view === "offline") app.innerHTML = `<h1>${t("net")}</h1><div class="foot"><button class="btn main" data-a="reload">${t("retry")}</button></div>`;
     else if (S.view === "home") app.innerHTML = `${stay}<h1>${t("h")}</h1><p class="sub">${t("sub")}</p><div class="guide">${I.guide}</div>${err}
-      <div class="foot">${shoot("main", t("shoot"))}<button class="btn second" data-a="pick">${t("pick")}</button><button class="btn text" data-a="hand">${t("hand")}</button><p class="privacy">${t("privacy")(st.photo_days)}</p></div>`;
+      <p class="privacy">${t("privacy")(st.photo_days)}</p><div class="foot">${shoot("main", t("shoot"))}<div class="pair"><button class="btn text" data-a="pick">${t("pick")}</button><button class="btn text" data-a="hand">${t("hand")}</button></div></div>`;
     else if (S.view === "reading") app.innerHTML = `<h1>${t("reading")}</h1><p class="sub">${t("readingSub")}</p><div class="scan"><img src="${S.url}" alt="" /></div>`;
     else if (S.view === "check") app.innerHTML = check(err);
     else if (S.view === "list") app.innerHTML = `${stay}<h1>${t("listH")}</h1><p class="sub">${t("listSub")}</p>${people()}${err}
-      <div class="foot"><button class="btn second" data-a="shoot">${I.cam}${t("add")}</button><button class="btn text" data-a="child">${t("addChild")}</button><button class="btn main" data-a="finish">${t("finish")}</button></div>`;
+      <div class="group"><button data-a="shoot">${I.cam}<span>${t("add")}</span></button><button data-a="child">${I.kid}<span>${t("addChild")}</span></button></div><div class="foot"><button class="btn main" data-a="finish">${t("finish")}</button></div>`;
     else if (S.view === "done") app.innerHTML = `${stay}<h1>${t("doneH")}</h1><p class="sub">${t("doneSub")}</p>${people()}<div class="foot"><button class="btn second" data-a="tolist">${t("more")}</button></div>`;
   }
   const people = () => `<div class="people">${S.stay.guests.map((g) => `<div class="p"><span class="ck">${I.ck}</span><div><b>${esc(g.name)}</b><small>${g.done ? t("reg") : g.kind === "child" ? t("child") : t("adult")}</small></div>${g.done ? "" : `<button data-del="${g.id}">${t("remove")}</button>`}</div>`).join("")}</div>`;
@@ -105,7 +106,7 @@
       ${S.url ? `<img class="photo" src="${S.url}" alt="" />` : ""}${d.note ? `<div class="note">${esc(t(d.note))}</div>` : ""}
       ${open.length ? `<div class="fields">${open.map(input).join("")}</div>` : ""}${rows}${err}
       <div class="foot"><button class="btn main" data-a="save">${open.length ? t("save") : t("okBtn")}</button>
-      ${!S.editing && sure.length ? `<button class="btn text" data-a="edit">${t("edit")}</button>` : ""}${S.url ? `<button class="btn text" data-a="shoot">${t("again")}</button>` : `<button class="btn text" data-a="back">${t("back")}</button>`}</div>`;
+      <div class="pair">${!S.editing && sure.length ? `<button class="btn text" data-a="edit">${t("edit")}</button>` : ""}${S.url ? `<button class="btn text" data-a="shoot">${t("again")}</button>` : `<button class="btn text" data-a="back">${t("back")}</button>`}</div></div>`;
   }
   function input(k) {
     const d = S.draft, v = d[k] || "", w = S.errs[k] || (d.warn[k] ? (v ? t("look") : t("none")) : "");
@@ -120,21 +121,10 @@
     return `<div class="f ${w ? "look" : ""}"><label ${k === "sex" ? "" : `for="f-${k}"`}>${t(k)}</label>${c}${w ? `<div class="hint">${esc(w)}</div>` : ""}</div>`;
   }
 
-  // phones send 5–12 MB photos: shrink before upload, the text stays readable
-  async function shrink(file) {
-    try {
-      const url = URL.createObjectURL(file), im = new Image();
-      await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
-      const k = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas");
-      c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-      return (await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.88))) || file;
-    } catch (e) { return file; }
-  }
   async function onFile(e) {
     const file = e.target.files[0]; e.target.value = ""; if (!file) return;
     const back = S.stay.guests.length ? "list" : "home", old = S.draft && S.draft.id;
-    const blob = await shrink(file);
+    const blob = await window.NHshrink(file);
     if (S.url) URL.revokeObjectURL(S.url);
     go("reading", { url: URL.createObjectURL(blob), child: false, editing: false });
     try {

@@ -1,8 +1,10 @@
 """Registration of foreign guests in E-mehmon (reg.emehmon.uz), v145.
 
 E-mehmon has no public API, so the work is split in three:
-  1. the guest opens a personal link (/g/<token>), photographs the passport and
-     confirms what was read from it;
+  1. an employee photographs the guest's passport in the CRM and confirms what was
+     read from it. (A personal link for the guest, /g/<token>, is a test mode, off by
+     default: the law puts the check of the document on the host, so whatever a guest
+     sends stays in status `check` until an employee has looked at it);
   2. the CRM page «Регистрация» shows who still owes a passport, who is ready to
      be registered and whose three days are running out;
   3. the Chrome extension (mehmon-ext/) types a ready guest into the «Листок
@@ -68,7 +70,7 @@ CREATE TABLE IF NOT EXISTS mehmon_guests (
     surname TEXT, given TEXT, patronymic TEXT, sex TEXT, birth TEXT, citizenship TEXT,
     number TEXT, issued TEXT, issuer TEXT, expiry TEXT,
     photo TEXT, source TEXT, warn TEXT,
-    status TEXT DEFAULT 'draft',  -- draft (photo read, not confirmed) | ready | done
+    status TEXT DEFAULT 'draft',  -- draft (photo read, not confirmed) | check (sent by the guest, not verified) | ready | done
     listok TEXT, reg_from TEXT, reg_until TEXT, done_at TEXT, done_by TEXT,
     created_at TEXT, updated_at TEXT
 );
@@ -416,6 +418,7 @@ def add_photo(bid: int, body: bytes, source: str) -> dict:
 
 def save_guest(bid: int, data: dict, gid: int | None = None, source: str = "manual") -> dict:
     child = data.get("kind") == "child"
+    status = "check" if source == "guest" else "ready"
     f = _clean(data, child)
     with database.get_conn() as conn:
         if gid:
@@ -431,12 +434,12 @@ def save_guest(bid: int, data: dict, gid: int | None = None, source: str = "manu
             raise ValueError("Гость с этим паспортом уже добавлен")
         vals = [f[k] for k in FIELDS]
         if gid:
-            conn.execute(f"UPDATE mehmon_guests SET {', '.join(k + ' = ?' for k in FIELDS)}, kind = ?, warn = '{{}}', status = 'ready', updated_at = ? WHERE id = ?",  # noqa: S608
-                         (*vals, "child" if child else "adult", _now(), gid))
+            conn.execute(f"UPDATE mehmon_guests SET {', '.join(k + ' = ?' for k in FIELDS)}, kind = ?, warn = '{{}}', status = ?, updated_at = ? WHERE id = ?",  # noqa: S608
+                         (*vals, "child" if child else "adult", status, _now(), gid))
         else:
             gid = conn.execute(
                 f"INSERT INTO mehmon_guests (booking_id, {', '.join(FIELDS)}, kind, source, status, created_at, updated_at) "  # noqa: S608
-                f"VALUES (?, {', '.join('?' * len(FIELDS))}, ?, ?, 'ready', ?, ?)", (bid, *vals, "child" if child else "adult", source, _now(), _now())).lastrowid
+                f"VALUES (?, {', '.join('?' * len(FIELDS))}, ?, ?, ?, ?, ?)", (bid, *vals, "child" if child else "adult", source, status, _now(), _now())).lastrowid
     return guest(gid)
 
 
@@ -466,8 +469,8 @@ def _period(bid: int, start: str, days) -> tuple[str, str]:
 
 def mark_done(gid: int, who: str, listok: str = "", start: str = "", days=0) -> dict:
     g = guest(gid)
-    if not g or g["status"] == "draft":
-        raise ValueError("Гость не найден")
+    if not g or g["status"] not in ("ready", "done"):
+        raise ValueError("Сначала проверьте паспорт гостя")
     a, z = _period(g["booking_id"], start, days)
     if g["reg_from"] and g["reg_until"] and g["reg_until"] >= a:  # a renewal without a break continues the first period
         a, z = g["reg_from"], max(z, g["reg_until"])
@@ -589,6 +592,11 @@ def base_url() -> str:
     return config.WEBAPP_URL.split("?")[0].rstrip("/")
 
 
+def guest_link_on() -> bool:
+    from . import crm
+    return crm.get_setting("mehmon_guest_link", "0") == "1"
+
+
 def link(bid: int, who: str = "") -> dict:
     b = _booking(bid)
     if not b or b["is_delete"]:
@@ -676,6 +684,8 @@ def board() -> dict:
         need = [g for g in gs if g["citizenship"] != "UZB"]
         if st.get("state") == "none" or (gs and not need):
             stage = "none"
+        elif any(g["status"] == "check" for g in need):
+            stage = "check"
         elif any(g["status"] == "ready" for g in need):
             stage = "ready"
         elif need:
@@ -692,10 +702,10 @@ def board() -> dict:
                       "gap": lost, "reg_until": until, "short": bool(until and until < co and co > today.isoformat()), **_apt(st_all, r["apartment_name"]), "sent_at": st.get("sent_at"), "has_link": bool(st.get("token")),
                       "guests": [{k: g.get(k) for k in ("id", "name", "kind", "citizenship", "status", "listok", "done_at", "reg_from", "reg_until", "has_photo", "number", "expiry")} for g in gs]})
     _seats(items)
-    order = {"ready": 0, "wait": 1, "done": 2, "none": 3}
+    order = {"check": 0, "ready": 1, "wait": 2, "done": 3, "none": 4}
     items.sort(key=lambda x: (not x["short"], order[x["stage"]], not x["arrived"], x["checkin"], x["apartment"]))
     counts = {k: sum(1 for x in items if x["stage"] == k) for k in order}
-    return {"items": items, "counts": counts, "iso": ISO3, "photo_days": PHOTO_DAYS, "site": SITE + "/listovka", "public": bool(base_url()),
+    return {"items": items, "counts": counts, "iso": ISO3, "photo_days": PHOTO_DAYS, "site": SITE + "/listovka", "guest_link": guest_link_on(),
             "setup": {"owners": st_all["owners"], "apts": {a: _apt(st_all, a) for a in known_apartments()}, "default_limit": DEFAULT_LIMIT}}
 
 
@@ -717,7 +727,7 @@ def _seats(items: list[dict]) -> None:
 
 # ---- the guest's page -------------------------------------------------------
 def by_token(token: str) -> dict | None:
-    if not re.fullmatch(r"[A-Za-z0-9_-]{16,40}", token or ""):
+    if not guest_link_on() or not re.fullmatch(r"[A-Za-z0-9_-]{16,40}", token or ""):
         return None
     with database.get_conn() as conn:
         r = conn.execute("SELECT * FROM mehmon_stays WHERE token = ?", (token,)).fetchone()
@@ -759,7 +769,7 @@ def queue() -> dict:
     """Guests ready to be typed in, for the extension's panel: each with the owner whose cabinet must be open."""
     out, today = [], date.today().isoformat()
     for x in board()["items"]:
-        if not x["arrived"] or not (x["stage"] == "ready" or x["short"]):
+        if not x["arrived"] or not (x["stage"] in ("ready", "check") or x["short"]):
             continue
         gs = {g["id"]: g for g in guests(x["id"])}
         kids = [{"name": " ".join(k for k in (g["surname"], g["given"], g["patronymic"]) if k), "birth": g["birth"], "sex": g["sex"]} for g in gs.values() if g["kind"] == "child"]
@@ -815,9 +825,9 @@ def remind(evening: bool = False) -> int:
         who = f" (ЭЦП: {x['owner_name']})" if x["owner_name"] else ""
         if x["short"] and x["reg_until"] <= today:
             todo.append(f"• {x['apartment']} — бронь продлена, регистрация закончилась {x['reg_until'][8:]}.{x['reg_until'][5:7]}{who}")
-        elif x["stage"] in ("wait", "ready") and x["arrived"] and x["gap"] <= 3:
+        elif x["stage"] in ("wait", "ready", "check") and x["arrived"] and x["gap"] <= 3:
             late = f", без регистрации уже {x['gap']} ноч." if x["gap"] else ""
-            todo.append(f"• {x['apartment']} — {'паспорт есть' if x['stage'] == 'ready' else 'нет паспорта'}{late}{who}")
+            todo.append(f"• {x['apartment']} — {'паспорт есть' if x['stage'] == 'ready' else 'проверьте паспорт' if x['stage'] == 'check' else 'нет паспорта'}{late}{who}")
         elif x["stage"] == "wait" and x["checkin"] == tomorrow and not evening:
             ask.append(f"• {x['apartment']}")
     if not todo and not ask:

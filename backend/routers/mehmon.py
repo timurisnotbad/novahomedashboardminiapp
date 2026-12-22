@@ -4,6 +4,7 @@ import hmac
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
+from .. import crm as crm_core
 from .. import mehmon
 from .crm import admin_user, current_user
 
@@ -62,6 +63,8 @@ def guest_save(payload: dict, b: dict = Depends(_stay)):  # noqa: B008
 
 @public.delete("/{token}/guests/{gid}")
 def guest_delete(gid: int, b: dict = Depends(_stay)):  # noqa: B008
+    if not mehmon.public_owns(b, gid) or mehmon.guest(gid)["status"] not in ("draft", "check"):  # verified by the staff: hands off
+        raise HTTPException(status_code=404, detail="Гость не найден")
     _try(mehmon.delete_guest, gid, b["id"])
     return mehmon.public_view(b)
 
@@ -74,6 +77,8 @@ def board(user: dict = Depends(current_user)):  # noqa: B008
 
 @crm.post("/setup")
 def setup(payload: dict, user: dict = Depends(admin_user)):  # noqa: B008
+    if "guest_link" in payload:
+        crm_core.set_setting("mehmon_guest_link", "1" if payload["guest_link"] else "0")
     return _try(mehmon.save_setup, payload.get("owners") or [], payload.get("apts") or {})
 
 
@@ -122,6 +127,8 @@ def done(gid: int, payload: dict, user: dict = Depends(current_user)):  # noqa: 
 
 @crm.post("/{bid}/invite")
 def invite(bid: int, user: dict = Depends(current_user)):  # noqa: B008
+    if not mehmon.guest_link_on():
+        raise HTTPException(status_code=400, detail="Ссылка для гостей выключена")
     return _try(mehmon.invite, bid, user["name"])
 
 

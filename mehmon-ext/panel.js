@@ -23,6 +23,7 @@
     .n { border-radius:12px; padding:10px 12px; background:#FFF4DF; color:#6E4200; } .n.e { background:#FDECEA; color:#8E231C; } .n.k { background:#E7F6EE; color:#125C39; }
     .r { display:flex; gap:9px; padding:7px 0; border-top:1px solid #F0F1F6; } .r:first-child { border-top:0; } .r i { font-style:normal; width:18px; height:18px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:800; flex:none; margin-top:1px; background:#E7F6EE; color:#1E8E5A; } .r i.w1 { background:#FFF4DF; color:#9A5B00; } .r i.w2 { background:#FDECEA; color:#B3261E; } .r span { flex:1; min-width:0; overflow-wrap:anywhere; } .r span small { display:block; color:#62667C; font-size:12.5px; }
     .btn { width:100%; min-height:42px; border-radius:12px; font-weight:700; background:#5B47E0; color:#fff; } .btn:hover { background:#4B37CF; } .btn.s { background:#fff; color:#16162A; border:1px solid #DCDFEA; } .btn.t { background:none; color:#4B37CF; min-height:34px; font-weight:600; }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; } details { border:1px solid #E7E9F1; border-radius:12px; padding:0 12px; } summary { cursor:pointer; min-height:42px; line-height:42px; font-weight:600; color:#125C39; }
     .mini { position:fixed; right:18px; bottom:18px; z-index:2147483000; background:#5B47E0; color:#fff; border-radius:16px; padding:12px 16px; font-weight:700; font-size:14px; box-shadow:0 10px 30px rgba(0,0,0,.4); }
   </style><div id="r"></div>`;
   const box = root.getElementById("r");
@@ -30,6 +31,7 @@
     try { chrome.runtime.sendMessage({ path, body }, (r) => { const e = chrome.runtime.lastError; if (e || !r) no(new Error("Обновите страницу — расширение перезапустилось")); else if (r.ok) ok(r.data); else no(new Error(r.error)); }); }
     catch (e) { no(new Error("Обновите страницу — расширение перезапустилось")); }
   });
+  box.addEventListener("toggle", (e) => { if (e.target.tagName === "DETAILS") S.more = e.target.open; }, true);
   let n = 0;
   const ask = (q) => new Promise((ok) => {
     const id = ++n, on = (e) => { let d = {}; try { d = JSON.parse(e.detail); } catch (x) { return; } if (d.n !== id) return; document.removeEventListener("nova-mehmon-tell", on); clearTimeout(tm); ok(d); };
@@ -83,16 +85,19 @@
     if (dup && !dup.paid) h += `<div class="n">Листок ${esc(dup.id)} на этого гостя уже есть, но не оплачен. Оплатите его сегодня: завтра дата начала сдвинется. Второй создавать не нужно.</div>`;
     h += from;
     const list = Object.values(S.res);
-    if (!list.length) h += `<div class="n">Нажмите «+» над таблицей — откроется «Листок прибытия», и я его заполню.</div>`;
+    if (!list.length && S.began) h += `<div class="n">Осталось оплатить сбор: карта, срок, телефон и код из SMS. Карту и код вводите сами, я их не вижу и не сохраняю.</div><div class="m">Оплатите сегодня: завтра дата начала сдвинется. Когда в «Листках» появится «ОПЛАЧЕНО», отмечу гостя в CRM.</div>`;
+    else if (!list.length) h += `<div class="n">Нажмите «+» над таблицей — откроется «Листок прибытия», и я его заполню.</div>`;
     else {
       const mark = { ok: ["", "✓"], kept: ["", "✓"], warn: ["w1", "!"], miss: ["w1", "!"], ask: ["w1", "!"], learn: ["w1", "?"], wrong: ["w2", "✕"] };
       const row = (f) => { const m = mark[f.status] || ["", "✓"]; return `<div class="r"><i class="${m[0]}">${m[1]}</i><span>${esc(f.title)}<small>${esc(f.status === "ask" ? "выберите квартиру " + g.apartment + " — запомню её" : f.text)}</small></span></div>`; };
       const wrong = list.some((f) => f.status === "wrong"), bad = list.filter((f) => !["ok", "kept"].includes(f.status)), learn = list.find((f) => f.status === "learn");
       if (learn) h += `<div class="n">Это квартира ${esc(g.apartment)}?<br><b>${esc(learn.text)}</b></div><button class="btn" data-a="learn">Да, запомнить</button>`;
-      h += `<div>${[...bad, ...list.filter((f) => !bad.includes(f))].map(row).join("")}</div>`;
+      const good = list.filter((f) => !bad.includes(f));
+      if (bad.length) h += `<div>${bad.map(row).join("")}</div>`;
+      if (good.length) h += `<details ${S.more ? "open" : ""}><summary>Заполнено полей: ${good.length}</summary>${good.map(row).join("")}</details>`;
       h += wrong ? `<div class="n e">Дальше нажимать нельзя: регистрация уйдёт не на ту квартиру.</div>` : bad.length ? `<div class="n">Проверьте отмеченное и нажмите «Далее».</div>` : `<div class="n k">Шаг заполнен. Нажмите «Далее».</div>`;
     }
-    return h + `<button class="btn t" data-a="again">Заполнить шаг заново</button><button class="btn s" data-a="back">К списку гостей</button><button class="btn t" data-a="outline">Скопировать устройство формы для настройки</button>`;
+    return h + `<div class="two"><button class="btn s" data-a="back">К списку</button><button class="btn s" data-a="again">Заново</button></div>${list.some((f) => f.status === "miss") ? `<button class="btn t" data-a="outline">Поле не заполнилось? Скопировать для настройки</button>` : ""}`;
   }
 
   async function load() {
@@ -113,7 +118,7 @@
           now[f.key] = f.status === "seen" ? S.res[f.key] || Object.assign(f, { status: "ok" }) : f;
           if (f.status !== "seen" && !S.done.includes(f.key)) S.done.push(f.key);
         }
-        S.res = now;
+        S.res = now; if (Object.keys(now).length) S.began = true;
         // a step left behind is typed again if the person comes back to it
         S.done = S.done.filter((k) => now[k]);
       }
@@ -142,7 +147,7 @@
 
   box.addEventListener("click", async (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.go) { S.cur = Object.assign({}, S.q.guests.find((g) => g.id === +b.dataset.go), { today: today() }); S.done = []; S.res = {}; S.fresh = true; S.closed = []; S.msg = ""; draw(); look(); return; }
+    if (b.dataset.go) { S.cur = Object.assign({}, S.q.guests.find((g) => g.id === +b.dataset.go), { today: today() }); S.done = []; S.res = {}; S.began = false; S.fresh = true; S.closed = []; S.msg = ""; draw(); look(); return; }
     if (b.dataset.own && !S.page.account) { S.hand = b.dataset.own; draw(); return; }
     if (b.dataset.own) { try { await crm("/login", { owner: b.dataset.own, login: S.page.account }); await load(); } catch (x) { S.msg = x.message; draw(); } return; }
     const a = b.dataset.a;

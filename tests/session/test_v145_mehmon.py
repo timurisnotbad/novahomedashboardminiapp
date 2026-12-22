@@ -68,8 +68,10 @@ with TestClient(app) as c:
     r = c.post("/api/crm/mehmon/setup", json={"owners": r["owners"], "apts": {A: {"owner": o1, "limit": 2}, B: {"owner": o2, "limit": 3, "cadastre": "10:09:B"}, "X": {"owner": "zzz", "limit": 99}}}).json()
     assert r["apts"][A]["owner"] == o1 and r["apts"]["X"] == {"owner": "", "cadastre": "", "limit": 0}, r
 
-    # the guest's link
+    # the guest's link: a test mode, off until the owner ticks it
     tok = mehmon.link(90001)["token"]
+    assert c.get(f"/api/public/checkin/{tok}").status_code == 404 and c.post("/api/crm/mehmon/90001/invite").status_code == 400
+    c.post("/api/crm/mehmon/setup", json={**mehmon.setup(), "guest_link": True})
     assert mehmon.link(90001)["token"] == tok
     u = f"/api/public/checkin/{tok}"
     assert c.get("/api/public/checkin/" + "x" * 22).status_code == 404 and c.get("/g/" + tok).headers["referrer-policy"] == "no-referrer"
@@ -86,9 +88,19 @@ with TestClient(app) as c:
     raw_file = (mehmon._dir() / mehmon.guest(p["id"])["photo"]).read_bytes()
     assert raw_file[:2] != b"\xff\xd8" and c.get(f"/api/crm/mehmon/guests/{p['id']}/photo").content[:2] == b"\xff\xd8", "photo is encrypted on disk"
 
+    # what a guest sends waits for an employee: not in the extension, cannot be closed; after the check the link cannot touch it
+    H = {"X-Mehmon-Token": mehmon.token()}
+    assert item(90001)["stage"] == "check" and not c.get("/api/mehmon-ext/queue", headers=H).json()["guests"]
+    assert c.post(f"/api/crm/mehmon/guests/{p['id']}/done", json={}).status_code == 400
+    assert c.put(f"/api/crm/mehmon/guests/{p['id']}", json=p["fields"]).json()["status"] == "ready"
+    assert c.delete(f"{u}/guests/{p['id']}").status_code == 404 and mehmon.guest(p["id"])
+    # an employee's photo needs no second check
+    s = c.post("/api/crm/mehmon/90001/photo", content=PNG).json()
+    s = c.put(f"/api/crm/mehmon/guests/{s['id']}", json={**s["fields"], "number": "N10000001"}).json()
+    assert s["status"] == "ready" and s["has_photo"], s
+
     # seats: limit 2 on T-101
-    for n in (1, 2):
-        assert c.post(u + "/guests", json=person(n)).status_code == 200
+    assert c.post("/api/crm/mehmon/90001/guests", json=person(2)).status_code == 200
     x = item(90001)
     assert x["stage"] == "ready" and x["people"] == 3 and x["over"] == 1 and [g["over"] for g in x["guests"]] == [False, False, True], x
     # someone registered in an overlapping stay of the same apartment takes a seat too
