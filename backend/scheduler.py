@@ -126,6 +126,14 @@ def _ai_followups():
         logger.warning("AI follow-ups failed: %s", exc)
 
 
+def _mehmon_remind(evening=False):
+    try:
+        from . import mehmon
+        mehmon.remind(evening)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("E-mehmon reminder failed: %s", exc)
+
+
 def _housekeeping():
     """Once a day: rows nobody will read again (reply map of Telegram alerts,
     «seen» previews of the Booking.com extension, finished extension outbox,
@@ -139,6 +147,11 @@ def _housekeeping():
         ("DELETE FROM inbox_ext_seen WHERE at < ? AND preview != '*full*'", (old180,)),
         ("DELETE FROM inbox_ext_outbox WHERE status IN ('done', 'failed') AND created_at < ?", (old30,)),
     ]
+    try:
+        from . import mehmon
+        mehmon.clean_up()  # passport photos do not outlive the stay
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Passport photo clean-up failed: %s", exc)
     with database.get_conn() as conn:
         for sql, args in stmts:
             try:
@@ -255,6 +268,8 @@ def start() -> None:
     _scheduler.add_job(_housekeeping, "cron", hour=4, minute=17, id="housekeeping", max_instances=1, coalesce=True)
     _scheduler.add_job(_db_backup, "cron", hour=3, minute=41, id="db_backup", max_instances=1, coalesce=True)
     _scheduler.add_job(_db_backup, "date", run_date=datetime.now() + timedelta(minutes=3), id="db_backup_start")
+    _scheduler.add_job(_mehmon_remind, "cron", hour=10, minute=12, id="mehmon_remind", max_instances=1, coalesce=True)
+    _scheduler.add_job(_mehmon_remind, "cron", hour=20, minute=12, args=[True], id="mehmon_remind_evening", max_instances=1, coalesce=True)
     _scheduler.add_job(_chat_review, "cron", hour=9, minute=47, id="chat_review", max_instances=1, coalesce=True)
     _scheduler.add_job(_ai_followups, "interval", minutes=10, id="ai_followups", max_instances=1, coalesce=True)
     _scheduler.add_job(_cash_retry, "interval", minutes=10, id="cash_retry", max_instances=1, coalesce=True)

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Nova Home — E-mehmon",
+  "version": "1.0",
+  "description": "Заполняет «Листок прибытия» на reg.emehmon.uz данными гостя из Nova Home CRM. Вход, «Далее» и оплата остаются за человеком.",
+  "permissions": [],
+  "host_permissions": ["https://reg.emehmon.uz/*"],
+  "background": { "service_worker": "bg.js" },
+  "content_scripts": [
+    { "matches": ["https://reg.emehmon.uz/*"], "js": ["fill.js"], "run_at": "document_idle", "world": "MAIN" },
+    { "matches": ["https://reg.emehmon.uz/*"], "js": ["panel.js"], "run_at": "document_idle" }
+  ]
+}

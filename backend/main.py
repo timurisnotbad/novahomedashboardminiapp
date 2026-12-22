@@ -9,13 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, auth, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, tg_channels, wazzup, docs, webpush, booking_ext
+from . import ai, auth, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
 from .routers import (bookings, cleaning, control, dashboard, finance, occupancy, payments,
                       payrecon, payroll, penalties, prices, sync, tasks)
 from .routers import crm as crm_router
 from .routers import inbox as inbox_router
 from .routers import cash as cash_router
 from .routers import site as site_router
+from .routers import mehmon as mehmon_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logsetup.setup("server")  # everything also goes to logs/server.log
@@ -74,6 +75,7 @@ async def lifespan(app: FastAPI):
     rc_push.init_db()
     from . import site_bookings
     site_bookings.init_db()
+    mehmon.init_db()
     docs.init_db()
     webpush.init_db()
     booking_ext.init_db()
@@ -131,6 +133,8 @@ app.include_router(inbox_router.router, prefix=config.API_PREFIX)
 app.include_router(inbox_router.public, prefix=config.API_PREFIX)
 # Nova Home CRM (/crm/): cookie session, its own guards inside the router
 app.include_router(crm_router.router, prefix=config.API_PREFIX)
+for _r in (mehmon_router.public, mehmon_router.crm, mehmon_router.ext):  # E-mehmon: guest's link, CRM page, Chrome extension
+    app.include_router(_r, prefix=config.API_PREFIX)
 app.include_router(site_router.router, prefix=config.API_PREFIX)  # public price feed for the website widget
 # «Оплаты»: same access as the chats page (cookie / personal key / Telegram signature)
 app.include_router(cash_router.router, prefix=config.API_PREFIX)
@@ -198,4 +202,10 @@ if FRONTEND_DIR.exists():
     for _path, _rel in _HTML_PAGES.items():
         if (FRONTEND_DIR / _rel).exists():
             app.add_api_route(_path, (lambda rel: (lambda: HTMLResponse(_stamped_html(rel))))(_rel), methods=["GET"], include_in_schema=False)
+
+    @app.get("/g/{token}", include_in_schema=False)
+    def guest_checkin_page(token: str):  # the guest's personal link; the page asks the API by the token in its own address
+        return HTMLResponse(_stamped_html("checkin/index.html"), headers={
+            "Cache-Control": "no-cache, must-revalidate", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow", "X-Frame-Options": "DENY"})
+
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

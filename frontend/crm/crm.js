@@ -170,7 +170,7 @@
 
   // ---- routing --------------------------------------------------------------
   const ROUTES = {};
-  const TITLES = { home: "Nova Home", messages: "Сообщения", bookings: "Шахматка", cash: "Оплаты", clients: "Гости", deals: "Сделки", tasks: "Задачи", analytics: "Аналитика",
+  const TITLES = { home: "Nova Home", messages: "Сообщения", bookings: "Шахматка", cash: "Оплаты", clients: "Гости", deals: "Сделки", tasks: "Задачи", reg: "Регистрация", analytics: "Аналитика",
     auto: "Автосообщения", connections: "Подключения", settings: "Настройки", channels: "Каналы", integrations: "Интеграции", commands: "Быстрые команды", fields: "Поля карточек", pipelines: "Воронки", users: "Пользователи" };
   // navigate(after): «after» runs once the page has painted (and only if no newer navigation happened meanwhile)
   function navigate(after) {
@@ -1828,6 +1828,182 @@
   // ---- analytics: bookings & revenue (from the chessboard), managers, debts ---------------
   ROUTES.revenue = () => { location.replace("#analytics"); };
   ROUTES.debts = () => { location.replace("#analytics/debts"); };
+  // ---- E-mehmon registration (v145) --------------------------------------------
+  // E-mehmon does not take past dates, so everything here is about «today»; lists are grouped by the owner whose ЭЦП must be used
+  ROUTES.reg = async () => {
+    const seq = S.navSeq;
+    const d = await get("/mehmon");
+    if (stale(seq)) return;
+    S.reg = d;
+    const admin = S.me.role === "admin", it = d.items, own = d.setup.owners;
+    const ends = (x) => x.short && x.reg_until <= todayIso(), now = it.filter((x) => x.arrived && (x.stage === "ready" || ends(x))), ask = it.filter((x) => x.arrived && x.stage === "wait" && !x.short);
+    const soon = it.filter((x) => (!x.arrived && x.stage !== "none") || (x.short && !now.includes(x))), done = it.filter((x) => x.arrived && x.stage === "done" && !x.short), none = it.filter((x) => x.stage === "none");
+    const noOwner = Object.values(d.setup.apts).filter((a) => !a.owner).length;
+    const sec = (t, sub, list) => list.length ? `<section class="rg-sec"><h2>${t} <span>${list.length}</span></h2>${sub ? `<p class="muted">${sub}</p>` : ""}<div class="rg-list">${list.map(regCard).join("")}</div></section>` : "";
+    // one login = one owner: whoever sits down with a key does all of that owner's guests in a row
+    const byOwner = [...own.map((o) => [o, now.filter((x) => x.owner === o.id)]), [null, now.filter((x) => !x.owner)]].filter((p) => p[1].length);
+    $("main").innerHTML = `<div class="rg">
+      <div class="rg-top"><div><h1>Регистрация гостей</h1><p class="muted">E-mehmon принимает только сегодняшнюю дату: пропущенную ночь потом не оформить.</p></div>
+        <div class="rg-tools">${admin ? `<button class="btn" id="rg-setup">Квартиры и владельцы</button>` : ""}<button class="btn" id="rg-ext">Расширение для Chrome</button></div></div>
+      ${admin && noOwner ? `<button class="rg-warn" id="rg-setup2"><b>Укажите, чья ЭЦП у ${noOwner === Object.keys(d.setup.apts).length ? "каждой квартиры" : plural(noOwner, "квартиры", "квартир", "квартир")}</b><span>Без этого не видно, под чьим логином оформлять гостя.</span></button>` : ""}
+      ${byOwner.length ? `<section class="rg-sec"><h2>Оформить сегодня <span>${now.length}</span></h2>${byOwner.map(([o, l]) => `<div class="rg-own"><svg><use href="#i-user"/></svg>${o ? `Войти ключом: <b>${esc(o.name)}</b>${regKey(o)}` : "<b>Владелец не указан</b>"}</div><div class="rg-list">${l.map(regCard).join("")}</div>`).join("")}</section>` : ""}
+      ${sec("Живут без паспорта в CRM", "Попросите прислать паспорта сегодня.", ask)}
+      ${sec("Скоро", "Попросите паспорта заранее, тогда оформите сразу в день заезда.", soon)}
+      ${!now.length && !ask.length && !soon.length ? `<div class="card empty">Все гости оформлены.</div>` : ""}
+      ${done.length || none.length ? `<details class="rg-done"><summary>Оформлены: ${done.length}${none.length ? ` · не нужна: ${none.length}` : ""}</summary><div class="rg-list">${[...done, ...none].map(regCard).join("")}</div></details>` : ""}
+    </div>`;
+    onMain(regClick);
+  };
+  function regKey(o) {
+    if (!o.key_until) return "";
+    const n = Math.round((new Date(o.key_until + "T00:00") - new Date(todayIso() + "T00:00")) / 86400000);
+    return n > 30 ? "" : `<em>${n < 0 ? "ключ просрочен" : "ключ до " + dShort(o.key_until)}</em>`;
+  }
+  const regCountry = (c) => { try { return new Intl.DisplayNames(["ru"], { type: "region" }).of(S.reg.iso[c]) || c; } catch (e) { return c || ""; } };
+  function regCard(x) {
+    const people = x.guests, over = x.over > 0, seats = x.taken + x.people;
+    let st;
+    if (x.stage === "none") st = `<span class="badge b-grey">не нужна</span>`;
+    else if (x.short) st = `<span class="badge b-red">регистрация до ${dShort(x.reg_until)}</span>`;
+    else if (x.stage === "done") st = `<span class="badge b-green">оформлен до ${dShort(x.reg_until)}</span>`;
+    else if (!x.arrived) st = `<span class="badge ${x.stage === "ready" ? "b-green" : "b-grey"}">${x.stage === "ready" ? "паспорт есть" : "заезд " + dShort(x.checkin)}</span>`;
+    else st = x.gap ? `<span class="badge b-red">без регистрации ${plural(x.gap, "ночь", "ночи", "ночей")}</span>` : `<span class="badge b-orange">заезд сегодня</span>`;
+    const act = x.stage === "wait" ? `<button class="btn primary" data-ask="${x.id}">${x.sent_at ? "Напомнить гостю" : "Запросить паспорт"}</button>` : "";
+    const note = x.short ? `Бронь продлили, выезд ${dShort(x.checkout)} Новый листок оформите в день, когда закончится старый: ${dShort(x.reg_until)}`
+      : x.stage === "ready" && x.arrived && x.gap ? `Оформится с сегодняшнего дня на ${x.days} дн., выезд ${dShort(x.checkout)}` : x.stage === "ready" && x.arrived ? `На ${x.days} дн., выезд ${dShort(x.checkout)}`
+        : x.stage === "done" && x.gap ? `Первые ${plural(x.gap, "ночь", "ночи", "ночей")} остались без регистрации.` : x.stage === "wait" && x.sent_at ? `Ссылку отправили ${dtShort(x.sent_at)}.` : "";
+    return `<article class="rg-card ${over ? "is-over" : ""}">
+      <div class="rg-h"><div><b>${esc(x.apartment)}</b><span>${esc(x.guest)}</span></div>${st}</div>
+      <div class="rg-sub">${dShort(x.checkin)} – ${dShort(x.checkout)}${x.stage !== "none" ? `<span class="rg-seats ${over ? "bad" : ""}">${people.length || x.taken ? `мест ${seats} из ${x.limit}` : `до ${x.limit} чел.`}</span>` : ""}</div>
+      ${over ? `<div class="rg-over">Больше ${x.limit} чел. на эту квартиру E‑mehmon не примет. Лишних: ${x.over}.</div>` : ""}
+      ${people.length ? `<div class="rg-people">${people.map((g) => `<button data-guest="${g.id}"><i class="${g.status === "done" ? "ok" : g.over ? "no" : ""}">${g.status === "done" ? "✓" : g.over ? "!" : ""}</i><span><b>${esc(g.name || "Гость")}</b><small>${g.kind === "child" ? "ребёнок" : esc(regCountry(g.citizenship))}${g.citizenship === "UZB" ? " · регистрация не нужна" : g.status === "done" ? (g.listok ? ` · листок ${esc(g.listok)}` : " · оформлен") : ""}</small></span><svg><use href="#i-doc"/></svg></button>`).join("")}</div>` : ""}
+      ${note ? `<p class="rg-note">${note}</p>` : ""}
+      ${x.stage === "done" && !x.short ? "" : `<div class="rg-act">${act}<button class="btn ${act ? "" : "wide"}" data-more="${x.id}">${act ? "Ещё" : "Действия"}</button></div>`}
+    </article>`;
+  }
+  function regClick(e) {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "rg-setup" || b.id === "rg-setup2") return regSetup();
+    if (b.id === "rg-ext") return regExt();
+    if (b.dataset.ask) return busy(b, () => regAsk(+b.dataset.ask));
+    if (b.dataset.guest) return busy(b, () => regGuest(+b.dataset.guest));
+    if (b.dataset.more) return regMore(S.reg.items.find((x) => x.id === +b.dataset.more));
+  }
+  async function regAsk(bid) {
+    const d = await post(`/mehmon/${bid}/invite`);
+    let chat = d.chats[0] && d.chats[0].id;
+    modal(`<h2>Запросить паспорт</h2><p class="muted" style="margin:4px 0 12px">Гость откроет ссылку на телефоне, сфотографирует паспорт и проверит данные.</p>
+      ${d.chats.length > 1 ? `<div class="rg-chats">${d.chats.map((c, i) => `<label><input type="radio" name="rg-c" value="${c.id}" ${i ? "" : "checked"}/> ${esc(c.title || "Чат")} · ${esc(c.channel_name || c.channel)}</label>`).join("")}</div>` : d.chats.length ? `<p style="margin-bottom:8px">Чат: <b>${esc(d.chats[0].title || "Гость")}</b> · ${esc(d.chats[0].channel_name || d.chats[0].channel)}</p>` : `<div class="rg-over">К брони не привязан чат. Скопируйте текст и отправьте гостю сами.</div>`}
+      <div class="rg-lang"><button data-l="ru" class="${d.lang === "ru" ? "is-on" : ""}">Русский</button><button data-l="en" class="${d.lang === "ru" ? "" : "is-on"}">English</button></div>
+      <textarea class="field" id="rg-text" rows="7" aria-label="Текст сообщения">${esc(d.texts[d.lang] || d.texts.en)}</textarea>
+      <div class="row-actions"><button class="btn" data-close>Закрыть</button><button class="btn ${chat ? "" : "primary"}" id="rg-copy">Скопировать</button>${chat ? `<button class="btn primary" id="rg-send">Отправить</button>` : ""}</div>`);
+    $("modal-card").onclick = async (e) => {
+      if (e.target.closest("[data-close]")) return closeModal();
+      const l = e.target.closest("[data-l]");
+      if (l) { $("rg-text").value = d.texts[l.dataset.l]; $("modal-card").querySelectorAll("[data-l]").forEach((x) => x.classList.toggle("is-on", x === l)); return; }
+      if (e.target.closest("#rg-copy")) { try { await navigator.clipboard.writeText($("rg-text").value); toast("Скопировано"); } catch (x) { $("rg-text").select(); } return; }
+      const s = e.target.closest("#rg-send");
+      if (s) busy(s, async () => { const r = $("modal-card").querySelector("[name=rg-c]:checked"); await post(`/mehmon/${bid}/send`, { chat_id: r ? +r.value : chat, text: $("rg-text").value }); closeModal(); toast("Отправлено"); navigate(); });
+    };
+  }
+  function regMore(x) {
+    modal(`<h2>${esc(x.apartment)} · ${esc(x.guest)}</h2><div class="rg-menu">
+      <label class="btn">Сфотографировать паспорт<input type="file" accept="image/*" id="rg-photo" hidden></label>
+      <button class="btn" data-m="hand">Вписать данные вручную</button><button class="btn" data-m="child">Добавить ребёнка без паспорта</button>
+      ${x.stage === "wait" ? "" : `<button class="btn" data-m="ask">Отправить гостю ссылку</button>`}
+      <button class="btn" data-m="booking">Открыть бронь</button>
+      <button class="btn" data-m="${x.stage === "none" ? "need" : "none"}">${x.stage === "none" ? "Регистрация всё-таки нужна" : "Регистрация не нужна"}</button></div>
+      <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
+    $("rg-photo").onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      modal(`<h2>Читаем паспорт…</h2><p class="muted">Обычно это несколько секунд.</p>`);
+      try {
+        const r = await fetch(`${API}/mehmon/${x.id}/photo`, { method: "POST", body: f, credentials: "same-origin" }), d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Ошибка " + r.status);
+        if (!d.ok) toast(d.error === "not_document" ? "На фото не видно страницы паспорта" : "Не прочиталось — впишите данные");
+        regForm(x.id, Object.assign({ id: d.id, has_photo: true, warn: d.warn, kind: "adult", status: "draft" }, d.fields));
+      } catch (err) { closeModal(); toast(err.message); }
+    };
+    $("modal-card").onclick = (e) => {
+      if (e.target.closest("[data-close]")) return closeModal();
+      const b = e.target.closest("[data-m]"); if (!b) return;
+      const m = b.dataset.m;
+      if (m === "hand" || m === "child") return regForm(x.id, { kind: m === "child" ? "child" : "adult", warn: {} });
+      if (m === "ask") return busy(b, () => regAsk(x.id));
+      if (m === "booking") { closeModal(); return openBooking(x.id); }
+      busy(b, async () => { await post(`/mehmon/${x.id}/state`, { state: m === "none" ? "none" : "" }); closeModal(); navigate(); });
+    };
+  }
+  async function regGuest(id) { const g = await get(`/mehmon/guests/${id}`); regForm(g.booking_id, g); }
+  function regForm(bid, g) {
+    const child = g.kind === "child", ro = g.status === "done", w = g.warn || {};
+    const dmy = (s) => /^\d{4}-/.test(s || "") ? s.split("-").reverse().join(".") : s || "";
+    const f = (k, t, v, extra) => `<div class="${w[k] ? "rg-look" : ""}"><label class="lbl" for="rf-${k}">${t}</label><input class="field" id="rf-${k}" value="${esc(v || "")}" autocomplete="off" ${extra || ""} ${ro ? "disabled" : ""}>${w[k] ? `<small>${esc(w[k])}</small>` : ""}</div>`;
+    const cs = Object.keys(S.reg.iso).map((c) => [c, regCountry(c)]).sort((a, b) => a[1].localeCompare(b[1], "ru"));
+    modal(`<h2>${child ? "Ребёнок" : ro ? "Гость оформлен" : "Паспорт гостя"}</h2>
+      ${g.has_photo ? `<a class="rg-photo" href="${API}/mehmon/guests/${g.id}/photo" target="_blank" rel="noopener"><img src="${API}/mehmon/guests/${g.id}/photo" alt="Фото паспорта"></a>` : ""}
+      <div class="rg-form">${f("surname", "Фамилия", g.surname)}${f("given", "Имя", g.given)}${f("patronymic", "Отчество, если есть", g.patronymic)}
+        ${f("birth", "Дата рождения", dmy(g.birth), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}
+        <div><label class="lbl" for="rf-sex">Пол</label><select class="field" id="rf-sex" ${ro ? "disabled" : ""}><option value="">Выберите</option><option value="M" ${g.sex === "M" ? "selected" : ""}>Мужской</option><option value="F" ${g.sex === "F" ? "selected" : ""}>Женский</option></select></div>
+        ${child ? "" : `<div><label class="lbl" for="rf-citizenship">Гражданство</label><select class="field" id="rf-citizenship" ${ro ? "disabled" : ""}><option value="">Выберите</option>${cs.map(([c, n]) => `<option value="${c}" ${c === g.citizenship ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
+        ${f("number", "Серия и номер", g.number)}${f("issued", "Дата выдачи", dmy(g.issued), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}${f("issuer", "Кем выдан", g.issuer)}${f("expiry", "Действует до", dmy(g.expiry), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}`}</div>
+      ${ro ? `<p class="muted" style="margin-top:12px">Оформлен ${g.reg_from ? "с " + dLong(g.reg_from) : ""}${g.reg_until ? " по " + dLong(g.reg_until) : ""}${g.listok ? ", листок " + esc(g.listok) : ""}. ${esc(g.done_by || "")}</p>` : ""}
+      <div class="row-actions">${g.id && !ro ? `<button class="btn danger" id="rf-del">Удалить</button>` : ""}<button class="btn" data-close>Закрыть</button>${ro ? `<button class="btn" id="rf-undo">Снять отметку</button>` : `${g.status === "ready" ? `<button class="btn" id="rf-done">Уже оформлен в E-mehmon</button>` : ""}<button class="btn primary" id="rf-save">Сохранить</button>`}</div>`, true);
+    const fin = () => { closeModal(); navigate(); };
+    $("modal-card").onclick = (e) => {
+      if (e.target.closest("[data-close]")) return closeModal();
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.id === "rf-save") return busy(b, async () => {
+        const body = { kind: g.kind || "adult" };
+        ["surname", "given", "patronymic", "birth", "sex", "citizenship", "number", "issued", "issuer", "expiry"].forEach((k) => { body[k] = $("rf-" + k) ? $("rf-" + k).value.trim() : ""; });
+        await (g.id ? put(`/mehmon/guests/${g.id}`, body) : post(`/mehmon/${bid}/guests`, body)); fin();
+      });
+      if (b.id === "rf-done" || b.id === "rf-undo") return busy(b, async () => { await post(`/mehmon/guests/${g.id}/done`, b.id === "rf-undo" ? { undo: true } : {}); fin(); });
+      if (b.id === "rf-del") { if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Точно удалить?"; return; } busy(b, async () => { await del(`/mehmon/guests/${g.id}`); fin(); }); }
+    };
+  }
+  function regSetup() {
+    const st = S.reg.setup, owners = st.owners.map((o) => Object.assign({}, o)), apts = JSON.parse(JSON.stringify(st.apts)), names = Object.keys(apts);
+    if (!owners.length) owners.push({ id: "", name: "", key_until: "" });
+    const keyOf = (o, i) => o.id || "new" + i;
+    const draw = () => {
+      modal(`<h2>Квартиры и владельцы</h2><p class="muted" style="margin:4px 0 14px">Под чьей ЭЦП оформляются гости каждой квартиры и сколько человек E-mehmon на неё пускает. Сами ключи и пароли сюда не вносите.</p>
+        <h3>Владельцы ЭЦП</h3><div class="rg-owners">${owners.map((o, i) => `<div><input class="field" data-on="${i}" placeholder="Фамилия Имя владельца" aria-label="Владелец" value="${esc(o.name)}"><label><span>ключ до</span><input class="field" type="date" data-ok="${i}" value="${esc(o.key_until || "")}"></label><button class="btn sm" data-od="${i}" aria-label="Удалить владельца">✕</button></div>`).join("")}</div>
+        <button class="btn sm" id="rs-add">+ Владелец</button>
+        <h3 style="margin-top:20px">Квартиры</h3><div class="rg-apts">${names.map((n) => `<div><b>${esc(n)}</b><select class="field" data-ao="${esc(n)}" aria-label="Владелец ${esc(n)}"><option value="">Чья ЭЦП?</option>${owners.map((o, i) => o.name.trim() ? `<option value="${keyOf(o, i)}" ${apts[n].owner === keyOf(o, i) ? "selected" : ""}>${esc(o.name)}</option>` : "").join("")}</select><select class="field" data-al="${esc(n)}" aria-label="Лимит ${esc(n)}">${[1, 2, 3, 4, 5, 6, 8, 10].map((v) => `<option value="${v}" ${v === apts[n].limit ? "selected" : ""}>${v} чел.</option>`).join("")}</select><small>${apts[n].cadastre ? "Кадастр: " + esc(apts[n].cadastre) : "Кадастр запомнит расширение при первом оформлении"}</small></div>`).join("")}</div>
+        <div class="row-actions"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="rs-save">Сохранить</button></div>`, true);
+      $("modal-card").onclick = (e) => {
+        if (e.target.closest("[data-close]")) return closeModal();
+        const b = e.target.closest("button"); if (!b) return;
+        read();
+        if (b.id === "rs-add") { owners.push({ id: "", name: "", key_until: "" }); keep(); }
+        else if (b.dataset.od) { const i = +b.dataset.od, k = keyOf(owners[i], i); owners.splice(i, 1); names.forEach((n) => { const a = apts[n]; if (a.owner === k) a.owner = ""; else if (/^new\d+$/.test(a.owner) && +a.owner.slice(3) > i) a.owner = "new" + (+a.owner.slice(3) - 1); }); keep(); }
+        else if (b.id === "rs-save") busy(b, async () => {
+          const r1 = await post("/mehmon/setup", { owners, apts }); // new owners get their ids from the server, then the apartments follow
+          const named = owners.map((o, i) => [keyOf(o, i), o.name.trim()]).filter((x) => x[1]);
+          if (names.some((n) => /^new\d+$/.test(apts[n].owner))) { names.forEach((n) => { const i = named.findIndex((x) => x[0] === apts[n].owner); if (i >= 0) apts[n].owner = r1.owners[i].id; }); await post("/mehmon/setup", { owners: r1.owners, apts }); }
+          closeModal(); toast("Сохранено"); navigate();
+        });
+      };
+      $("modal-card").oninput = (e) => { if (e.target.dataset.on == null) return; read(); names.forEach((n) => { const s = $("modal-card").querySelector(`[data-ao="${CSS.escape(n)}"]`); s.innerHTML = `<option value="">Чья ЭЦП?</option>` + owners.map((o, i) => o.name.trim() ? `<option value="${keyOf(o, i)}" ${apts[n].owner === keyOf(o, i) ? "selected" : ""}>${esc(o.name)}</option>` : "").join(""); }); };
+    };
+    const read = () => {
+      const m = $("modal-card");
+      m.querySelectorAll("[data-on]").forEach((i) => { owners[+i.dataset.on].name = i.value; }); m.querySelectorAll("[data-ok]").forEach((i) => { owners[+i.dataset.ok].key_until = i.value; });
+      m.querySelectorAll("[data-ao]").forEach((i) => { apts[i.dataset.ao].owner = i.value; }); m.querySelectorAll("[data-al]").forEach((i) => { apts[i.dataset.al].limit = +i.value; });
+    };
+    const keep = () => { const y = $("modal-card").scrollTop; draw(); $("modal-card").scrollTop = y; };
+    draw();
+  }
+  function regExt() {
+    modal(`<h2>Расширение для Chrome</h2><p class="muted" style="margin:4px 0 12px">Ставится один раз на компьютер, где лежат ключи ЭЦП. Дальше оно само вписывает гостя в «Листок прибытия».</p>
+      <a class="btn primary" href="${API}/mehmon/extension.zip" download>Скачать расширение</a>
+      <ol class="rg-steps"><li>Распакуйте архив: появится папка <b>nova-emehmon</b>. Не удаляйте её.</li><li>В Chrome откройте <b>chrome://extensions</b> и включите «Режим разработчика» справа вверху.</li><li>Нажмите «Загрузить распакованное расширение» и выберите эту папку.</li><li>Войдите в E-mehmon ключом владельца. Справа внизу появится список его гостей.</li></ol>
+      <p class="muted">Внутри папки ключ доступа к списку гостей: не пересылайте её посторонним.</p>
+      <div class="row-actions"><button class="btn" data-close>Закрыть</button><a class="btn" href="${esc(S.reg.site)}" target="_blank" rel="noopener">Открыть E-mehmon</a></div>`);
+    $("modal-card").onclick = (e) => { if (e.target.closest("[data-close]")) closeModal(); };
+  }
+
   ROUTES.staff = () => { location.replace("#analytics/staff"); };  // the menu item «Уборки и приходы»
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
