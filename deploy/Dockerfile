@@ -12,7 +12,9 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
-RUN pip install --no-cache-dir -r backend/requirements.txt
+# the passport reader pulls the desktop build of OpenCV, which needs system graphics libraries this image has not got
+RUN pip install --no-cache-dir -r backend/requirements.txt \
+    && pip uninstall -y opencv-python && pip install --no-cache-dir opencv-python-headless
 COPY wa-bridge/package.json wa-bridge/package-lock.json wa-bridge/
 RUN cd wa-bridge && npm ci --omit=dev
 COPY . .

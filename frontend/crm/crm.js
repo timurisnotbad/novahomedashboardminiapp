@@ -1879,11 +1879,12 @@
       <div class="rg-sub"><span>${dShort(x.checkin)} – ${dShort(x.checkout)}</span><span>${note}</span></div>
       ${over ? `<div class="rg-over">Больше ${x.limit} чел. здесь не оформить. Лишних: ${x.over}</div>` : ""}
       ${people.length ? `<div class="rg-people">${people.map((g) => `<button data-guest="${g.id}"><i class="${g.status === "done" ? "ok" : g.over ? "no" : ""}">${g.status === "done" ? "✓" : g.over ? "!" : ""}</i><b>${esc(g.name || "Гость")}</b><small>${g.kind === "child" ? "ребёнок" : esc(regCountry(g.citizenship))}</small></button>`).join("")}</div>` : ""}
-      ${x.stage === "wait" ? `<div class="rg-act">${regCam(x.id, "Снять паспорт", "btn primary")}</div>` : x.stage === "check" ? `<div class="rg-act"><button class="btn primary" data-guest="${people.find((g) => g.status === "check").id}">Проверить паспорт</button></div>` : ""}
+      ${x.stage === "wait" ? `<div class="rg-act">${regCam(x.id, "Снять паспорт", "btn primary")}${regUp(x.id, "Загрузить паспорт", "btn")}</div>` : x.stage === "check" ? `<div class="rg-act"><button class="btn primary" data-guest="${people.find((g) => g.status === "check").id}">Проверить паспорт</button></div>` : ""}
     </article>`;
   }
-  // the camera opens at once on a phone; a computer shows the usual file window
-  const regCam = (bid, text, cls) => `<label class="${cls}">${text}<input type="file" accept="image/*" capture="environment" data-photo="${bid}" hidden></label>`;
+  // phone: camera at once + an old photo or scan from the device; a computer has only the second one (crm.css hides .rg-cam)
+  const regUp = (bid, text, cls) => `<label class="rg-up ${cls}">${text}<input type="file" accept="image/*,.heic,.heif,application/pdf" data-photo="${bid}" hidden></label>`;
+  const regCam = (bid, text, cls) => `<label class="rg-cam ${cls}">${text}<input type="file" accept="image/*" capture="environment" data-photo="${bid}" hidden></label>`;
   function regClick(e) {
     const b = e.target.closest("button"); if (!b) return;
     if (b.id === "rg-setup" || b.id === "rg-setup2") return regSetup();
@@ -1911,12 +1912,12 @@
   async function regPhoto(bid, input) {
     const f = input.files[0]; input.value = ""; if (!f) return;
     const url = URL.createObjectURL(f);
-    modal(`<h2>Читаем паспорт…</h2><div class="rg-photo"><img src="${url}" alt=""></div><p class="muted" style="margin-top:12px">Обычно это несколько секунд.</p>`);
+    modal(`<h2>Читаем паспорт…</h2><div class="rg-photo"><img src="${url}" alt="" id="rg-prev"></div><p class="muted" style="margin-top:12px">Обычно это несколько секунд.</p>`);
+    $("rg-prev").onerror = (e) => { e.target.parentElement.hidden = true; }; // PDF and HEIC have no preview in the browser
     try {
       const r = await fetch(`${API}/mehmon/${bid}/photo`, { method: "POST", body: await window.NHshrink(f), credentials: "same-origin" }), d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || "Ошибка " + r.status);
-      if (!d.ok) toast(d.error === "not_document" ? "На фото не видно страницы паспорта" : "Не прочиталось — впишите данные");
-      regForm(bid, Object.assign({ id: d.id, has_photo: true, warn: d.warn, kind: "adult", status: "draft", short: d.ok }, d.fields));
+      regForm(bid, Object.assign({ id: d.id, has_photo: true, warn: d.warn, kind: "adult", status: "draft", short: d.ok, note: d.ok ? d.note && `Прочитано без ИИ: ${d.note}.` : d.error === "not_document" ? "На фото не видно страницы паспорта. Снимите её целиком." : `Не прочиталось${d.note ? ": " + d.note : ""}. Снимите ровнее и ближе или впишите данные.` }, d.fields));
     } catch (err) { closeModal(); toast(err.message); } finally { URL.revokeObjectURL(url); }
   }
   const regBind = () => $("modal-card").querySelectorAll("[data-photo]").forEach((i) => { i.onchange = () => regPhoto(+i.dataset.photo, i); });
@@ -1926,7 +1927,7 @@
     if (!x) return closeModal();
     modal(`<h2>Паспорт сохранён</h2><p class="muted" style="margin-top:4px">${esc(x.apartment)}: ${x.taken + x.people} из ${x.limit} чел.</p>
       ${x.over ? `<div class="rg-over">Больше ${x.limit} чел. здесь не оформить. Лишних: ${x.over}</div>` : ""}
-      <div class="rg-menu">${regCam(bid, "Снять ещё один паспорт", "")}<button data-kid>Ребёнок без паспорта</button></div>
+      <div class="rg-menu">${regCam(bid, "Снять ещё один паспорт", "")}${regUp(bid, "Загрузить ещё один паспорт", "")}<button data-kid>Ребёнок без паспорта</button></div>
       <div class="row-actions"><button class="btn primary" data-close>Готово</button></div>`);
     regBind();
     $("modal-card").onclick = (e) => { if (e.target.closest("[data-kid]")) regForm(bid, { kind: "child", warn: {} }); };
@@ -1934,7 +1935,7 @@
   function regMore(x) {
     const row = (m, t) => `<button data-m="${m}">${t}</button>`;
     modal(`<h2>${esc(x.apartment)}</h2><p class="muted">${esc(x.guest)}</p>
-      <div class="rg-menu">${regCam(x.id, "Снять паспорт", "")}<label>Фото из галереи<input type="file" accept="image/*" data-photo="${x.id}" hidden></label>${row("hand", "Вписать данные")}${row("child", "Ребёнок без паспорта")}${S.reg.guest_link ? row("ask", "Ссылка для гостя (тест)") : ""}</div>
+      <div class="rg-menu">${regCam(x.id, "Снять паспорт", "")}${regUp(x.id, "Загрузить паспорт", "")}${row("hand", "Вписать данные")}${row("child", "Ребёнок без паспорта")}${S.reg.guest_link ? row("ask", "Ссылка для гостя (тест)") : ""}</div>
       <div class="rg-menu">${row("booking", "Открыть бронь")}${x.stage === "none" ? row("need", "Регистрация нужна") : row("none", "Регистрация не нужна")}</div>
       <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
     regBind();
@@ -1952,18 +1953,27 @@
   function regForm(bid, g) {
     const child = g.kind === "child", ro = g.status === "done", w = g.warn || {}, draft = g.status === "draft";
     const dmy = (s) => /^\d{4}-/.test(s || "") ? s.split("-").reverse().join(".") : s || "";
-    const f = (k, t, v, extra) => g.short && !w[k] ? `<div class="rg-row"><span>${t}</span><b>${esc(v || "—")}</b><input type="hidden" id="rf-${k}" value="${esc(v || "")}"></div>` : `<div class="${w[k] ? "rg-look" : ""}"><label class="lbl" for="rf-${k}">${t}</label><input class="field" id="rf-${k}" value="${esc(v || "")}" autocomplete="off" ${extra || ""} ${ro ? "disabled" : ""}>${w[k] ? `<small>${esc(w[k])}</small>` : ""}</div>`;
+    const f = (k, t, v, extra) => g.short && !w[k] ? `<div class="rg-row"><span>${t}</span><b>${esc(v || "—")}</b><input type="hidden" id="rf-${k}" value="${esc(v || "")}"></div>` : `<div class="${w[k] ? "rg-look" : ""}"><label class="lbl" for="rf-${k}">${t}</label><input class="field" id="rf-${k}" value="${esc(v || "")}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next" ${extra || 'inputmode="email" autocapitalize="characters"'} ${/^(birth|issued|expiry)$/.test(k) ? "data-dmy" : ""} ${ro ? "disabled" : ""}>${w[k] ? `<small>${esc(w[k])}</small>` : ""}</div>`;
     const cs = Object.keys(S.reg.iso).map((c) => [c, regCountry(c)]).sort((a, b) => a[1].localeCompare(b[1], "ru"));
     modal(`<h2>${child ? "Ребёнок" : ro ? "Гость оформлен" : g.short ? "Сверьте с паспортом" : "Паспорт гостя"}</h2>
       ${g.has_photo ? `<a class="rg-photo" href="${API}/mehmon/guests/${g.id}/photo" target="_blank" rel="noopener"><img src="${API}/mehmon/guests/${g.id}/photo" alt="Фото паспорта"></a>` : ""}
+      ${g.note ? `<p class="rg-note">${esc(g.note)}</p>` : ""}
       <div class="rg-form ${g.short ? "is-short" : ""}">${f("surname", "Фамилия", g.surname)}${f("given", "Имя", g.given)}${f("birth", "Дата рождения", dmy(g.birth), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}
         ${g.short && !w.sex ? f("sex", "Пол", g.sex).replace(`<b>${g.sex}</b>`, `<b>${g.sex === "M" ? "Мужской" : "Женский"}</b>`) : `<div><label class="lbl" for="rf-sex">Пол</label><select class="field" id="rf-sex" ${ro ? "disabled" : ""}><option value="">Выберите</option><option value="M" ${g.sex === "M" ? "selected" : ""}>Мужской</option><option value="F" ${g.sex === "F" ? "selected" : ""}>Женский</option></select></div>`}
         ${child ? f("patronymic", "Отчество", g.patronymic) : `${g.short && !w.citizenship ? `<div class="rg-row"><span>Гражданство</span><b>${esc(regCountry(g.citizenship))}</b><input type="hidden" id="rf-citizenship" value="${esc(g.citizenship)}"></div>` : `<div><label class="lbl" for="rf-citizenship">Гражданство</label><select class="field" id="rf-citizenship" ${ro ? "disabled" : ""}><option value="">Выберите</option>${cs.map(([c, n]) => `<option value="${c}" ${c === g.citizenship ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`}
         ${f("number", "Серия и номер", g.number)}${f("issued", "Дата выдачи", dmy(g.issued), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}${f("expiry", "Действует до", dmy(g.expiry), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}${f("issuer", "Кем выдан", g.issuer)}${g.short ? "" : f("patronymic", "Отчество", g.patronymic)}`}</div>
       ${ro ? `<p class="muted" style="margin-top:12px">Оформлен ${g.reg_from ? "с " + dLong(g.reg_from) : ""}${g.reg_until ? " по " + dLong(g.reg_until) : ""}${g.listok ? ", листок " + esc(g.listok) : ""}. ${esc(g.done_by || "")}</p>` : ""}
-      ${g.id && g.status === "ready" ? `<div class="rg-pair"><button id="rf-done">Уже оформлен</button><button class="bad" id="rf-del">Удалить</button></div>` : g.status === "check" ? `<div class="rg-pair one"><button class="bad" id="rf-del">Удалить</button></div>` : draft ? `<div class="rg-pair ${g.short ? "" : "one"}">${g.short ? `<button id="rf-edit">Исправить</button>` : ""}${regCam(bid, "Переснять", "")}</div>` : ""}
+      ${g.id && g.status === "ready" ? `<div class="rg-pair"><button id="rf-done">Уже оформлен</button><button class="bad" id="rf-del">Удалить</button></div>` : g.status === "check" ? `<div class="rg-pair one"><button class="bad" id="rf-del">Удалить</button></div>` : draft ? `<div class="rg-pair ${g.short ? "" : "one"}">${g.short ? `<button id="rf-edit">Исправить</button>` : ""}${regUp(bid, "Другое фото", "")}</div>` : ""}
       <div class="row-actions"><button class="btn" data-close>Закрыть</button>${ro ? `<button class="btn" id="rf-undo">Снять отметку</button>` : `<button class="btn primary" id="rf-save">${g.short || g.status === "check" ? "Всё верно" : "Сохранить"}</button>`}</div>`, true);
     const fin = () => { closeModal(); navigate(); };
+    const fields = [...$("modal-card").querySelectorAll(".rg-form input.field")];
+    fields.forEach((i, n) => {
+      i.onkeydown = (e) => { if (e.key !== "Enter") return; e.preventDefault(); const next = fields.slice(n + 1).find((x) => !x.value); next ? next.focus() : i.blur(); };
+      if ("dmy" in i.dataset) i.oninput = (e) => {  // digits only on the keyboard: the dots come by themselves
+        if (e.inputType && e.inputType.startsWith("delete")) return;
+        const d = i.value.replace(/\D/g, "").slice(0, 8); i.value = [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join(".") + (d.length === 2 || d.length === 4 ? "." : "");
+      };
+    });
     if (draft) $("modal-card").querySelector("[data-photo]").onchange = (e) => { const i = e.target; if (i.files[0]) del(`/mehmon/guests/${g.id}`).catch(() => {}); regPhoto(bid, i); };
     $("modal-card").onclick = (e) => {
       if (e.target.closest("[data-close]")) { if (draft) del(`/mehmon/guests/${g.id}`).catch(() => {}); return closeModal(); }
@@ -3010,7 +3020,10 @@
   // then stay exactly where the eye expects them, nothing scrolls away.
   // Phones: the shell follows the keyboard (js/keyboard.js); frames get the visible box
   if (NH.keyboard) {
-    NH.keyboard.watch({ frames: () => [inboxFrame, cashFrame].filter(Boolean) });
+    NH.keyboard.watch({ frames: () => [inboxFrame, cashFrame].filter(Boolean), onFit: (st) => { if (st.kb) showField(); } });
+    // the field being typed into stays in the middle of what is left above the keyboard
+    const showField = () => { const a = document.activeElement; if (a && a.closest && a.closest("#modal-card .rg-form")) a.scrollIntoView({ block: "center" }); };
+    $("modal-card").addEventListener("focusin", () => { if (NH.keyboard.state.kb) requestAnimationFrame(showField); });
     NH.keyboard.tapToDebug($("top-title"));
     NH.keyboard.tapToDebug(document.querySelector(".side__brand"));
   }

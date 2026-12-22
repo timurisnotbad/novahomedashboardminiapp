@@ -99,6 +99,38 @@ with TestClient(app) as c:
     s = c.put(f"/api/crm/mehmon/guests/{s['id']}", json={**s["fields"], "number": "N10000001"}).json()
     assert s["status"] == "ready" and s["has_photo"], s
 
+    # an old picture from the computer: iPhone HEIC and a scanned PDF are read like a photo; rubbish is refused in words
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    for kind in ("HEIF", "PDF"):
+        b = io.BytesIO(); Image.new("RGB", (900, 600), "white").save(b, kind)
+        d = c.post("/api/crm/mehmon/90001/photo", content=b.getvalue())
+        assert d.status_code == 200 and d.json()["id"], (kind, d.text)
+        im = Image.open(io.BytesIO(mehmon.photo(d.json()["id"]))); assert im.format == "JPEG" and im.width > im.height, (kind, im)
+        assert c.delete(f"/api/crm/mehmon/guests/{d.json()['id']}").status_code == 200
+    for bad in (b"%PDF-1.4 broken", b"hello"):
+        d = c.post("/api/crm/mehmon/90001/photo", content=bad); assert d.status_code == 400 and "PDF" in d.text, d.text
+
+    # two readers: the zone found on the server (no AI, look-alike letters repaired) fills the form alone and says why the AI is silent
+    from backend import passport_ocr
+    d9 = mehmon._digit; z2 = f"L898902C3{d9('L898902C3')}UT0740812{d9('740812')}F300415{d9('300415')}".replace("740812", "74O812").ljust(44, "<")
+    z2 = z2.replace("UT0", "DEU")
+    rows = ["Date of birth 12 AUG 1974", "16 APR/AVR 2020", "15.04.2030", "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<K<<<<<", z2, "Google Play"]
+    assert mehmon.find_mrz(rows) == [rows[3], z2] and mehmon.find_mrz(rows[:4]) == []
+    keep = passport_ocr.read, mehmon._ask, ai.api_key
+    passport_ocr.read = lambda jpeg: rows
+    ai.api_key = lambda: ""
+    r = mehmon.read_passport(b"x")
+    assert r["ok"] and r["fields"]["surname"] == "ERIKSSON" and r["fields"]["given"] == "ANNA MARIA" and r["fields"]["birth"] == "1974-08-12", r
+    assert r["fields"]["issued"] == "2020-04-16" and list(r["warn"]) == ["issuer"] and "ключ" in r["note"], r
+    ai.api_key = lambda: "k"
+    def cut(*_a): raise mehmon._Stopped("cut")
+    mehmon._ask = cut
+    assert mehmon.read_passport(b"x")["ok"] and "оборвался" in mehmon.read_passport(b"x")["note"]
+    passport_ocr.read = lambda jpeg: None
+    r = mehmon.read_passport(b"x"); assert not r["ok"] and r["error"] == "cut" and r["note"], r
+    passport_ocr.read, mehmon._ask, ai.api_key = keep
+
     # seats: limit 2 on T-101
     assert c.post("/api/crm/mehmon/90001/guests", json=person(2)).status_code == 200
     x = item(90001)

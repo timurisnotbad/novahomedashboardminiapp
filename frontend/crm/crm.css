@@ -629,9 +629,12 @@ details summary { cursor:pointer; color:var(--blue-text); font-weight:600; }
   /* sheets instead of centered dialogs; with the keyboard open the sheet shrinks to the visible box */
   .modal { padding:0; align-items:end; position:fixed; top:var(--vvtop, 0px); height:var(--vvh, 100dvh); bottom:auto; }
   .modal__card, .modal__card.wide { width:100%; max-height:calc(var(--vvh, 100dvh) - 24px); border-radius:20px 20px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom, 0px)); overscroll-behavior:contain; }
-  body.kb .modal__card { padding-bottom:12px; }
+  body.kb .modal__card { padding-bottom:12px; box-shadow:0 160px 0 var(--card); }
   .bk-sec > summary { padding:12px 0 6px; min-height:40px; }
-  .row-actions { position:sticky; bottom:-18px; background:var(--card); padding:10px 0 0; margin-top:12px; z-index:2; }
+  .row-actions { --pb:calc(18px + env(safe-area-inset-bottom, 0px)); position:sticky; bottom:calc(-1 * var(--pb)); background:var(--card); padding:10px 0 var(--pb); margin-top:12px; z-index:2; }
+  .modal__card > .row-actions:last-child { margin-bottom:calc(-1 * var(--pb)); }
+  body.kb .row-actions { --pb:12px; }
+  body.kb .modal__card:has(.rg-form) .row-actions { position:static; } /* typing a passport: nothing lies over the fields */
   .row-actions .btn { flex:1; justify-content:center; }
   .bk-tasks__add { padding-bottom:6px; } .bk-tasks__add #bkt-add { flex:1; } .bk-tasks__add #bkt-due, .bk-tasks__add #bkt-who { max-width:none; flex:1 1 45%; }
   .kv { grid-template-columns:110px 1fr; }
@@ -1103,8 +1106,9 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .rg-people { margin-top:8px; } .rg-people button { display:flex; align-items:center; gap:10px; width:100%; min-height:46px; text-align:left; border:0; border-top:1px solid var(--sep); background:none; padding:0; cursor:pointer; color:inherit; font:inherit; } .rg-people button:last-child { margin-bottom:-6px; }
 .rg-people i { width:22px; height:22px; border-radius:50%; border:1.5px solid var(--sep); display:grid; place-items:center; font-style:normal; font-size:12px; font-weight:800; flex:none; } .rg-people i.ok { background:var(--green-soft); border-color:transparent; color:var(--green); } .rg-people i.no { background:var(--red-soft); border-color:transparent; color:var(--red); }
 .rg-people b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; } .rg-people small { color:var(--label-2); font-size:13px; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rg-act { display:grid; margin-top:auto; padding-top:12px; } .rg-act .btn { min-height:46px; justify-content:center; padding-left:8px; padding-right:8px; }
+.rg-act { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px; margin-top:auto; padding-top:12px; } .rg-act .btn { min-height:46px; justify-content:center; padding-left:8px; padding-right:8px; }
 .rg-chats { display:flex; flex-direction:column; gap:8px; margin-bottom:10px; } .rg-lang { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; } .rg-lang button { border:1px solid var(--sep); background:none; border-radius:12px; min-height:44px; cursor:pointer; font:inherit; font-weight:600; color:var(--label-2); } .rg-lang .is-on { border-color:var(--acc); color:var(--acc); background:var(--acc-soft); }
+@media (hover:hover) and (pointer:fine) { .rg-act .rg-cam, .rg-menu .rg-cam { display:none; } .rg-menu .rg-cam + * { border-top:0; } .rg-act .rg-up { background:var(--acc); color:#fff; border-color:var(--acc); } .rg-act .rg-up:hover { background:#4B37CF; } }
 .rg-menu { border:1px solid var(--sep); border-radius:14px; margin-top:12px; overflow:hidden; } .rg-menu > * { display:flex; align-items:center; width:100%; min-height:50px; padding:0 16px; border:0; border-top:1px solid var(--sep); background:none; font:inherit; font-weight:500; color:inherit; cursor:pointer; text-align:left; } .rg-menu > *:first-child { border-top:0; } .rg-menu > *:hover { background:var(--fill); }
 .rg-photo img { width:100%; height:170px; object-fit:contain; background:var(--fill); border-radius:12px; display:block; margin-top:12px; }
 .rg-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; margin-top:12px; } .rg-form .field { width:100%; height:46px; } .rg-form .lbl { white-space:nowrap; margin-top:0; } .rg-form small { color:#B4620A; } .rg-look .field { border-color:#E2A23A; }
@@ -1112,6 +1116,8 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .rg-owners > div { display:grid; grid-template-columns:minmax(0, 1fr) 230px 46px; gap:8px; margin:8px 0; } .rg-owners .field { width:100%; height:46px; } .rg-owners .btn { height:46px; padding:0; justify-content:center; } .rg-owners label { display:flex; align-items:center; gap:8px; color:var(--label-2); white-space:nowrap; }
 .rg-apts > div { display:grid; grid-template-columns:64px minmax(0, 1fr) 104px; gap:4px 8px; align-items:center; margin-top:8px; } .rg-apts .field { width:100%; height:46px; } .rg-apts small { grid-column:2 / -1; color:var(--label-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rg-form.is-short { display:block; border:1px solid var(--sep); border-radius:14px; padding:0 14px; } .is-short > div:not(.rg-row) { padding:10px 0; } .is-short > div + div { border-top:1px solid var(--sep); } .rg-row { display:flex; justify-content:space-between; align-items:center; gap:14px; min-height:40px; } .rg-row span { color:var(--label-2); } .rg-row b { text-align:right; font-weight:600; min-width:0; overflow-wrap:anywhere; }
+@media (max-width:430px) { .rg-act .btn { font-size:13.5px; padding-left:4px; padding-right:4px; } }
+.rg-note { margin-top:12px; padding:10px 14px; border-radius:12px; background:#FEF3E2; color:#92400E; font-size:14px; }
 .rg-test { display:flex; gap:12px; align-items:flex-start; margin-top:20px; padding-top:16px; border-top:1px solid var(--sep); font-weight:600; cursor:pointer; } .rg-test input { width:20px; height:20px; margin:1px 0 0; accent-color:var(--acc); } .rg-test small { display:block; font-weight:400; color:var(--label-2); font-size:13px; }
 .rg-steps { margin:16px 0; padding-left:20px; display:flex; flex-direction:column; gap:8px; }
 @media (max-width:1100px) { .rg-list { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
