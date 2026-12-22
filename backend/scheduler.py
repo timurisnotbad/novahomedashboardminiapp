@@ -56,6 +56,11 @@ def _job():
     except Exception as exc:  # noqa: BLE001
         logger.warning("Rates sync failed: %s", exc)
     try:
+        from . import site_bookings
+        site_bookings.run()  # bookings from novahome.uz: guest data from the note into RC's own fields
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Site booking fields failed: %s", exc)
+    try:
         reminders.check_booking_changes()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Booking-change check failed: %s", exc)

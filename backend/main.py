@@ -72,6 +72,8 @@ async def lifespan(app: FastAPI):
     crm_ext.init_db()
     crm_amo.init_db()
     rc_push.init_db()
+    from . import site_bookings
+    site_bookings.init_db()
     docs.init_db()
     webpush.init_db()
     booking_ext.init_db()
