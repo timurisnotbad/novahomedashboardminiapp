@@ -1126,3 +1126,13 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
   .rg { display:flex; flex-direction:column; } .rg-top { order:9; } .rg-top .btn { width:100%; min-height:48px; justify-content:center; }
   .rg-owners > div { grid-template-columns:minmax(0, 1fr) 46px; } .rg-owners > div > .btn { grid-area:1 / 2; } .rg-owners label { grid-column:1 / -1; }
 }
+/* home: the last AI review of the chats */
+.hr-sc { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.hr-sc div { background:var(--bg); border-radius:12px; padding:10px 4px; text-align:center; min-width:0; }
+.hr-sc b { display:block; font-size:20px; line-height:1.2; }
+.hr-sc small { display:block; font-size:11px; color:var(--label-2); }
+.hr-do { margin:0; padding-left:20px; font-size:14px; line-height:1.45; }
+.hr-do li + li { margin-top:6px; }
+.hr-b { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin-top:12px; }
+.hr-err { color:var(--red); font-size:13px; margin-bottom:8px; }
+.hr-b .btn { justify-content:center; text-align:center; }

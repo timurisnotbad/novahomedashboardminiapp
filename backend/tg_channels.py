@@ -17,7 +17,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -37,6 +37,9 @@ _loop: asyncio.AbstractEventLoop | None = None
 _login: dict = {}  # phone, phone_code_hash while a login is in progress
 _me: dict | None = None
 _error: str | None = None
+_task = None  # the one running _connect_loop
+WATCH_S = 120  # how often a working login is checked
+CATCH_UP_DAYS, CATCH_UP_CHAT = 30, 200  # after a break: how far back, how many messages per chat
 
 
 def user_configured() -> bool:
@@ -93,7 +96,7 @@ async def start() -> None:
     """Called from the FastAPI lifespan. Never blocks startup: the connection
     runs in the background and retries every minute while Telegram is
     unreachable (no internet, blocked network)."""
-    global _client, _loop, _error
+    global _client, _loop, _error, _task
     if not user_configured():
         return
     try:
@@ -102,46 +105,197 @@ async def start() -> None:
         _error = "Библиотека telethon не установлена — запустите install.bat"
         logger.warning(_error)
         return
-    _loop = asyncio.get_event_loop()
+    _loop = asyncio.get_running_loop()
+    if _task is not None and not _task.done():
+        _task.cancel()
+    _client = _new_client(TelegramClient)
+    _task = _loop.create_task(_connect_loop())
+
+
+def _new_client(cls=None):
+    if cls is None:
+        from telethon import TelegramClient as cls  # noqa: N813
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    _client = TelegramClient(str(SESSION), config.TG_API_ID, config.TG_API_HASH, connection_retries=2, retry_delay=2,
-                             device_model="Nova Home CRM", system_version="1.0", app_version=config.APP_VERSION)
-    _loop.create_task(_connect_loop())
+    return cls(str(SESSION), config.TG_API_ID, config.TG_API_HASH, connection_retries=2, retry_delay=2,
+               device_model="Nova Home CRM", system_version="1.0", app_version=config.APP_VERSION)
+
+
+def _dead(exc: BaseException) -> str | None:
+    """The saved login can never be used again: the reason in words. None for every other error."""
+    try:
+        from telethon import errors
+    except ImportError:
+        return None
+    if isinstance(exc, errors.AuthKeyDuplicatedError):
+        return ("Telegram закрыл вход: им одновременно пользовались два компьютера. Закройте Nova на старом ноутбуке "
+                "и войдите заново — чаты на месте")
+    if isinstance(exc, (errors.AuthKeyError, errors.AuthKeyUnregisteredError, errors.AuthKeyInvalidError, errors.AuthKeyPermEmptyError,
+                        errors.SessionRevokedError, errors.SessionExpiredError)):
+        return "Вход в Telegram завершён (его закрыли в «Устройствах» Telegram или он устарел). Войдите заново — чаты на месте"
+    return None
+
+
+def _was_on(value: str | None = None) -> bool:
+    """Was this account logged in (kept across restarts)? A new, never used session answers «not registered» too."""
+    from . import crm
+    try:
+        if value is not None:
+            crm.set_setting("tg_account_on", value)
+        return crm.get_setting("tg_account_on", "0") == "1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _drop_login(client, reason: str, tell: bool = True) -> None:
+    """Put the unusable session file aside and start a clean one, so that a new code can be requested."""
+    global _client, _me, _error
+    if client is not _client:
+        return  # somebody else has just done it
+    _me, _error, _client = None, reason, None
+    _login.clear()
+    try:
+        await asyncio.wait_for(client.disconnect(), 10)
+    except Exception:  # noqa: BLE001
+        pass
+    old = SESSION.with_suffix(".session")
+    try:
+        if old.exists():
+            old.replace(old.with_suffix(".session.old"))
+        SESSION.with_suffix(".session-journal").unlink(missing_ok=True)
+    except OSError:
+        logger.warning("could not move the old Telegram session", exc_info=True)
+    _client = _new_client()
+    _was_on("0")
+    logger.warning("telegram login dropped: %s", reason)
+    if tell:
+        def _tell():
+            from . import alerts
+            alerts.broadcast("system", f"⚠️ Telegram отключился от CRM.\n{reason}.\n\nCRM → Подключения → Telegram → «Получить код».")
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, _tell)
+        except Exception:  # noqa: BLE001
+            logger.exception("telegram alert failed")
 
 
 async def _connect_loop() -> None:
+    """Connects, then keeps an eye on the login: a lost connection is restored, a closed login is reported."""
     global _error
     while True:
+        client, wait = _client, 60
         try:
-            if not _client.is_connected():
-                await asyncio.wait_for(_client.connect(), 25)
-            if not _me and await _client.is_user_authorized():
-                await _after_login()
-            _error = None
-            return
+            if client is None:
+                await asyncio.sleep(5)
+                continue
+            back = False
+            if not client.is_connected():
+                since = await asyncio.get_running_loop().run_in_executor(None, _last_seen)
+                await asyncio.wait_for(client.connect(), 25)
+                back = bool(_me)
+            if _login:  # a code is on its way: hands off
+                await asyncio.sleep(wait)
+                continue
+            from telethon.tl.functions.updates import GetStateRequest
+            await asyncio.wait_for(client(GetStateRequest()), 25)
+            if client is _client:
+                if not _me:
+                    await client.is_user_authorized()  # the library remembers it: needed for its own update loop
+                    await _after_login()
+                elif back:
+                    _loop.create_task(_catch_up(client, since))
+                _error, wait = None, WATCH_S
         except asyncio.TimeoutError:
             _error = "Telegram не отвечает (нет доступа к серверам Telegram?) — пробую снова"
         except Exception as exc:  # noqa: BLE001
-            _error = "Telegram: " + config.redact(str(exc))[:200]
-            logger.warning("telegram connect failed: %s", exc)
-        await asyncio.sleep(60)
+            reason = _dead(exc)
+            if not reason:
+                _error = "Telegram: " + config.redact(str(exc))[:200]
+                logger.warning("telegram connect failed: %s", exc)
+            elif _me or type(exc).__name__ == "AuthKeyDuplicatedError" or _was_on():
+                await _drop_login(client, reason)
+            elif _error and _error.startswith(("Telegram не отвечает", "Telegram: ")):
+                _error = None  # connected, simply not logged in yet
+        await asyncio.sleep(wait)
 
 
 async def _after_login() -> None:
     global _me, _error
     from telethon import events
-    me = await _client.get_me()
+    client = _client
+    me = await client.get_me()
+    since = await asyncio.get_running_loop().run_in_executor(None, _last_seen)  # before the first live message arrives
     _me = {"id": me.id, "name": " ".join(x for x in (me.first_name, me.last_name) if x), "phone": me.phone,
            "username": me.username}
     _error = None
-    _client.remove_event_handler(_on_message)
-    _client.add_event_handler(_on_message, events.NewMessage())
-    _client.remove_event_handler(_on_edited)
-    _client.add_event_handler(_on_edited, events.MessageEdited())
-    _client.remove_event_handler(_on_raw)
-    _client.add_event_handler(_on_raw, events.Raw())
-    logger.info("telegram account connected: %s", _me)
+    client.remove_event_handler(_on_message)
+    client.add_event_handler(_on_message, events.NewMessage())
+    client.remove_event_handler(_on_edited)
+    client.add_event_handler(_on_edited, events.MessageEdited())
+    client.remove_event_handler(_on_raw)
+    client.add_event_handler(_on_raw, events.Raw())
+    logger.info("telegram account connected: %s", me.id)
     _remember_keys()
+    _was_on("1")
+    asyncio.get_running_loop().create_task(_catch_up(client, since))
+
+
+def _last_seen() -> datetime | None:
+    """Time of the newest stored message of the account; None = never connected before (no old chats are imported)."""
+    with database.get_conn() as conn:
+        r = conn.execute("SELECT MAX(m.at) AS at FROM inbox_messages m JOIN inbox_chats c ON c.id = m.chat_id "
+                         "WHERE c.channel = 'tg' AND m.wa_id LIKE 'tg:%'").fetchone()
+    try:
+        return datetime.fromisoformat(r["at"]).astimezone(timezone.utc) if r and r["at"] else None
+    except ValueError:
+        return None
+
+
+def _known(ids: list[str]) -> set[str]:
+    with database.get_conn() as conn:
+        return {i for i in ids if conn.execute("SELECT 1 FROM inbox_messages WHERE wa_id = ?", (i,)).fetchone()}
+
+
+async def _catch_up(client, since: datetime | None) -> int:
+    """Messages of private chats that came while the CRM was not connected. They count as unread,
+    but start no auto-replies: the guest wrote long ago."""
+    if since is None:
+        return 0
+    since = max(since, datetime.now(timezone.utc) - timedelta(days=CATCH_UP_DAYS))
+    run, found, n = asyncio.get_running_loop().run_in_executor, [], 0
+    try:
+        async for d in client.iter_dialogs(ignore_pinned=True):
+            if d.date and d.date <= since:
+                break
+            if not d.is_user or getattr(d.entity, "bot", False) or getattr(d.entity, "is_self", False) or d.id == 777000:
+                continue  # 777000 = Telegram itself (login codes)
+            async for msg in client.iter_messages(d.entity, limit=CATCH_UP_CHAT):
+                if msg.date <= since:
+                    break
+                if not getattr(msg, "action", None):
+                    found.append((msg, d.entity))
+        have = await run(None, _known, [f"tg:{e.id}:{m.id}" for m, e in found])
+        for msg, ent in sorted(found, key=lambda x: (x[0].date, x[0].id)):
+            if f"tg:{ent.id}:{msg.id}" in have:
+                continue
+            try:
+                m = await _message_dict(msg, ent)
+                res = await run(None, inbox.store_message, m, False) if m else None
+                if res:
+                    n += 1
+                    if datetime.now(timezone.utc) - msg.date > timedelta(hours=1):
+                        await run(None, _one_notice, res["chat_id"])
+            except Exception:  # noqa: BLE001
+                logger.exception("telegram catch-up: message failed")
+    except Exception:  # noqa: BLE001
+        logger.exception("telegram catch-up failed")
+    if n:
+        logger.info("telegram catch-up: %s messages since %s", n, since)
+    return n
+
+
+def _one_notice(chat_id: int) -> None:
+    """An old message is announced once (to the admins), not twice to everybody."""
+    with database.get_conn() as conn:
+        conn.execute("UPDATE inbox_chats SET notify_stage = 1 WHERE id = ? AND notify_stage = 0", (chat_id,))
 
 
 async def _on_raw(update) -> None:
@@ -270,6 +424,11 @@ def user_status() -> dict:
 
 
 def _err(exc: BaseException) -> str:
+    reason = _dead(exc)
+    if reason:
+        if _me and _client is not None and _loop is not None:
+            asyncio.run_coroutine_threadsafe(_drop_login(_client, reason), _loop)
+        return reason
     if isinstance(exc, asyncio.TimeoutError):
         return "Telegram не отвечает — проверьте интернет (серверы Telegram должны быть доступны с этого компьютера)"
     return ("Telegram: " + config.redact(str(exc))[:200]) if str(exc) else f"Telegram: {type(exc).__name__}"
@@ -282,10 +441,23 @@ def user_send_code(phone: str) -> dict:
     if _client is None:
         raise inbox.BridgeError(_error or "Telegram-клиент не запущен (TG_API_ID / TG_API_HASH)")
 
-    async def go():
+    async def ask():
         if not _client.is_connected():
             await asyncio.wait_for(_client.connect(), 25)
-        res = await _client.send_code_request(phone)
+        return await _client.send_code_request(phone)
+
+    async def go():
+        global _error
+        client = _client
+        try:
+            res = await ask()
+        except Exception as exc:  # noqa: BLE001
+            reason = _dead(exc)
+            if not reason:
+                raise
+            await _drop_login(client, reason, tell=False)  # the person is already here: a clean session, once more
+            res = await ask()
+        _error = None
         _login.clear()
         _login.update(phone=phone, phone_code_hash=res.phone_code_hash)
         return {"ok": True, "phone": phone}
@@ -323,25 +495,20 @@ def user_sign_in(code: str = "", password: str = "") -> dict:
 
 
 def user_logout() -> None:
-    global _me
-    if _client is None:
+    global _error
+    client = _client
+    if client is None:
         return
 
     async def go():
         try:
-            await _client.log_out()
+            await asyncio.wait_for(client.log_out(), 15)
         except Exception:  # noqa: BLE001
             pass
-    try:
-        _run(go(), 20)
-    finally:
-        _me = None
-        _login.clear()
-        for p in (SESSION.with_suffix(".session"), SESSION.with_suffix(".session-journal")):
-            try:
-                p.unlink()
-            except OSError:
-                pass
+        await _drop_login(client, "", tell=False)
+        SESSION.with_suffix(".session.old").unlink(missing_ok=True)
+    _run(go(), 40)
+    _error = None
 
 
 def user_send(payload: dict) -> dict:

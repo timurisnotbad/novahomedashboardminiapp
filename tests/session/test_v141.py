@@ -78,6 +78,10 @@ chat_review.TODAY = today + timedelta(days=8)  # Monday was missed (server down)
 assert chat_review.due()
 chat_review.TODAY = today
 
+# the home page: the same review in a few lines
+b = chat_review.brief()
+assert b["review"]["scores"]["speed"] == 5 and len(b["review"]["recommendations"]) <= 3 and not b["running"] and "chat_map" not in b["review"], b
+
 # no key → an error row explains it, no request
 config.ANTHROPIC_API_KEY = ""
 e = chat_review.run()

@@ -270,6 +270,19 @@ def latest() -> dict:
             "auto": crm.get_setting("chat_review_auto", "0") == "1", "running": _bg["running"]}
 
 
+def brief() -> dict:
+    """The last review in a few lines for the owner's home page."""
+    x = latest()
+    r, err = x["review"], x["last_error"]
+    out = {"running": bool(x["running"]), "auto": x["auto"], "error": (err or {}).get("error") or "", "review": None}
+    if r and r.get("report"):
+        rep, chats = r["report"], r.get("chat_map") or {}
+        out["review"] = {"id": r["id"], "from": r["period_from"], "to": r["period_to"], "chats": r.get("chats") or 0, "scores": rep.get("scores") or {},
+                         "recommendations": (rep.get("recommendations") or [])[:3],
+                         "lost": [{"chat_id": chats.get(p.get("chat")), "what": p.get("what") or ""} for p in rep.get("lost") or []]}
+    return out
+
+
 def due() -> bool:
     """Monday (or the next day the server is up once the last review is 8+ days old), auto on, nothing in 6 days."""
     from . import crm
@@ -279,10 +292,10 @@ def due() -> bool:
         _ensure(conn)
         r = conn.execute("SELECT created_at FROM chat_reviews WHERE auto = 1 ORDER BY id DESC LIMIT 1").fetchone()
     last = _ts(r[0]) if r else None
-    now = datetime.combine(_today(), datetime.now().time())
-    if last and now - last < timedelta(days=6):
+    days = (_today() - last.date()).days if last else None  # whole days: the hour of the run must not matter
+    if days is not None and days < 6:
         return False
-    return _today().weekday() == 0 or last is None or now - last >= timedelta(days=8)
+    return _today().weekday() == 0 or days is None or days >= 8
 
 
 EXPORT_TASK = SYSTEM.split("Правила разбора:")[0].strip() + """

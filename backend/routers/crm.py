@@ -352,6 +352,12 @@ def my_password(payload: PasswordIn, request: Request, response: Response, user:
 def dashboard(user: dict = Depends(current_user)):  # noqa: B008
     d = crm_ext.dashboard(user["id"])
     d["wa"] = inbox.bridge_status().get("status")
+    if user.get("role") == "admin":
+        from .. import chat_review
+        try:
+            d["review"] = chat_review.brief()
+        except Exception:  # noqa: BLE001 - the home page opens whatever happens to the review
+            logger.exception("home: chat review failed")
     if user.get("role") != "admin":
         d["numbers"] = {k: v for k, v in (d.get("numbers") or {}).items() if k in ("occupancy", "occupied", "available", "free", "occupancy_d", "week_ahead", "calendar", "spark_occupancy")}
     return d

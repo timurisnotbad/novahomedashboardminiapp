@@ -286,6 +286,21 @@
   }
 
   // ---- home -----------------------------------------------------------------
+  // the last AI review of the chats, short: scores, three things to do, guests to win back (admin)
+  function reviewCard(v) {
+    if (!v) return "";
+    const r = v.review, sc = (x) => x == null ? "" : x >= 8 ? "ok" : x >= 6 ? "warn" : "bad";
+    const run = `<button class="btn sm" id="hr-run" ${v.running ? "disabled" : ""}>${v.running ? "ИИ читает переписки…" : r ? "Разобрать заново" : "Разобрать за 7 дней"}</button>`;
+    const err = v.error && !v.running ? `<div class="hr-err">Последний разбор не получился: ${esc(v.error)}</div>` : "";
+    if (!r) return `<div class="card"><div class="ch"><h3>Разбор переписок</h3></div>${err}<div class="muted small">ИИ прочитает чаты за неделю: оценит вежливость, скорость и продажи, покажет, что исправить и каких гостей вернуть. Оплата со счёта ИИ.</div><div class="hr-b">${run}</div></div>`;
+    const s = r.scores || {}, t = (k, n) => `<div><b class="${sc(s[k])}">${s[k] == null ? "—" : s[k]}</b><small>${n}</small></div>`;
+    const lost = r.lost || [];
+    return `<div class="card"><div class="ch"><h3>Разбор переписок</h3><a href="#analytics/review">Подробнее</a></div>${err}
+      <div class="muted small">${esc(dShort(r.from))} – ${esc(dShort(r.to))} · ${plural(r.chats, "чат", "чата", "чатов")} · оценки из 10</div>
+      <div class="hr-sc">${t("politeness", "вежливость")}${t("speed", "скорость")}${t("sales", "продажи")}${t("clarity", "ясность")}</div>
+      ${(r.recommendations || []).length ? `<ol class="hr-do">${r.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
+      <div class="hr-b">${lost.length ? `<a class="btn sm primary" data-rvlost href="${lost.length === 1 && lost[0].chat_id ? "#messages/" + lost[0].chat_id : "#analytics/review"}">Вернуть ${plural(lost.length, "гостя", "гостей", "гостей")}</a>` : ""}${run}</div></div>`;
+  }
   ROUTES.home = async () => {
     const seq = S.navSeq;
     const d = await get("/dashboard");
@@ -355,6 +370,7 @@
         </div>
         <div>
           <div class="card"><div class="ch"><h3>Требует внимания</h3></div><div class="att">${attHtml}</div></div>
+          ${admin ? reviewCard(d.review) : ""}
           ${cal.length ? `<div class="card"><div class="ch"><h3>${esc(n.month_label || "")} ${now.getFullYear()}</h3>${admin ? `<a href="#analytics">Статистика</a>` : ""}</div><div class="cal">${calHtml}</div>
             <div class="note" style="margin-top:8px">Загрузка по дням из шахматки. Нажмите на день — откроется шахматка с этой даты.</div></div>` : ""}
           <div class="card"><div class="ch"><h3>Задачи</h3><a href="#tasks">Эта неделя</a></div>
@@ -367,6 +383,9 @@
     on("qa-task", () => taskForm({ title: "" }, () => navigate()));
     on("qa-report", () => reportModal(d));
     on("push-on", (e) => busy(e.currentTarget, async () => { await enablePush(); navigate(); }));
+    on("hr-run", (e) => { if (!confirm("Разбор оплачивается со счёта ИИ. Начать?")) return; busy(e.currentTarget, async () => { await post("/reviews/run"); toast("ИИ читает переписки, обычно 1–3 минуты"); navigate(); }); });
+    const bl = document.querySelector("[data-rvlost]"); if (bl) bl.addEventListener("click", () => { S.cache.rv = { id: 0 }; S.cache.rvLost = true; });
+    if (admin && d.review && d.review.running) setTimeout(() => { if (!stale(seq)) navigate(); }, 10000);
     on("push-tg", () => telegramLink());
     on("push-x", () => { try { localStorage.setItem("nh_pushbar_off", String(Date.now() + 7 * 86400000)); } catch (err) { /* ignore */ } navigate(); });
     onMain((e) => {
@@ -1097,7 +1116,7 @@
           ${admin ? `<div style="margin-top:8px"><button class="btn sm" data-meta>${ig.configured ? "Настроить Instagram и Facebook" : "Подключить — пошаговый мастер"}</button></div>` : ""}
         </div>
         <div class="card"><h3>Telegram — аккаунт компании ${tg.me ? `<span class="muted">${esc(tg.me.phone ? "+" + tg.me.phone : tg.me.name || "")}</span>` : ""}</h3>
-          ${state(tg.configured ? (tg.authorized && !tg.error ? true : false) : null, !tg.configured ? (tg.session_saved && tg.chats ? "Отключён: сервер не видит ключи Telegram (API ID / API hash). Вход сохранён — введите ключи ниже, и Telegram подключится без кода" : "Не настроен") : tg.authorized ? "Подключён" + (tg.error ? " · " + esc(tg.error) : "") : tg.error ? "Ошибка: " + esc(tg.error) : "Не выполнен вход")}
+          ${state(tg.configured ? (tg.authorized && !tg.error ? true : false) : null, !tg.configured ? (tg.session_saved && tg.chats ? "Отключён: сервер не видит ключи Telegram (API ID / API hash). Вход сохранён — введите ключи ниже, и Telegram подключится без кода" : "Не настроен") : tg.authorized ? "Подключён" + (tg.error ? " · " + esc(tg.error) : "") : tg.error ? esc(tg.error) : "Не выполнен вход")}
           <div class="muted small">Как в Wazzup: личные чаты аккаунта (например, рабочего номера) видны всей команде. Чатов: ${tg.chats}.</div>
           ${tg.configured ? tgForm : !admin ? `<div class="muted small" style="margin-top:8px">Подключает администратор.</div>` : `<ol class="muted small" style="margin:10px 0 0 18px"><li>Откройте <b>my.telegram.org</b> → войдите номером рабочего Telegram (код придёт в Telegram) → <b>API development tools</b>.</li><li>Если приложение уже есть — просто скопируйте <b>App api_id</b> и <b>App api_hash</b>. Если нет — заполните название (любое, например Nova CRM) и нажмите Create.</li><li>Вставьте их сюда и нажмите «Подключить». Править .env и перезапускать сервер не нужно.</li></ol>
           <div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">API ID</label><input class="field" id="tg-api-id" inputmode="numeric" autocomplete="off" placeholder="12345678" /></div><div><label class="lbl">API hash</label><input class="field mono" id="tg-api-hash" autocomplete="off" placeholder="32 знака" /></div><div><button class="btn primary" id="tg-keys">Подключить</button></div></div>`}
@@ -2266,7 +2285,7 @@
         ${(rep.problems || []).length ? `<div class="card"><div class="ch"><h3>Ошибки с примерами</h3><span class="muted small">цитата → как лучше</span></div>${rep.problems.map((p) => `<div class="rv-pr">
             <div class="rv-pt"><b>${esc(p.title)}</b><span class="muted small">${chatLink(p.chat)}</span></div>
             <div class="rv-q">«${esc(p.quote)}»</div><div class="rv-b"><span>Лучше:</span> ${esc(p.better)}</div><div class="muted small">${esc(p.why)}</div></div>`).join("")}</div>` : ""}
-        ${(rep.lost || []).length ? `<div class="card"><div class="ch"><h3>Гости, которых можно вернуть</h3></div>${rep.lost.map((x) => `<div class="pl-r rv-lost"><span class="pl-apt">${chatLink(x.chat)}</span><span class="pl-who" style="white-space:normal">${esc(x.what)}<div class="ok small">→ ${esc(x.do)}</div></span></div>`).join("")}</div>` : ""}
+        ${(rep.lost || []).length ? `<div class="card" id="rv-lost"><div class="ch"><h3>Гости, которых можно вернуть</h3></div>${rep.lost.map((x) => `<div class="pl-r rv-lost"><span class="pl-apt">${chatLink(x.chat)}</span><span class="pl-who" style="white-space:normal">${esc(x.what)}<div class="ok small">→ ${esc(x.do)}</div></span></div>`).join("")}</div>` : ""}
         ${(rep.managers || []).length ? `<div class="card"><div class="ch"><h3>Менеджеры</h3></div><div class="pl-people">${rep.managers.map((m) => { const l = mloc[m.name]; return `<div class="pl-p">
             <div class="pl-pt"><b>${esc(m.name)}</b>${l ? `<span class="muted small">${l.messages} сообщ. · ${plural(l.chats, "чат", "чата", "чатов")}</span>` : ""}</div>
             <div class="pl-kv"><span>Вежливость</span><b class="${sc(m.politeness)}">${m.politeness}/10</b></div>
@@ -2277,6 +2296,7 @@
     }
     body = dl + body;
     $("main").innerHTML = `${head}<div class="pl-wrap rv">${body}</div>`;
+    if (S.cache.rvLost) { S.cache.rvLost = false; const l = $("rv-lost"); if (l) l.scrollIntoView({ block: "center" }); }
     const dd = $("rv-days"); if (dd) dd.addEventListener("change", () => { $("rv-dl").href = `${API}/reviews/export.txt?days=${dd.value}`; });
     const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
     $("rv-run").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }));
