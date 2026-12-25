@@ -2632,6 +2632,23 @@
     if (window.NovaPrices) return Promise.resolve();
     return new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = `/widget/prices.js?v=${window.NH_VERSION || ""}`; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc); });
   }
+  // v157: the source code on GitHub becomes private without cutting the server off from its updates
+  async function repoWizard() {
+    let a;
+    try { a = (await get("/update")).access; } catch (e) { return toast(e.message); }
+    const gh = `https://github.com/${(a && a.repo) || ""}/settings`;
+    const ok = a && a.fresh && a.by_key, done = ok && !a.open;
+    const step = (n, on, t, body) => `<li class="${on ? "ok" : ""}"><i>${on ? gi("ok") : n}</i><div><b>${t}</b>${body || ""}</div></li>`;
+    info("Закрыть код CRM", !a || !a.key ? `<p class="gx-p">Сервер готовит ключ. Откройте это окно через 10–20 минут.</p>` : `
+      <p class="gx-p">${done ? "Готово. Код видите только вы, обновления ставятся как раньше." : "Сейчас код CRM может прочитать любой человек. Закроем за три шага."}</p>
+      <ol class="rp-steps">
+        ${step(1, ok, "Дать серверу доступ", ok ? "" : `<p>Скопируйте ключ и откройте GitHub. Название любое, ключ в поле Key. Галочку «Allow write access» не ставьте.</p><input class="field mono" id="rp-key" readonly value="${esc(a.key)}" aria-label="Ключ сервера" /><div class="row-actions"><button class="btn" id="rp-copy">Скопировать</button><a class="btn primary" href="${gh}/keys/new" target="_blank" rel="noopener">Открыть GitHub</a></div>`)}
+        ${step(2, ok, "Сервер подключён", ok ? "" : `<p>Проверяет сам раз в 10 минут. ${a.fresh ? "Пока доступа нет." : "Последняя проверка была давно."}</p>`)}
+        ${step(3, done, "Закрыть код", done ? "" : ok ? `<p>На GitHub внизу страницы: Danger Zone → Change visibility → Make private.</p><div class="row-actions"><a class="btn primary" href="${gh}" target="_blank" rel="noopener">Открыть GitHub</a></div>` : `<p>Откроется после второго шага. Раньше закрывать нельзя: обновления остановятся.</p>`)}
+      </ol>`);
+    const c = $("rp-copy");
+    if (c) c.onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(a.key) : Promise.reject(new Error())).then(() => toast("Ключ скопирован"), () => { $("rp-key").focus(); $("rp-key").select(); toast("Выделено — скопируйте"); });
+  }
   async function siteWizard() {
     let d;
     try { d = await get("/site"); } catch (e) { return toast(e.message); }
@@ -2757,7 +2774,8 @@
     const wcState = !wc.configured ? st("n", "не подключён") : wc.ok ? st("g", `работает · ${wc.chats || 0} чатов`) : st("r", "ошибка");
     const aiOn = ai && ai.enabled, aiM = (ai && ai.month) || {};
     const tgState = !tg ? st("n", "—") : !tg.configured ? st("n", "бот не настроен") : tg.bot_error ? st("r", "бот не отвечает") : tg.linked ? st("g", `привязан · @${esc(tg.bot || "")}`) : st("o", "вы не привязаны");
-    const updState = !upd ? "" : upd.docker ? st("g", `v${esc(upd.current)} · облачный сервер, ставятся сами`) : !upd.configured ? st("o", "нет GITHUB_TOKEN") : upd.last && upd.last.ok === false ? st("o", `v${esc(upd.current)} · последняя попытка не удалась`) : st("g", `v${esc(upd.current)} · ${upd.auto ? "ставятся сами" : "вручную"}`);
+    const acc = (upd && upd.access) || null, closed = acc && acc.by_key && !acc.open;
+    const updState = !upd ? "" : upd.docker ? st(acc && !acc.by_key && !acc.open ? "o" : "g", `v${esc(upd.current)} · ${closed ? "код закрыт, ставятся сами" : "ставятся сами"}`) : !upd.configured ? st("o", "нет GITHUB_TOKEN") : upd.last && upd.last.ok === false ? st("o", `v${esc(upd.current)} · последняя попытка не удалась`) : st("g", `v${esc(upd.current)} · ${upd.auto ? "ставятся сами" : "вручную"}`);
     const upState = !up ? "" : up.month && up.month.count ? st(up.month.availability < 99 ? "o" : "g", `${comma(up.month.availability)}% · ${up.month.count} перерыв(а)`) : st("g", `без перерывов · ${esc(up.uptime || "")}`);
     $("main").innerHTML = `<div class="page-head"><h1>Подключения</h1>${admin ? `<a class="btn" href="#integrations">Все настройки</a>` : ""}</div>
       <div class="page-sub">Откуда CRM берёт данные и куда отправляет. Зелёное — работает, оранжевое — нужно действие, красное — сломалось, серое — не подключено. Ключи и журналы — в «Подробнее».</div>
@@ -2782,13 +2800,13 @@
       <div class="gh2">Уведомления и система</div>
       <div class="igrid">
         ${card("N", "#2AABEE", "Бот NOVA CRM", "уведомления вам в Telegram", "Чаты без ответа, брони, задачи, оплаты — что присылать, выбираете сами.", tgState, `<button class="btn sm" id="cn-tg">${tg && tg.linked ? "Что присылать" : "Привязать"}</button>`)}
-        ${admin ? card("↻", "#5B47E0", "Обновления", "с GitHub, сами", "Новая версия ставится в течение 10 минут после выпуска; если не запустилась — откатывается сама.", updState, more("#integrations/conn", "Подробнее")) : ""}
+        ${admin ? card("↻", "#5B47E0", "Обновления", "с GitHub, сами", "Новая версия ставится в течение 10 минут после выпуска; если не запустилась — откатывается сама.", updState, upd && upd.docker ? `<button class="btn sm" id="repo-close">${closed ? "Код закрыт ✓" : "Закрыть код"}</button>` : more("#integrations/conn", "Подробнее")) : ""}
         ${admin ? card("⏻", "#6B6F85", "Работа сервера", "офисный компьютер", up ? `Без перерыва ${esc(up.uptime || "—")}. За месяц: ${up.month && up.month.count ? `${up.month.count} перерыв(а), ${esc(up.month.human)}` : "перерывов не было"}.` : "", upState, more("#integrations/conn", "История")) : ""}
       </div>`;
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
     on("cn-sync", (e) => busy(e.currentTarget, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }));
     on("cn-tg", () => telegramLink());
-    on("cn-site", () => siteWizard());
+    on("cn-site", () => siteWizard()); on("repo-close", () => repoWizard());
     $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
   };
 

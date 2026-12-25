@@ -56,6 +56,15 @@ curl -fsSL https://raw.githubusercontent.com/timurisnotbad/novahomedashboardmini
 `python export_for_server.py --stop`, затем `scp nova-transfer.zip root@IP:/root/`),
 данные перенесутся. Повторный запуск команды = обновление/починка, данные не трогаются.
 
+## Закрытый репозиторий
+
+Сервер читает код своим ключом «только чтение» (`/root/.ssh/nova_deploy`, создаёт `autoupdate.sh`). Подключить и закрыть:
+CRM → Подключения → Обновления → «Закрыть код». Закрывать можно только после «Сервер подключён».
+
+- Починка на том же сервере: `bash /opt/novahome/deploy/install_server.sh app.novahomedashboard.com` (команда с `curl` выше
+  для закрытого репозитория не работает).
+- Новый сервер: сначала на время открыть репозиторий или скопировать на него `/root/.ssh/nova_deploy*`.
+
 ## Команды на сервере
 
 ```

@@ -37,6 +37,13 @@ if [ ! -f /swapfile ] && [ "$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminf
 fi
 
 echo "[2/7] Код проекта → $DIR (ветка $BRANCH)"
+if [ -s /root/.ssh/nova_deploy ] && [ -s /root/.ssh/nova_deploy.hosts ]; then  # the repository may be private: the server's own read-only key (autoupdate.sh)
+  export GIT_SSH_COMMAND="ssh -i /root/.ssh/nova_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/root/.ssh/nova_deploy.hosts"
+  if git ls-remote -q git@github.com:timurisnotbad/novahomedashboardminiapp.git >/dev/null 2>&1; then
+    REPO=git@github.com:timurisnotbad/novahomedashboardminiapp.git
+    if [ -d "$DIR/.git" ]; then git -C "$DIR" remote set-url origin "$REPO"; fi
+  fi
+fi
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" reset -q --hard FETCH_HEAD
 else

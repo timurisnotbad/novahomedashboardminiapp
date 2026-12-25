@@ -249,11 +249,25 @@ def restart() -> bool:
 # ---------------------------------------------------------------------------
 # The whole update
 # ---------------------------------------------------------------------------
+def deploy_access() -> dict | None:
+    """What the server's autoupdate.sh found out ten minutes ago: its public key, whether GitHub lets it in with that
+    key and whether strangers can still read the repository. None = not reported (yet)."""
+    if not DOCKER:
+        return None
+    try:
+        d = json.loads((config.DATA_DIR / "deploy.json").read_text(encoding="utf-8"))
+        key = str(d.get("key") or "")
+        return {"key": key if key.startswith("ssh-") else "", "by_key": d.get("by_key") is True, "open": d.get("open") is True,
+                "fresh": time.time() - float(d.get("at") or 0) < 45 * 60, "repo": REPO}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def status(check: bool = False) -> dict:
     st = _state()
     out = {"configured": configured(), "repo": REPO, "branch": BRANCH, "auto": AUTO, "time": UPDATE_TIME, "when": UPDATE_WHEN, "current": current_version(),
            "skip_version": st.get("skip_version"),
-           "windows": os.name == "nt", "docker": DOCKER, "last": st.get("last"), "log": (st.get("log") or [])[-12:],
+           "windows": os.name == "nt", "docker": DOCKER, "access": deploy_access(), "last": st.get("last"), "log": (st.get("log") or [])[-12:],
            "backups": [p.name for p in sorted(UPD_DIR.glob("backup-v*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)] if UPD_DIR.exists() else []}
     if check and configured():
         try:
