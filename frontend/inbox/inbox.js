@@ -790,57 +790,9 @@
     } catch (e) { /* no audio */ }
   }
 
-  // ---- WhatsApp connection ------------------------------------------------------------
-  async function refreshWa() {
-    try {
-      const st = await req("/status");
-      S.wa = st.status;
-      const el = $("wa-state");
-      const ok = st.status === "connected";
-      const viaWz = !ok && st.wazzup;  // WhatsApp goes through Wazzup; the QR bridge is a spare, its state is not a warning
-      el.className = "wa-state " + (ok || viaWz ? "ok" : "bad");
-      el.querySelector("span").textContent = ok ? "WhatsApp" : viaWz ? "WhatsApp · Wazzup" : st.status === "qr" || st.status === "logged_out" ? "Нужен QR" : st.status === "offline" ? "Мост выключен" : "Подключение…";
-      el.title = ok && st.me ? "Подключён: +" + (st.me.id || "").split("@")[0].split(":")[0] : viaWz ? "WhatsApp работает через Wazzup. Привязка по QR не нужна" : (st.error || "");
-      if (connModalOpen) renderConn(st);
-    } catch (e) { /* poll errors are shown by pollNow */ }
-  }
-
-  let connModalOpen = false;
-  function renderConn(st) {
-    const ok = st.status === "connected";
-    let html = `<h3>Подключение WhatsApp</h3>`;
-    if (ok) {
-      const num = st.me ? "+" + (st.me.id || "").split("@")[0].split(":")[0] : "";
-      html += `<p>✅ Подключён ${esc(num)}. Все сотрудники видят и отвечают в этих чатах; телефон продолжает работать как обычно.</p>`;
-      if (S.me.owner) html += `<div class="ib-row"><button class="ib-btn danger" data-logout>Отключить WhatsApp</button><button class="ib-btn" data-close>Закрыть</button></div>`;
-      else html += `<div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
-    } else if (st.status === "offline") {
-      html += `<p>Программа-мост WhatsApp не запущена на компьютере. Запустите <b>restart_all.bat</b> (или <b>start_wa.bat</b>) — должно открыться окно «Nova WhatsApp».</p><div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
-    } else if (st.qr && st.status === "qr" && S.me.owner) {  // an old code (between connections) is refused by WhatsApp
-      html += `<ol><li>Откройте WhatsApp на рабочем телефоне</li><li>Настройки → <b>Связанные устройства</b> → Привязка устройства</li><li>Наведите камеру на этот код</li></ol>
-        <img class="ib-qr" src="${esc(st.qr)}" alt="QR" /><p style="text-align:center">Код обновляется сам каждые ~20 секунд</p>
-        <div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
-    } else if (st.status === "qr" || st.status === "logged_out") {
-      html += `<p>WhatsApp ещё не привязан. Попросите владельца открыть «Чаты» и отсканировать QR-код.</p><div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
-    } else {
-      html += `<p>Соединяюсь с WhatsApp… ${st.error ? "<br><small>" + esc(st.error) + "</small>" : ""}</p><div class="ib-row"><button class="ib-btn" data-close>Закрыть</button></div>`;
-    }
-    $("modal-card").innerHTML = html;
-  }
-  let connTimer = null;
-  function openConn() {
-    connModalOpen = true;
-    $("modal-card").innerHTML = "<p>Загрузка…</p>";
-    $("modal").classList.remove("hidden");
-    refreshWa();
-    clearInterval(connTimer);
-    connTimer = setInterval(refreshWa, 3000);
-  }
   function closeModal() {
     $("modal").classList.add("hidden");
     $("modal-card").onclick = null;
-    connModalOpen = false;
-    clearInterval(connTimer);
   }
 
   // ---- templates -------------------------------------------------------------------
@@ -1187,7 +1139,6 @@
     $("file").addEventListener("change", (e) => { sendFile(e.target.files[0]); e.target.value = ""; });
     $("tpl-btn").addEventListener("click", openTemplates);
     $("reply-cancel").addEventListener("click", () => { if (S.editing) setEdit(null); else setReply(null); });
-    $("wa-state").addEventListener("click", openConn);
     $("new-chat").addEventListener("click", openNewChat);
     $("ai-btn").addEventListener("click", aiDraft);
     $("ai-draft").addEventListener("click", async (e) => {
@@ -1363,11 +1314,6 @@
 
     $("modal").addEventListener("click", async (e) => {
       if (e.target.closest("[data-close]")) { closeModal(); return; }
-      if (e.target.closest("[data-logout]")) {
-        if (!confirm("Отключить WhatsApp от «Чатов»? Чтобы вернуть, нужно будет снова сканировать QR.")) return;
-        try { await req("/logout", { method: "POST" }); toast("Отключено"); refreshWa(); } catch (err) { toast(err.message); }
-        return;
-      }
       const use = e.target.closest("[data-tpl-use]");
       if (use) {
         const list = JSON.parse($("modal-card").dataset.tpls || "[]");
@@ -1457,10 +1403,8 @@
       S.more = d.more != null ? !!d.more : d.chats.length >= 300;  // a full page: there may be older chats
     }
     renderList();
-    refreshWa();
     setTimeout(prefetchTop, 1200);
     await tplP;
-    setInterval(() => { if (document.visibilityState === "visible") refreshWa(); }, 60000);  // the QR modal has its own 3 s timer
     const m = /chat=(\d+)/.exec(location.hash);
     if (m) openChat(parseInt(m[1], 10));
     pollTimer = setTimeout(pollNow, 2500);

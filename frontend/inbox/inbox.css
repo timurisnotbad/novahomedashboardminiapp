@@ -31,14 +31,6 @@ button, .ib-chat, .ib-m { -webkit-tap-highlight-color:transparent; touch-action:
 .ib-searchbox input { flex:1; min-width:0; border:none; background:none; outline:none; height:100%; }
 .ib-searchbox input::-webkit-search-cancel-button { -webkit-appearance:none; }
 .ib-me { font-size:12px; color:var(--label-2); padding:0 18px 4px; }
-.wa-state { display:flex; align-items:center; gap:6px; height:34px; font-size:12px; font-weight:600; padding:0 11px; border-radius:17px; background:var(--fill); color:var(--label-2); flex:none; max-width:42%; }
-.wa-state span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.wa-state i { width:8px; height:8px; border-radius:50%; background:var(--label-3); flex:none; }
-.wa-state.ok i { background:var(--green); }
-.wa-state.ok { color:#2E7D46; }
-.wa-state.bad { background:#FFE9E7; color:#C0392B; }
-.wa-state.bad i { background:var(--red); animation:blink 1.2s infinite; }
-@keyframes blink { 50% { opacity:.3; } }
 /* folder tabs: one rounded track, the active tab is a soft pill, counters are round badges */
 .ib-tabs { display:flex; gap:2px; margin:4px 12px 6px; padding:3px; border-radius:22px; background:var(--fill); overflow-x:auto; scrollbar-width:none; flex:none; }
 .ib-tabs::-webkit-scrollbar { display:none; }
@@ -277,7 +269,6 @@ button, .ib-chat, .ib-m { -webkit-tap-highlight-color:transparent; touch-action:
 .ib-docsbtn { background:var(--tint-soft); color:var(--tint-text); }
 .ib-modal__card p { color:var(--label-2); font-size:14px; margin-bottom:12px; }
 .ib-modal__card ol { padding-left:20px; color:var(--label-2); font-size:14px; margin-bottom:12px; }
-.ib-qr { display:block; width:280px; height:280px; margin:6px auto 12px; border-radius:12px; background:var(--fill); image-rendering:pixelated; }
 .ib-field { width:100%; border:none; background:var(--fill); border-radius:10px; padding:10px 12px; margin-bottom:8px; outline:none; }
 textarea.ib-field { resize:vertical; min-height:80px; }
 .ib-row { display:flex; gap:8px; justify-content:flex-end; margin-top:6px; flex-wrap:wrap; }
