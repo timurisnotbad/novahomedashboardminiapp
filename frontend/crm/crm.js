@@ -290,13 +290,14 @@
   const speedCls = (v) => v == null ? "" : v > 30 ? "bad" : v > 10 ? "warn" : "ok";
   const SPEED = [["all", "Средний ответ"], ["new", "Новый клиент"], ["return", "После тишины"]];
   // how the team talks to guests (admin): real waiting times + the last AI review in short
-  function reviewCard(v, sp) {
+  function reviewCard(v, sp, admin) {
     if (!v) return "";
     const r = v.review, sc = (x) => x == null ? "" : x >= 8 ? "ok" : x >= 6 ? "warn" : "bad";
-    const run = `<button class="btn sm" id="hr-run" ${v.running ? "disabled" : ""}>${v.running ? "ИИ читает переписки…" : r ? "Разобрать заново" : "Разобрать за 7 дней"}</button>`;
+    const run = !admin ? "" : `<button class="btn sm" id="hr-run" ${v.running ? "disabled" : ""}>${v.running ? "ИИ читает переписки…" : r ? "Разобрать заново" : "Разобрать за 7 дней"}</button>`;
     const err = v.error && !v.running ? `<div class="hr-err">Последний разбор не получился: ${esc(v.error)}</div>` : "";
     const head = `<div class="ch"><h3>Качество общения</h3><a href="#analytics/review">Подробнее</a></div>`;
     const speed = sp ? `<div class="muted small">Как быстро отвечаем · 7 дней</div><div class="hr-sc c3">${SPEED.map(([k, n]) => `<div><b class="${speedCls(sp[k].avg)}">${minsW(sp[k].avg)}</b><small>${n.toLowerCase()}</small></div>`).join("")}</div>` : "";
+    if (!r && !admin) return `<div class="card">${head}${speed}</div>`;
     if (!r) return `<div class="card">${head}${err}${speed}<div class="muted small">ИИ прочитает чаты за неделю: оценит вежливость, чистоту речи и продажи, покажет, что исправить и каких гостей вернуть. Оплата со счёта ИИ.</div><div class="hr-b">${run}</div></div>`;
     const s = r.scores || {}, t = (k, n) => `<div><b class="${sc(s[k])}">${s[k] == null ? "—" : s[k]}</b><small>${n}</small></div>`;
     const lost = r.lost || [];
@@ -304,7 +305,7 @@
       <div class="muted small">Оценки ИИ из 10 · ${esc(dShort(r.from))} – ${esc(dShort(r.to))} · ${plural(r.chats, "чат", "чата", "чатов")}</div>
       <div class="hr-sc">${t("politeness", "вежливость")}${t("clean", "чистота")}${t("sales", "продажи")}${t("clarity", "ясность")}</div>
       ${(r.recommendations || []).length ? `<ol class="hr-do">${r.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
-      <div class="hr-b">${lost.length ? `<a class="btn sm primary" data-rvlost href="${lost.length === 1 && lost[0].chat_id ? "#messages/" + lost[0].chat_id : "#analytics/review"}">Вернуть ${plural(lost.length, "гостя", "гостей", "гостей")}</a>` : ""}${run}</div></div>`;
+      <div class="hr-b">${lost.length && admin ? `<a class="btn sm primary" data-rvlost href="${lost.length === 1 && lost[0].chat_id ? "#messages/" + lost[0].chat_id : "#analytics/review"}">Вернуть ${plural(lost.length, "гостя", "гостей", "гостей")}</a>` : ""}${run}</div></div>`;
   }
   ROUTES.home = async () => {
     const seq = S.navSeq;
@@ -375,7 +376,7 @@
         </div>
         <div>
           <div class="card"><div class="ch"><h3>Требует внимания</h3></div><div class="att">${attHtml}</div></div>
-          ${admin ? reviewCard(d.review, d.speed) : ""}
+          ${reviewCard(d.review, d.speed, admin)}
           ${cal.length ? `<div class="card"><div class="ch"><h3>${esc(n.month_label || "")} ${now.getFullYear()}</h3>${admin ? `<a href="#analytics">Статистика</a>` : ""}</div><div class="cal">${calHtml}</div>
             <div class="note" style="margin-top:8px">Загрузка по дням из шахматки. Нажмите на день — откроется шахматка с этой даты.</div></div>` : ""}
           <div class="card"><div class="ch"><h3>Задачи</h3><a href="#tasks">Эта неделя</a></div>
@@ -2082,8 +2083,9 @@
   ROUTES.staff = () => { location.replace("#analytics/staff"); };  // the menu item «Уборки и приходы»
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
-    tab = admin ? (tab || "stats") : "debts";
-    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Качество общения</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
+    const open = admin || S.features.review_public !== false;  // «Качество общения» is open to the whole team
+    tab = admin ? (tab || "stats") : tab === "review" && open ? "review" : "debts";
+    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Качество общения</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : open ? `<a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Качество общения</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
     if (tab === "managers") return managersTab(tabs);
     if (tab === "review") return reviewTab(tabs);
     if (tab === "staff") return staffTab(tabs);
@@ -2305,27 +2307,36 @@
     const sc = (v) => v == null ? "" : v >= 8 ? "ok" : v >= 6 ? "warn" : "bad";
     const per = (x) => `${dShort(x.period_from)} – ${dShort(x.period_to)}`;
     const hist = (L.history || []).filter((h) => h.status === "ok");
-    const running = L.running;
+    const running = L.running, admin = S.me.role === "admin", ag = L.agent || {};
     const head = `<div class="page-head"><h1>Аналитика</h1><div class="seg" id="sp-days">${[7, 30, 90].map((n) => `<button data-days="${n}" class="${(st.days || 7) === n ? "is-on" : ""}">${n} дней</button>`).join("")}</div></div>${tabs}
       <h2 class="sp-t">Скорость ответа</h2>${speedBlock(R)}
       <h2 class="sp-t">Оценка ИИ</h2>
-      <div class="pl-bar"><div class="rv-tools">${hist.length > 1 ? `<select class="field" id="rv-pick">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}${h.auto ? "" : " · вручную"}</option>`).join("")}</select>` : ""}
-        <label class="small rv-auto"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> сам каждый понедельник</label></div>
-        <button class="btn primary" id="rv-run" ${running ? "disabled" : ""}>${running ? "ИИ читает переписки…" : "Разобрать сейчас"}</button></div>`;
+      <div class="pl-bar"><div class="rv-tools">${hist.length > 1 ? `<select class="field" id="rv-pick">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}${h.source === "claude" ? " · Claude" : h.auto ? "" : " · вручную"}</option>`).join("")}</select>` : ""}
+        ${admin ? `<label class="small rv-auto"><input type="checkbox" id="rv-public" ${L.public ? "checked" : ""} /> видно всем сотрудникам</label>` : ""}</div></div>`;
     let body = running ? `<div class="card rv-wait"><b>ИИ читает переписки за последние 7 дней.</b> Обычно 1–3 минуты — страница обновится сама.</div>` : "";
     if (L.last_error && !running) body += `<div class="card note bad" style="margin-bottom:16px">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>`;
-    const dl = `<div class="card rv-dl"><div class="rv-dl-t"><b>Скачать переписки файлом</b><div class="small muted">Один текстовый файл: переписки за период (без телефонов и e-mail), время ответа менеджеров и задание для разбора. Пришлите его в чат с Claude — ключ ИИ CRM не тратится.</div></div>
+    const agent = !admin ? "" : `<div class="card rv-dl"><div class="rv-dl-t"><b>Разбор делает Claude</b><div class="small muted">${ag.on ? `Ключ создан ${esc(dtShort(ag.made))}${ag.used ? ` · последний раз Claude заходил ${esc(dtShort(ag.used))}` : " · Claude ещё не заходил"}. Чтобы получить разбор, напишите в чат с Claude: «сделай разбор».` : "Claude из вашего чата сам берёт переписки за неделю (без телефонов и e-mail) и возвращает сюда оценки. Счёт ИИ в CRM не тратится. Ключ открывает только это."}</div></div>
+      <div class="rv-dl-a">${ag.on ? `<button class="btn" id="rv-key-off">Отключить</button>` : ""}<button class="btn ${ag.on ? "" : "primary"}" id="rv-key">${ag.on ? "Новый ключ" : "Создать ключ"}</button></div></div>
+      <div class="card rv-dl"><div class="rv-dl-t"><b>Разбор делает ИИ в CRM</b><div class="small muted">За последние 7 дней, 1–3 минуты. Платно, со счёта ИИ.</div><label class="small rv-auto" style="margin-top:4px"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> сам каждый понедельник</label></div>
+      <div class="rv-dl-a"><button class="btn" id="rv-run" ${running ? "disabled" : ""}>${running ? "ИИ читает…" : "Разобрать сейчас"}</button></div></div>`;
+    const dl = !admin ? "" : `<div class="card rv-dl"><div class="rv-dl-t"><b>Скачать переписки файлом</b><div class="small muted">Один текстовый файл: переписки за период (без телефонов и e-mail), время ответа менеджеров и задание для разбора. Пришлите его в чат с Claude — ключ ИИ CRM не тратится.</div></div>
       <div class="rv-dl-a"><select class="field" id="rv-days"><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><a class="btn" id="rv-dl" href="${API}/reviews/export.txt?days=7" download>Скачать</a></div></div>`;
     if (!rep) {
       body += `<div class="card"><div class="empty-s">Разборов ещё не было. «Разобрать сейчас» — ИИ CRM прочитает переписки за 7 дней, оценит вежливость и чистоту речи и напишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть, советы каждому менеджеру и готовые фразы. Это тратит ключ ИИ (цена видна в разборе). Галочка «сам каждый понедельник» запускает это раз в неделю.</div></div>`;
     } else {
       const s = rep.scores || {};
-      const tile = (k, t) => `<div class="sk"><small>${t}</small><b class="${sc(s[k])}">${s[k] != null ? s[k] + " / 10" : "—"}</b></div>`;
+      const cn = rep.counts || {};
+      const tile = (k, t) => `<div class="sk"><small>${t}</small><b class="${sc(s[k])}">${s[k] != null ? s[k] + " / 10" : "—"}</b>${cn[k] ? `<div class="was">${cn[k].n < 3 ? "мало чатов для оценки" : cn[k].bad ? `замечания в ${cn[k].bad} из ${plural(cn[k].n, "чата", "чатов", "чатов")}` : `без замечаний, ${plural(cn[k].n, "чат", "чата", "чатов")}`}</div>` : ""}</div>`;
+      const of10 = (v) => v == null ? "—" : `${v}/10`;
+      const CR = [["politeness", "Вежливость"], ["clean", "Чистота речи"], ["sales", "Продажи"], ["clarity", "Ясность"]];
+      const why = (rep.remarks || []).length ? `<div class="card"><div class="ch"><h3>Почему такие оценки</h3></div><div class="small muted">Балл считает CRM по доле чатов с замечаниями: ни одного — 10, до 5% — 9, до 10% — 8, до 20% — 7, до 30% — 6, до 40% — 5, до 50% — 4, больше — ниже. Каждую неделю одинаково.</div>
+        ${CR.map(([k, t]) => { const list = rep.remarks.filter((x) => x.criterion === k); return list.length ? `<details class="rv-why"><summary><b>${t}</b><span class="muted small">${plural(list.length, "замечание", "замечания", "замечаний")}</span></summary>${list.map((x) => `<div class="rv-wr"><span>${chatLink(x.chat)}</span><span>${esc(x.note)}${x.manager ? ` <small class="muted">· ${esc(x.manager === "Телефон" ? "С телефона" : x.manager)}</small>` : ""}</span></div>`).join("")}</details>` : ""; }).join("")}</div>` : "";
       const mloc = Object.fromEntries((loc.managers || []).map((m) => [m.name, m]));
       const fmtMin = (v) => v < 60 ? v + " мин" : (v / 60).toFixed(1).replace(".", ",") + " ч";
-      body += `<div class="note pl-note">Неделя ${esc(per(r))} · разобрано ${plural(r.chats || 0, "чат", "чата", "чатов")}${loc.guests != null ? ` из ${loc.guests}, без ответа команды — ${loc.unanswered}` : ""} · ${esc(dtShort(r.created_at))}${r.cost ? ` · $${Number(r.cost).toFixed(2)}` : ""}</div>
+      body += `<div class="note pl-note">${esc(per(r))} · разобрано ${plural(r.chats || 0, "чат", "чата", "чатов")}${loc.guests != null ? ` из ${loc.guests}, без ответа команды — ${loc.unanswered}` : ""} · ${r.source === "claude" ? "разобрал Claude " : ""}${esc(dtShort(r.created_at))}${r.cost ? ` · $${Number(r.cost).toFixed(2)}` : ""}</div>
         <div class="st-kpis">${tile("politeness", "Вежливость")}${tile("clean", "Чистота речи")}${tile("sales", "Продажи")}${tile("clarity", "Ясность")}</div>
-        <div class="card"><div class="ch"><h3>Главное за неделю</h3></div><p class="rv-sum">${esc(rep.summary || "")}</p>
+        ${why}
+        <div class="card"><div class="ch"><h3>Главное</h3></div><p class="rv-sum">${esc(rep.summary || "")}</p>
           ${(rep.strengths || []).length ? `<div class="rv-sub">Что получается</div><ul class="rv-list ok">${rep.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>
         ${(rep.recommendations || []).length ? `<div class="card"><div class="ch"><h3>Что делать на этой неделе</h3></div><ol class="rv-recs">${rep.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : ""}
         ${(rep.problems || []).length ? `<div class="card"><div class="ch"><h3>Ошибки с примерами</h3><span class="muted small">цитата → как лучше</span></div>${rep.problems.map((p) => `<div class="rv-pr">
@@ -2333,23 +2344,35 @@
             <div class="rv-q">«${esc(p.quote)}»</div><div class="rv-b"><span>Лучше:</span> ${esc(p.better)}</div><div class="muted small">${esc(p.why)}</div></div>`).join("")}</div>` : ""}
         ${(rep.lost || []).length ? `<div class="card" id="rv-lost"><div class="ch"><h3>Гости, которых можно вернуть</h3></div>${rep.lost.map((x) => `<div class="pl-r rv-lost"><span class="pl-apt">${chatLink(x.chat)}</span><span class="pl-who" style="white-space:normal">${esc(x.what)}<div class="ok small">→ ${esc(x.do)}</div></span></div>`).join("")}</div>` : ""}
         ${(rep.managers || []).length ? `<div class="card"><div class="ch"><h3>Менеджеры</h3></div><div class="pl-people">${rep.managers.map((m) => { const l = mloc[m.name]; return `<div class="pl-p">
-            <div class="pl-pt"><b>${esc(m.name)}</b>${l ? `<span class="muted small">${l.messages} сообщ. · ${plural(l.chats, "чат", "чата", "чатов")}</span>` : ""}</div>
-            <div class="pl-kv"><span>Вежливость</span><b class="${sc(m.politeness)}">${m.politeness}/10</b></div>
-            ${m.clean != null ? `<div class="pl-kv"><span>Чистота речи</span><b class="${sc(m.clean)}">${m.clean}/10</b></div>` : ""}
-            <div class="pl-kv"><span>Продажи</span><b class="${sc(m.sales)}">${m.sales}/10</b></div>
+            <div class="pl-pt"><b>${esc(m.name === "Телефон" ? "С телефона" : m.name)}</b>${l ? `<span class="muted small">${l.messages} сообщ. · ${plural(l.chats, "чат", "чата", "чатов")}</span>` : ""}</div>
+            <div class="pl-kv"><span>Вежливость</span><b class="${sc(m.politeness)}">${of10(m.politeness)}</b></div>
+            <div class="pl-kv"><span>Чистота речи</span><b class="${sc(m.clean)}">${of10(m.clean)}</b></div>
+            <div class="pl-kv"><span>Продажи</span><b class="${sc(m.sales)}">${of10(m.sales)}</b></div>
+            ${"clarity" in m ? `<div class="pl-kv"><span>Ясность</span><b class="${sc(m.clarity)}">${of10(m.clarity)}</b></div>` : ""}
             ${l && l.reply_med != null ? `<div class="pl-kv"><span>Обычно отвечает за</span><b>${fmtMin(l.reply_med)}</b></div>` : ""}
             <div class="small"><span class="ok">✓</span> ${esc(m.good)}</div><div class="small"><span class="warn">→</span> ${esc(m.tip)}</div></div>`; }).join("")}</div></div>` : ""}
         ${(rep.phrases || []).length ? `<div class="card"><div class="ch"><h3>Готовые фразы</h3><span class="muted small">нажмите, чтобы скопировать</span></div>${rep.phrases.map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}</div>` : ""}`;
     }
-    body += dl;
+    body += agent + dl;
     $("main").innerHTML = `${head}<div class="pl-wrap rv">${body}</div>`;
     if (S.cache.rvLost) { S.cache.rvLost = false; const l = $("rv-lost"); if (l) l.scrollIntoView({ block: "center" }); }
     const dd = $("rv-days"); if (dd) dd.addEventListener("change", () => { $("rv-dl").href = `${API}/reviews/export.txt?days=${dd.value}`; });
     const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
     $("sp-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
-    $("rv-run").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }));
-    $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });
     const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });
+    if (admin) {
+    $("rv-run").addEventListener("click", (e) => { if (!confirm("Разбор оплачивается со счёта ИИ. Начать?")) return; busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }); });
+    $("rv-public").addEventListener("change", async (e) => { try { await post("/reviews/public", { on: e.target.checked }); toast(e.target.checked ? "Теперь раздел видят все сотрудники" : "Теперь раздел видит только администратор"); } catch (err) { toast(err.message); } });
+    $("rv-key").addEventListener("click", (e) => { if (ag.on && !confirm("Старый ключ перестанет работать. Создать новый?")) return; busy(e.currentTarget, async () => {
+      const k = await post("/reviews/key");
+      modal(`<h2>Ключ для Claude</h2><p class="small">Ключ виден один раз. Скопируйте его и вставьте в форму, которую покажет Claude. В сам чат его не отправляйте.</p>
+        <input class="field mono" id="rk-v" style="margin-top:10px" readonly value="${esc(k.key)}" /><div class="row-actions"><button class="btn" id="rk-x">Закрыть</button><button class="btn primary" id="rk-c">Скопировать</button></div>`);
+      $("rk-c").onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(k.key) : Promise.reject(new Error())).then(() => toast("Ключ скопирован"), () => { $("rk-v").focus(); $("rk-v").select(); toast("Выделено — скопируйте"); });
+      $("rk-x").onclick = () => { closeModal(); navigate(); };
+    }); });
+    const ko = $("rv-key-off"); if (ko) ko.addEventListener("click", () => { if (!confirm("Отключить Claude от CRM? Готовые разборы останутся.")) return; busy(ko, async () => { await del("/reviews/key"); toast("Отключено"); navigate(); }); });
+    $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });
+    }
     onMain((e) => {
       const c = e.target.closest("[data-copy]"); if (!c) return;
       const t = c.dataset.copy;

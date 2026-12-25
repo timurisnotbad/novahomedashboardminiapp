@@ -352,10 +352,13 @@ def my_password(payload: PasswordIn, request: Request, response: Response, user:
 def dashboard(user: dict = Depends(current_user)):  # noqa: B008
     d = crm_ext.dashboard(user["id"])
     d["wa"] = inbox.bridge_status().get("status")
-    if user.get("role") == "admin":
-        from .. import analytics, chat_review
+    from .. import analytics, chat_review
+    d["features"] = {**(d.get("features") or {}), "review_public": chat_review.public()}
+    if user.get("role") == "admin" or chat_review.public():
         try:
             d["review"] = chat_review.brief()
+            if user.get("role") != "admin":
+                d["review"]["error"] = ""
             d["speed"] = analytics.reply_stats(7)
         except Exception:  # noqa: BLE001 - the home page opens whatever happens to the review
             logger.exception("home: chat review failed")
@@ -1654,8 +1657,16 @@ def analytics_view(days: int = 30, start: str = "", end: str = "", user: dict = 
         _bad(exc)
 
 
+def review_user(user: dict = Depends(current_user)) -> dict:  # noqa: B008
+    """«Качество общения»: the whole team, unless the owner has closed it."""
+    from .. import chat_review
+    if user["role"] != "admin" and not chat_review.public():
+        raise HTTPException(status_code=403, detail="Раздел открыт только администратору")
+    return user
+
+
 @router.get("/analytics/replies")
-def analytics_replies(days: int = 7, user: dict = Depends(admin_user)):  # noqa: B008
+def analytics_replies(days: int = 7, user: dict = Depends(review_user)):  # noqa: B008
     """«Качество общения»: how long guests wait — on average, a new guest, a cold lead."""
     from .. import analytics
     return analytics.reply_stats(max(1, min(days, 366)))
@@ -1938,9 +1949,38 @@ def site_feed(start: str = "", days: int = 60, apartment: str = "", user: dict =
 
 # ---- weekly AI review of the chats (v141) ----------------------------------------------
 @router.get("/reviews")
-def reviews(user: dict = Depends(admin_user)):  # noqa: B008
-    from .. import chat_review
-    return chat_review.latest()
+def reviews(user: dict = Depends(review_user)):  # noqa: B008
+    from .. import chat_review, review_agent
+    d = chat_review.latest()
+    if user["role"] == "admin":
+        return {**d, "public": chat_review.public(), "agent": review_agent.state()}
+    for r in [*d["history"], d["review"] or {}]:
+        r.pop("cost", None)
+    return {**d, "last_error": None}
+
+
+@router.post("/reviews/key")
+def review_key(user: dict = Depends(admin_user)):  # noqa: B008
+    """The key for the owner's Claude chat, shown once (v152)."""
+    from .. import review_agent
+    return {"key": review_agent.new_key(), **review_agent.state()}
+
+
+@router.delete("/reviews/key")
+def review_key_off(user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import review_agent
+    review_agent.drop_key()
+    return review_agent.state()
+
+
+class ReviewPublicIn(BaseModel):
+    on: bool
+
+
+@router.post("/reviews/public")
+def review_public(body: ReviewPublicIn, user: dict = Depends(admin_user)):  # noqa: B008
+    crm.set_setting("chat_review_public", "1" if body.on else "0")
+    return {"public": body.on}
 
 
 @router.get("/reviews/export.txt")
@@ -1954,11 +1994,13 @@ def review_export(days: int = 7, user: dict = Depends(admin_user)):  # noqa: B00
 
 
 @router.get("/reviews/{review_id}")
-def review_one(review_id: int, user: dict = Depends(admin_user)):  # noqa: B008
+def review_one(review_id: int, user: dict = Depends(review_user)):  # noqa: B008
     from .. import chat_review
     r = chat_review.get(review_id)
-    if not r:
+    if not r or (user["role"] != "admin" and r["status"] != "ok"):
         raise HTTPException(404, "Разбор не найден")
+    if user["role"] != "admin":
+        r.pop("cost", None)
     return r
 
 

@@ -16,6 +16,7 @@ from .routers import crm as crm_router
 from .routers import inbox as inbox_router
 from .routers import cash as cash_router
 from .routers import site as site_router
+from .routers import review_agent as review_agent_router
 from .routers import mehmon as mehmon_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -135,6 +136,7 @@ app.include_router(inbox_router.public, prefix=config.API_PREFIX)
 app.include_router(crm_router.router, prefix=config.API_PREFIX)
 for _r in (mehmon_router.public, mehmon_router.crm, mehmon_router.ext):  # E-mehmon: guest's link, CRM page, Chrome extension
     app.include_router(_r, prefix=config.API_PREFIX)
+app.include_router(review_agent_router.router, prefix=config.API_PREFIX)  # the owner's Claude chat: chats out, review in
 app.include_router(site_router.router, prefix=config.API_PREFIX)  # public price feed for the website widget
 # «Оплаты»: same access as the chats page (cookie / personal key / Telegram signature)
 app.include_router(cash_router.router, prefix=config.API_PREFIX)

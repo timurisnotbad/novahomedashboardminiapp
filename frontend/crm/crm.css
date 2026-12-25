@@ -1151,3 +1151,8 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .sp-n { font-weight:600; overflow-wrap:anywhere; }
 @media (max-width:760px) { .sp-k { grid-template-columns:1fr; gap:10px; } .sp-r { font-size:13px; gap:6px; } .sp-h { font-size:11px; } }
 #rv-run { justify-content:center; text-align:center; } .rv > .pl-note { margin-bottom:10px; }
+.rv .rv-dl + .rv-dl { margin-top:12px; }
+.rv-why { border-top:1px solid var(--sep); padding:10px 0; } .rv-why:first-of-type { margin-top:12px; } .rv-why:last-child { padding-bottom:0; }
+.rv-why summary { display:flex; justify-content:space-between; gap:10px; align-items:center; cursor:pointer; min-height:28px; list-style:none; color:var(--label); } .rv-why summary::-webkit-details-marker { display:none; }
+.rv-why summary b::before { content:"›"; display:inline-block; width:14px; text-align:center; color:var(--label-3); transition:transform .15s; } .rv-why[open] summary b::before { transform:rotate(90deg); }
+.rv-wr { display:grid; grid-template-columns:62px minmax(0,1fr); gap:10px; padding:7px 0 7px 14px; font-size:13.5px; line-height:1.4; }

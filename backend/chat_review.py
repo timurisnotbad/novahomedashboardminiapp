@@ -78,7 +78,9 @@ def _today() -> date:
 def _ensure(conn) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS chat_reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, "
                  "period_from TEXT, period_to TEXT, status TEXT, model TEXT, chats INTEGER, messages INTEGER, "
-                 "cost REAL, report TEXT, chat_map TEXT, stats TEXT, error TEXT, auto INTEGER DEFAULT 0)")
+                 "cost REAL, report TEXT, chat_map TEXT, stats TEXT, error TEXT, auto INTEGER DEFAULT 0, source TEXT)")
+    if "source" not in {r[1] for r in conn.execute("PRAGMA table_info(chat_reviews)").fetchall()}:
+        conn.execute("ALTER TABLE chat_reviews ADD COLUMN source TEXT")  # 'claude' = handed in through review_agent
 
 
 def _clean(text: str) -> str:
@@ -120,6 +122,7 @@ def collect(d0: str, d1: str, max_chats: int = MAX_CHATS, chat_chars: int = CHAT
     picked = picked[:max_chats]
 
     blocks, chat_map, total = [], {}, 0
+    people: dict[str, list[str]] = {}  # who of the team answered in «Чат N»
     per: dict[str, dict] = {}
     for n, (cid, ms) in enumerate(picked, 1):
         label = f"Чат {n}"
@@ -151,6 +154,8 @@ def collect(d0: str, d1: str, max_chats: int = MAX_CHATS, chat_chars: int = CHAT
                     p = per.setdefault(who, {"name": who, "messages": 0, "chats": set(), "waits": []})
                     p["messages"] += 1
                     p["chats"].add(cid)
+                    if who not in people.setdefault(label, []):
+                        people[label].append(who)
                 if human_out(m):
                     last_in = None  # the assistant's or auto reply does not stop the clock for the team
                 body = body + wait
@@ -170,7 +175,8 @@ def collect(d0: str, d1: str, max_chats: int = MAX_CHATS, chat_chars: int = CHAT
         stats.append({"name": p["name"], "messages": p["messages"], "chats": len(p["chats"]),
                       "reply_med": w[len(w) // 2] if w else None, "replies": len(w)})
     return {"text": "\n\n".join(blocks), "chats": len(blocks), "messages": sum(len(ms) for _, ms in picked),
-            "guests": len(cand), "unanswered": len(silent), "chat_map": chat_map, "stats": stats}
+            "guests": len(cand), "unanswered": len(silent), "chat_map": chat_map, "stats": stats,
+            "people": {k: v for k, v in people.items() if k in chat_map}}
 
 
 CHANNEL_RU = {"wa": "WhatsApp", "wz": "WhatsApp", "wac": "WhatsApp", "wztg": "Telegram", "tg": "Telegram",
@@ -230,7 +236,7 @@ def run(auto: bool = False, d1: str | None = None) -> dict:
 def _notify(row: dict) -> None:
     from . import alerts, crm
     rep = json.loads(row["report"] or "{}")
-    s = rep.get("scores") or {}
+    s = {k: v for k, v in (rep.get("scores") or {}).items() if v is not None}
     recs = (rep.get("recommendations") or [])[:3]
     link = f"{config.WEBAPP_URL.rstrip('/')}/crm/#analytics/review" if config.WEBAPP_URL else ""
     text = (f"🧠 Разбор переписок за {date.fromisoformat(row['period_from']):%d.%m}–{date.fromisoformat(row['period_to']):%d.%m}\n"
@@ -262,13 +268,25 @@ def get(review_id: int) -> dict | None:
         return _out(dict(r) if r else None)
 
 
+def history(limit: int = 9) -> list[dict]:
+    with database.get_conn() as conn:
+        _ensure(conn)
+        return [_out(dict(r)) for r in conn.execute("SELECT * FROM chat_reviews WHERE status = 'ok' ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
+
+
+def public() -> bool:
+    """The whole team sees the review and the waiting times (owner, v152: «чтобы все видели»)."""
+    from . import crm
+    return crm.get_setting("chat_review_public", "1") == "1"
+
+
 def latest() -> dict:
     with database.get_conn() as conn:
         _ensure(conn)
         rows = [dict(r) for r in conn.execute(
-            "SELECT id, created_at, period_from, period_to, status, chats, cost, auto FROM chat_reviews ORDER BY id DESC LIMIT 20").fetchall()]
+            "SELECT id, created_at, period_from, period_to, status, chats, cost, auto, source FROM chat_reviews WHERE status != 'draft' ORDER BY id DESC LIMIT 20").fetchall()]
         last = conn.execute("SELECT * FROM chat_reviews WHERE status = 'ok' ORDER BY id DESC LIMIT 1").fetchone()
-        err = conn.execute("SELECT * FROM chat_reviews ORDER BY id DESC LIMIT 1").fetchone()
+        err = conn.execute("SELECT * FROM chat_reviews WHERE status != 'draft' ORDER BY id DESC LIMIT 1").fetchone()
     from . import crm
     return {"review": _out(dict(last) if last else None), "history": rows,
             "last_error": dict(err) if err and err["status"] != "ok" else None,
@@ -295,7 +313,7 @@ def due() -> bool:
         return False
     with database.get_conn() as conn:
         _ensure(conn)
-        r = conn.execute("SELECT created_at FROM chat_reviews WHERE auto = 1 ORDER BY id DESC LIMIT 1").fetchone()
+        r = conn.execute("SELECT created_at FROM chat_reviews WHERE auto = 1 OR (source = 'claude' AND status = 'ok') ORDER BY id DESC LIMIT 1").fetchone()
     last = _ts(r[0]) if r else None
     days = (_today() - last.date()).days if last else None  # whole days: the hour of the run must not matter
     if days is not None and days < 6:

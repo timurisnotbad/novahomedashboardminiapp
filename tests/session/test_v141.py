@@ -97,7 +97,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 with TestClient(app) as cl:
     cl.post("/api/crm/login", json={"email": "t141m@novahome.uz", "password": "pass-12345"})
-    assert cl.get("/api/crm/reviews").status_code == 403 and cl.post("/api/crm/reviews/run").status_code == 403
+    assert cl.get("/api/crm/reviews").status_code == 200 and cl.post("/api/crm/reviews/run").status_code == 403
     cl.cookies.clear()
     cl.post("/api/crm/login", json={"email": "t141a@novahome.uz", "password": "pass-12345"})
     g = cl.get("/api/crm/reviews").json()
