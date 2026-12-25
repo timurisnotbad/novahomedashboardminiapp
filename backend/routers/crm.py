@@ -353,9 +353,10 @@ def dashboard(user: dict = Depends(current_user)):  # noqa: B008
     d = crm_ext.dashboard(user["id"])
     d["wa"] = inbox.bridge_status().get("status")
     if user.get("role") == "admin":
-        from .. import chat_review
+        from .. import analytics, chat_review
         try:
             d["review"] = chat_review.brief()
+            d["speed"] = analytics.reply_stats(7)
         except Exception:  # noqa: BLE001 - the home page opens whatever happens to the review
             logger.exception("home: chat review failed")
     if user.get("role") != "admin":
@@ -1277,8 +1278,8 @@ def _strip_secrets(d: dict, user: dict) -> dict:
         a.pop("qr", None)
     tg = d.get("telegram")
     if isinstance(tg, dict):
-        for f in ("phone", "username"):
-            tg.pop(f, None)
+        for a in (tg, *(tg.get("accounts") or [])):
+            a.pop("pending_phone", None)
     return d
 
 
@@ -1305,6 +1306,17 @@ def _wa_accounts() -> list[dict]:
     return out
 
 
+def _tg_status() -> dict:
+    """The Telegram accounts, each with its own chat count."""
+    st = tg_channels.user_status()
+    with database.get_conn() as conn:
+        per = {inbox.wa_acc(r[0]): r[1] for r in conn.execute(
+            "SELECT wa_account, COUNT(*) FROM inbox_chats WHERE channel = 'tg' GROUP BY wa_account").fetchall()}
+    for a in st["accounts"]:
+        a["chats"] = per.pop(a["id"], 0)
+    return {**st, "chats": sum(per.values())}  # chats of removed accounts go on through the main one
+
+
 @router.get("/channels")
 def channels(user: dict = Depends(current_user)):  # noqa: B008
     st = inbox.bridge_status(fresh=True)  # the QR / connection page must not show a stale state
@@ -1328,7 +1340,7 @@ def channels(user: dict = Depends(current_user)):  # noqa: B008
         "facebook": {**safe("facebook", meta_api.fb_status), "chats": counts.get("fb", 0)},
         "meta_webhook": {"url": meta_api.webhook_url(), "verify_token_set": bool(config.META_VERIFY_TOKEN),
                          "app_secret_set": bool(config.META_APP_SECRET)},
-        "telegram": {**safe("telegram", tg_channels.user_status), "chats": counts.get("tg", 0)},
+        "telegram": {"chats": counts.get("tg", 0), "accounts": [], **safe("telegram", _tg_status)},
         "telegram_guest_bot": {**safe("telegram_bot", tg_channels.bot_status), "chats": counts.get("tgbot", 0)},
         "telegram_bot": {"configured": bool(config.BOT_TOKEN), "notify_targets": config.inbox_notify_targets()},
     }, user)
@@ -1354,11 +1366,17 @@ def wazzup_register(user: dict = Depends(admin_user)):  # noqa: B008
 
 class TgPhoneIn(BaseModel):
     phone: str
+    account: str = ""
 
 
 class TgCodeIn(BaseModel):
     code: str = ""
     password: str = ""
+    account: str = ""
+
+
+class TgAccountIn(BaseModel):
+    account: str = ""
 
 
 class TgKeysIn(BaseModel):
@@ -1378,7 +1396,7 @@ async def tg_keys(payload: TgKeysIn, user: dict = Depends(admin_user)):  # noqa:
 @router.post("/channels/telegram/send_code")
 def tg_send_code(payload: TgPhoneIn, user: dict = Depends(admin_user)):  # noqa: B008
     try:
-        return tg_channels.user_send_code(payload.phone)
+        return tg_channels.user_send_code(payload.phone, payload.account)
     except inbox.BridgeError as exc:
         raise HTTPException(status_code=424, detail=str(exc)) from exc
 
@@ -1386,15 +1404,27 @@ def tg_send_code(payload: TgPhoneIn, user: dict = Depends(admin_user)):  # noqa:
 @router.post("/channels/telegram/sign_in")
 def tg_sign_in(payload: TgCodeIn, user: dict = Depends(admin_user)):  # noqa: B008
     try:
-        return tg_channels.user_sign_in(payload.code, payload.password)
+        return tg_channels.user_sign_in(payload.code, payload.password, payload.account)
     except inbox.BridgeError as exc:
         raise HTTPException(status_code=424, detail=str(exc)) from exc
 
 
 @router.post("/channels/telegram/logout")
-def tg_logout(user: dict = Depends(admin_user)):  # noqa: B008
-    tg_channels.user_logout()
-    return {"ok": True}
+def tg_logout(body: TgAccountIn | None = None, user: dict = Depends(admin_user)):  # noqa: B008
+    """«Выйти»: the main account waits for a new login, an added one is removed (its chats stay)."""
+    try:
+        return tg_channels.user_logout(body.account if body else "")
+    except inbox.BridgeError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)) from exc
+
+
+@router.post("/channels/telegram/accounts")
+def tg_add_account(user: dict = Depends(admin_user)):  # noqa: B008
+    """«Добавить аккаунт»: one more Telegram account with its own login."""
+    try:
+        return tg_channels.user_add_account()
+    except inbox.BridgeError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)) from exc
 
 
 class WaAccountIn(BaseModel):
@@ -1622,6 +1652,13 @@ def analytics_view(days: int = 30, start: str = "", end: str = "", user: dict = 
         return out
     except ValueError as exc:
         _bad(exc)
+
+
+@router.get("/analytics/replies")
+def analytics_replies(days: int = 7, user: dict = Depends(admin_user)):  # noqa: B008
+    """«Качество общения»: how long guests wait — on average, a new guest, a cold lead."""
+    from .. import analytics
+    return analytics.reply_stats(max(1, min(days, 366)))
 
 
 @router.get("/stats")

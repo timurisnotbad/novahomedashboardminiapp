@@ -494,17 +494,24 @@ def wa_acc(account) -> str:
     return "" if a in ("", "main", "1") else a
 
 
-def wa_label(account) -> str:
+MULTI = {"wa": "WhatsApp", "tg": "Telegram"}  # channels with several accounts; inbox_chats.wa_account = which one
+
+
+def acc_label(channel: str, account) -> str:
     a = wa_acc(account)
-    return f"WhatsApp №{a}" if a else "WhatsApp"
+    return f"{MULTI[channel]} №{a}" if a else MULTI[channel]
+
+
+def wa_label(account) -> str:
+    return acc_label("wa", account)
 
 
 def _chat_out(r) -> dict:
     c = dict(r)
     c["channel"] = c.get("channel") or "wa"
     c["channel_name"] = CHANNELS.get(c["channel"], c["channel"])
-    if c["channel"] == "wa" and wa_acc(c.get("wa_account")):
-        c["channel_name"] = wa_label(c["wa_account"])
+    if c["channel"] in MULTI and wa_acc(c.get("wa_account")):
+        c["channel_name"] = acc_label(c["channel"], c["wa_account"])
     c["title"] = c.get("name") or c.get("push_name") or (("+" + c["phone"]) if c.get("phone") else c["channel_name"])
     pb = _pinned_booking(c["id"])
     b = pb or booking_for(c.get("phone") or "") or booking_by_name(c)
@@ -852,7 +859,7 @@ def _store_message(m: dict, notify: bool, history: bool) -> dict | None:
     out = bool(m.get("from_me"))
     at = _local(m.get("at"))
     channel = m.get("channel") or "wa"
-    acc = wa_acc(m.get("account")) if channel == "wa" else None
+    acc = wa_acc(m.get("account")) if channel in MULTI else None
     with database.get_conn() as conn:
         if m.get("kind") == "reaction":
             target = m.get("reaction_to")
@@ -1139,7 +1146,7 @@ def _safe_read(channel, jid, ids, account: str = "") -> None:
             _bridge("POST", "/read", {"jid": jid, "ids": ids, "account": wa_acc(account) or "main"}, timeout=10)
         elif channel == "tg":
             from . import tg_channels
-            tg_channels.user_read(jid)
+            tg_channels.user_read(jid, account)
     except Exception:  # noqa: BLE001
         pass
 
@@ -1210,7 +1217,7 @@ def send(chat_id: int, author: str, text: str = "", media: str | None = None, mi
         dup = conn.execute("SELECT id FROM inbox_messages WHERE wa_id = ? AND id != ?", (res["id"], mid)).fetchone()
         if dup:  # the echo from WhatsApp got stored first: keep ours (it has the author)
             conn.execute("DELETE FROM inbox_messages WHERE id = ?", (dup["id"],))
-        if "account" in res and (chat["channel"] or "wa") in WA_LIKE:  # the number it really went out from
+        if "account" in res and (chat["channel"] or "wa") in (*WA_LIKE, "tg"):  # the number it really went out from
             used = wa_acc(res["account"])
             conn.execute("UPDATE inbox_messages SET wa_account = ? WHERE id = ?", (used or None, mid))
             if used != wa_acc(chat["wa_account"]):
@@ -1262,7 +1269,7 @@ def send_album(chat_id: int, author: str, caption: str, items: list) -> list[dic
             if not chat["assignee"]:
                 conn.execute("UPDATE inbox_chats SET assignee = ? WHERE id = ?", (author, chat_id))
         try:
-            res = tg_channels.user_send_album({"jid": chat["jid"], "text": caption if k == 0 else "", "media": [m for m, _ in chunk]})
+            res = tg_channels.user_send_album({"jid": chat["jid"], "account": wa_acc(chat["wa_account"]), "text": caption if k == 0 else "", "media": [m for m, _ in chunk]})
         except BridgeError as exc:
             with database.get_conn() as conn:
                 rev = _bump(conn)
@@ -1585,7 +1592,12 @@ def new_chat_channels() -> list[dict]:
         from . import tg_channels
         ts = tg_channels.user_status()
         out.append({"code": "tg", "name": "Telegram", "ready": bool(ts.get("authorized")), "check": True,
-                    "hint": "" if ts.get("authorized") else "Аккаунт не подключён — CRM → Каналы"})
+                    "hint": "" if ts.get("authorized") else "Аккаунт не подключён — CRM → Подключения"})
+        for a in ts.get("accounts") or []:
+            if a.get("authorized"):
+                who = (a["me"] or {})
+                num = f"+{who['phone']}" if who.get("phone") else f"@{who['username']}" if who.get("username") else ""
+                out.append({"code": f"tg:{a['id']}", "name": f"{a['label']} ({num})" if num else a["label"], "ready": True, "check": True, "hint": ""})
     return out
 
 
@@ -1596,9 +1608,9 @@ def check_contact(phone: str, channel: str) -> dict:
         res = _bridge("POST", "/check", {"phone": d, "account": wa_acc(channel[3:]) or "main"}, timeout=20)
         return {"exists": bool(res.get("exists")), "phone": d, "jid": res.get("jid"),
                 "note": "Номер есть в WhatsApp" if res.get("exists") else "У этого номера нет WhatsApp"}
-    if channel == "tg":
+    if channel == "tg" or channel.startswith("tg:"):
         from . import tg_channels
-        r = tg_channels.user_lookup(d)
+        r = tg_channels.user_lookup(d, channel[3:])
         return {"exists": bool(r.get("exists")), "phone": d, "tg_id": r.get("id"), "name": r.get("name") or "",
                 "note": ("Номер есть в Telegram" + (" · " + r["name"] if r.get("name") else "")) if r.get("exists")
                 else "Номера нет в Telegram или он скрыл себя от поиска по номеру"}
@@ -1632,8 +1644,12 @@ def start_chat(phone: str, name: str = "", channel: str = "wa") -> dict:
         acc = ""
     elif channel == "wz":
         jid, phone_val = f"{d}@s.whatsapp.net", d
-    elif channel == "tg":
-        r = check_contact(d, "tg")
+    elif channel == "tg" or channel.startswith("tg:"):
+        if channel == "tg":  # the main account is off: whichever added one works
+            on = [c["code"] for c in new_chat_channels() if c["code"].startswith("tg") and c["ready"]]
+            channel = on[0] if on else channel
+        r = check_contact(d, channel)
+        acc, channel = wa_acc(channel[3:]), "tg"
         if not r.get("exists"):
             raise BridgeError(r["note"])
         jid, phone_val = f"tg:{r['tg_id']}", d

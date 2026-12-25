@@ -46,6 +46,7 @@ class Fake:
     async def get_me(self): return types.SimpleNamespace(id=7, first_name="Nova", last_name="", phone="998", username="nova")
     async def get_peer_id(self, p): return p
     async def get_entity(self, i): return Ent(i)
+    async def get_input_entity(self, i): return i
     def add_event_handler(self, *a): pass
     def remove_event_handler(self, *a): pass
     async def iter_dialogs(self, **k):
@@ -57,7 +58,7 @@ class Fake:
 
 
 nxt = {}
-tg._new_client = lambda cls=None: Fake(**nxt)
+tg._new_client = lambda acc: Fake(**nxt)
 loop = asyncio.new_event_loop(); threading.Thread(target=loop.run_forever, daemon=True).start()
 tg._loop = loop
 do = lambda c: asyncio.run_coroutine_threadsafe(c, loop).result(20)
@@ -67,9 +68,9 @@ def touch(): tg.SESSION.with_suffix(".session").write_text("x")
 inbox.store_message({"channel": "tg", "id": f"tg:{UID}:11", "jid": f"tg:{UID}", "at": (now - timedelta(hours=49)).isoformat(), "kind": "text", "text": "старое", "push_name": "Guest"})
 
 # 1. the code is asked for through a closed login: clean session, the code goes out in the same click
-touch(); tg._client = old = Fake(dead=errors.AuthKeyDuplicatedError)
+touch(); tg.main.client = old = Fake(dead=errors.AuthKeyDuplicatedError)
 r = tg.user_send_code("+998 90 000-00-00")
-assert r["ok"] and tg._client is not old and tg._client.codes == 1 and tg._error is None and not told, (r, told)
+assert r["ok"] and tg.main.client is not old and tg.main.client.codes == 1 and tg.main.error is None and not told, (r, told)
 assert not tg.SESSION.with_suffix(".session").exists() and tg.SESSION.with_suffix(".session.old").exists()
 
 # 2. sign in: missed messages arrive once, in order, unread, without auto-replies; bots, service and old chats are left alone
@@ -87,30 +88,30 @@ with database.get_conn() as c:
     assert (x["unread"], x["last_text"]) == (1, "Вы тут?"), tuple(x)
     assert not c.execute("SELECT 1 FROM inbox_chats WHERE jid IN ('tg:990002', 'tg:777000', 'tg:990003')").fetchone()
 assert not stored_ai, stored_ai
-assert do(tg._catch_up(tg._client, now - timedelta(hours=48))) == 0 and len(rows()) == 4
-assert do(tg._catch_up(tg._client, None)) == 0
+assert do(tg.main.catch_up(tg.main.client, now - timedelta(hours=48))) == 0 and len(rows()) == 4
+assert do(tg.main.catch_up(tg.main.client, None)) == 0
 with database.get_conn() as c:
     c.execute("DELETE FROM inbox_messages WHERE wa_id LIKE 'tg:%'")
-assert tg._last_seen() is None  # a first ever login imports nothing
+assert tg.main.last_seen() is None  # a first ever login imports nothing
 
 # 3. the login is closed while the CRM works: noticed by the watcher, the owner is told once, a clean session waits
 def watch(sec=1.5):
-    t = asyncio.run_coroutine_threadsafe(tg._connect_loop(), loop); time.sleep(sec); t.cancel()
-touch(); told.clear(); tg._client.dead = errors.SessionRevokedError; dead = tg._client
+    t = asyncio.run_coroutine_threadsafe(tg.main.connect_loop(), loop); time.sleep(sec); t.cancel()
+touch(); told.clear(); tg.main.client.dead = errors.SessionRevokedError; dead = tg.main.client
 watch()
 s = tg.user_status()
-assert not s["authorized"] and "Устройствах" in s["error"] and tg._client is not dead and len(told) == 1 and told[0][0] == "system", (s, told)
+assert not s["authorized"] and "Устройствах" in s["error"] and tg.main.client is not dead and len(told) == 1 and told[0][0] == "system", (s, told)
 watch(); assert len(told) == 1 and "Устройствах" in tg.user_status()["error"], told  # a clean session without a login is not an alarm
 
 # 4. after a restart with a doubled login; an account that was never logged in stays quiet
-told.clear(); tg._client = Fake(dead=errors.AuthKeyDuplicatedError); tg._error = None; watch()
+told.clear(); tg.main.client = Fake(dead=errors.AuthKeyDuplicatedError); tg.main.error = None; watch()
 assert len(told) == 1 and "два компьютера" in told[0][1], told
-told.clear(); tg._client = Fake(); tg._error = None; watch(); assert not told and tg._error is None
+told.clear(); tg.main.client = Fake(); tg.main.error = None; watch(); assert not told and tg.main.error is None
 
 # 5. a guest is answered through a closed login: the reason in words
-tg._client = Fake(logged=True); tg._me = {"id": 7}
+tg.main.client = Fake(logged=True); tg.main.me = {"id": 7}
 async def boom(*a, **k): raise errors.AuthKeyDuplicatedError(None)
-tg._client.send_message = boom
+tg.main.client.send_message = boom
 try:
     tg.user_send({"jid": f"tg:{UID}", "text": "hi"}); raise SystemExit("must fail")
 except inbox.BridgeError as e:
@@ -121,6 +122,6 @@ time.sleep(.5); assert not tg.user_status()["authorized"]
 assert tg._dead(asyncio.TimeoutError()) is None and tg._dead(errors.SessionPasswordNeededError(None)) is None and tg._dead(ConnectionError("x")) is None
 
 # 7. log out leaves a clean client
-touch(); tg._me = {"id": 7}; c0 = tg._client; tg.user_logout()
-assert tg._client is not c0 and tg.user_status()["error"] is None and not list(tg.SESSION.parent.iterdir())
+touch(); tg.main.me = {"id": 7}; c0 = tg.main.client; tg.user_logout()
+assert tg.main.client is not c0 and tg.user_status()["error"] is None and not list(tg.SESSION.parent.iterdir())
 print("OK v149 telegram")

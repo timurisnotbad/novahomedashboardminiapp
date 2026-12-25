@@ -286,18 +286,23 @@
   }
 
   // ---- home -----------------------------------------------------------------
-  // the last AI review of the chats, short: scores, three things to do, guests to win back (admin)
-  function reviewCard(v) {
+  const minsW = (v) => v == null ? "—" : v < 1 ? "до 1 мин" : v < 60 ? `${Math.round(v)} мин` : (() => { const h = Math.floor(Math.round(v) / 60), m = Math.round(v) % 60; return h >= 10 || !m ? `${h} ч` : `${h} ч ${m} мин`; })();
+  const speedCls = (v) => v == null ? "" : v > 30 ? "bad" : v > 10 ? "warn" : "ok";
+  const SPEED = [["all", "Средний ответ"], ["new", "Новый клиент"], ["return", "После тишины"]];
+  // how the team talks to guests (admin): real waiting times + the last AI review in short
+  function reviewCard(v, sp) {
     if (!v) return "";
     const r = v.review, sc = (x) => x == null ? "" : x >= 8 ? "ok" : x >= 6 ? "warn" : "bad";
     const run = `<button class="btn sm" id="hr-run" ${v.running ? "disabled" : ""}>${v.running ? "ИИ читает переписки…" : r ? "Разобрать заново" : "Разобрать за 7 дней"}</button>`;
     const err = v.error && !v.running ? `<div class="hr-err">Последний разбор не получился: ${esc(v.error)}</div>` : "";
-    if (!r) return `<div class="card"><div class="ch"><h3>Разбор переписок</h3></div>${err}<div class="muted small">ИИ прочитает чаты за неделю: оценит вежливость, скорость и продажи, покажет, что исправить и каких гостей вернуть. Оплата со счёта ИИ.</div><div class="hr-b">${run}</div></div>`;
+    const head = `<div class="ch"><h3>Качество общения</h3><a href="#analytics/review">Подробнее</a></div>`;
+    const speed = sp ? `<div class="muted small">Как быстро отвечаем · 7 дней</div><div class="hr-sc c3">${SPEED.map(([k, n]) => `<div><b class="${speedCls(sp[k].avg)}">${minsW(sp[k].avg)}</b><small>${n.toLowerCase()}</small></div>`).join("")}</div>` : "";
+    if (!r) return `<div class="card">${head}${err}${speed}<div class="muted small">ИИ прочитает чаты за неделю: оценит вежливость, чистоту речи и продажи, покажет, что исправить и каких гостей вернуть. Оплата со счёта ИИ.</div><div class="hr-b">${run}</div></div>`;
     const s = r.scores || {}, t = (k, n) => `<div><b class="${sc(s[k])}">${s[k] == null ? "—" : s[k]}</b><small>${n}</small></div>`;
     const lost = r.lost || [];
-    return `<div class="card"><div class="ch"><h3>Разбор переписок</h3><a href="#analytics/review">Подробнее</a></div>${err}
-      <div class="muted small">${esc(dShort(r.from))} – ${esc(dShort(r.to))} · ${plural(r.chats, "чат", "чата", "чатов")} · оценки из 10</div>
-      <div class="hr-sc">${t("politeness", "вежливость")}${t("speed", "скорость")}${t("sales", "продажи")}${t("clarity", "ясность")}</div>
+    return `<div class="card">${head}${err}${speed}
+      <div class="muted small">Оценки ИИ из 10 · ${esc(dShort(r.from))} – ${esc(dShort(r.to))} · ${plural(r.chats, "чат", "чата", "чатов")}</div>
+      <div class="hr-sc">${t("politeness", "вежливость")}${t("clean", "чистота")}${t("sales", "продажи")}${t("clarity", "ясность")}</div>
       ${(r.recommendations || []).length ? `<ol class="hr-do">${r.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
       <div class="hr-b">${lost.length ? `<a class="btn sm primary" data-rvlost href="${lost.length === 1 && lost[0].chat_id ? "#messages/" + lost[0].chat_id : "#analytics/review"}">Вернуть ${plural(lost.length, "гостя", "гостей", "гостей")}</a>` : ""}${run}</div></div>`;
   }
@@ -370,7 +375,7 @@
         </div>
         <div>
           <div class="card"><div class="ch"><h3>Требует внимания</h3></div><div class="att">${attHtml}</div></div>
-          ${admin ? reviewCard(d.review) : ""}
+          ${admin ? reviewCard(d.review, d.speed) : ""}
           ${cal.length ? `<div class="card"><div class="ch"><h3>${esc(n.month_label || "")} ${now.getFullYear()}</h3>${admin ? `<a href="#analytics">Статистика</a>` : ""}</div><div class="cal">${calHtml}</div>
             <div class="note" style="margin-top:8px">Загрузка по дням из шахматки. Нажмите на день — откроется шахматка с этой даты.</div></div>` : ""}
           <div class="card"><div class="ch"><h3>Задачи</h3><a href="#tasks">Эта неделя</a></div>
@@ -384,7 +389,7 @@
     on("qa-report", () => reportModal(d));
     on("push-on", (e) => busy(e.currentTarget, async () => { await enablePush(); navigate(); }));
     on("hr-run", (e) => { if (!confirm("Разбор оплачивается со счёта ИИ. Начать?")) return; busy(e.currentTarget, async () => { await post("/reviews/run"); toast("ИИ читает переписки, обычно 1–3 минуты"); navigate(); }); });
-    const bl = document.querySelector("[data-rvlost]"); if (bl) bl.addEventListener("click", () => { S.cache.rv = { id: 0 }; S.cache.rvLost = true; });
+    const bl = document.querySelector("[data-rvlost]"); if (bl) bl.addEventListener("click", () => { S.cache.rv = { id: 0, days: 7 }; S.cache.rvLost = true; });
     if (admin && d.review && d.review.running) setTimeout(() => { if (!stale(seq)) navigate(); }, 10000);
     on("push-tg", () => telegramLink());
     on("push-x", () => { try { localStorage.setItem("nh_pushbar_off", String(Date.now() + 7 * 86400000)); } catch (err) { /* ignore */ } navigate(); });
@@ -1023,7 +1028,7 @@
 
   // ---- channels ---------------------------------------------------------------
   let chTimer = null, qrTimer = null;
-  let tgStep = null; // telegram login: null | "code" | "password"
+  let tgAgain = {}; // telegram login: account id → «другой номер» was pressed (the rest of the step comes from the server)
   const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
   const waEvents = (w) => w.events && w.events.length ? w.events.slice().reverse().map((e) => `${esc(dtShort(e.at))} — ${esc(e.text)}${e.times > 1 ? ` <b>×${e.times}</b>` : ""}`).join("<br>") : "";
   ROUTES.channels = async () => {
@@ -1052,10 +1057,18 @@
           ${admin && !on && a.events && a.events.length ? `<details class="small" style="margin-top:6px"${a.code && a.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" data-ev="${esc(a.id)}" style="margin-top:6px">${waEvents(a)}</div></details>` : ""}</div>`;
       };
       const cfgRow = (name, hint) => `<div class="muted small">${name}: <span class="mono">${esc(hint)}</span></div>`;
-      const tgForm = !tg.configured ? "" : tg.authorized ? "" : !admin ? `<div class="muted small">Вход выполняет администратор.</div>` :
-        tgStep === "code" || tg.pending_phone && tgStep !== "password" ? `<div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">Код из Telegram (${esc(tg.pending_phone || "")})</label><input class="field" id="tg-code" inputmode="numeric" placeholder="12345" /></div><div><button class="btn primary" id="tg-sign">Войти</button> <button class="btn link" id="tg-again">другой номер</button></div></div>`
-        : tgStep === "password" ? `<div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">Пароль двухэтапной защиты</label><input class="field" id="tg-pass" type="password" /></div><div><button class="btn primary" id="tg-sign-pass">Войти</button></div></div>`
-        : `<div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">Номер телефона аккаунта</label><input class="field" id="tg-phone" type="tel" placeholder="+998 90 123 45 67" /></div><div><button class="btn primary" id="tg-send">Получить код</button></div></div>`;
+      const tgForm = (a) => {
+        if (a.authorized) return "";
+        if (!admin) return `<div class="muted small">Вход выполняет администратор.</div>`;
+        const id = esc(a.id), row = (lbl, input, btn) => `<div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">${lbl}</label>${input}</div><div>${btn}</div></div>`;
+        if (a.password_needed) return row("Пароль двухэтапной защиты", `<input class="field" id="tg-pass-${id}" type="password" autocomplete="off" />`, `<button class="btn primary" data-tg="pass" data-acc="${id}">Войти</button>`);
+        if (a.pending_phone && !tgAgain[a.id]) return row(`Код из Telegram (${esc(a.pending_phone)})`, `<input class="field" id="tg-code-${id}" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" />`, `<button class="btn primary" data-tg="sign" data-acc="${id}">Войти</button> <button class="btn link" data-tg="again" data-acc="${id}">другой номер</button>`);
+        return row("Номер телефона аккаунта", `<input class="field" id="tg-phone-${id}" type="tel" placeholder="+998 90 123 45 67" />`, `<button class="btn primary" data-tg="send" data-acc="${id}">Получить код</button>`);
+      };
+      const tgWho = (a) => a.me ? (a.me.phone ? "+" + a.me.phone : a.me.username ? "@" + a.me.username : a.me.name || "") : "";
+      const tgAcc = (a) => `<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div><b>${esc(a.label)}</b>${a.me ? ` <span class="muted">${esc(tgWho(a))}</span>${a.me.name && tgWho(a) !== a.me.name ? ` <span class="muted">· ${esc(a.me.name)}</span>` : ""}` : ""}${state(a.authorized && !a.error ? true : a.error ? false : null, a.authorized ? "Подключён" + (a.error ? " · " + esc(a.error) : "") : a.error ? esc(a.error) : a.password_needed ? "Код принят, нужен пароль" : a.pending_phone && !tgAgain[a.id] ? "Код отправлен в Telegram этого аккаунта" : "Введите номер этого аккаунта — код придёт в его Telegram")}${a.authorized || a.chats ? `<div class="muted small">Чатов: ${a.chats || 0}</div>` : ""}</div>
+            ${admin ? `<button class="btn sm ${a.authorized ? "danger" : ""}" data-tg="off" data-acc="${esc(a.id)}">${a.authorized ? "Выйти" : a.chats ? "Убрать" : "Отменить"}</button>` : ""}</div>${tgForm(a)}</div>`;
       const wzChan = (c) => `<span class="tag ${c.state === "active" ? "green" : "orange"}">${esc(c.transport || "")}${c.plainId ? " · " + esc(c.plainId) : ""}${c.state && c.state !== "active" ? " · " + esc(c.state_text || c.state) : ""}</span>`;
       const bk = d.booking_ext || {};
       const bkBlock = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1115,12 +1128,16 @@
           <div class="muted small">Сообщения из Direct бизнес-аккаунта попадают в «Сообщения», ответы уходят обратно. Чатов: ${ig.chats}.</div>
           ${admin ? `<div style="margin-top:8px"><button class="btn sm" data-meta>${ig.configured ? "Настроить Instagram и Facebook" : "Подключить — пошаговый мастер"}</button></div>` : ""}
         </div>
-        <div class="card"><h3>Telegram — аккаунт компании ${tg.me ? `<span class="muted">${esc(tg.me.phone ? "+" + tg.me.phone : tg.me.name || "")}</span>` : ""}</h3>
+        <div class="card"><h3>Telegram — аккаунт компании ${tg.me ? `<span class="muted">${esc(tgWho(tg))}</span>` : ""}</h3>
           ${state(tg.configured ? (tg.authorized && !tg.error ? true : false) : null, !tg.configured ? (tg.session_saved && tg.chats ? "Отключён: сервер не видит ключи Telegram (API ID / API hash). Вход сохранён — введите ключи ниже, и Telegram подключится без кода" : "Не настроен") : tg.authorized ? "Подключён" + (tg.error ? " · " + esc(tg.error) : "") : tg.error ? esc(tg.error) : "Не выполнен вход")}
           <div class="muted small">Как в Wazzup: личные чаты аккаунта (например, рабочего номера) видны всей команде. Чатов: ${tg.chats}.</div>
-          ${tg.configured ? tgForm : !admin ? `<div class="muted small" style="margin-top:8px">Подключает администратор.</div>` : `<ol class="muted small" style="margin:10px 0 0 18px"><li>Откройте <b>my.telegram.org</b> → войдите номером рабочего Telegram (код придёт в Telegram) → <b>API development tools</b>.</li><li>Если приложение уже есть — просто скопируйте <b>App api_id</b> и <b>App api_hash</b>. Если нет — заполните название (любое, например Nova CRM) и нажмите Create.</li><li>Вставьте их сюда и нажмите «Подключить». Править .env и перезапускать сервер не нужно.</li></ol>
+          ${tg.configured ? tgForm({ ...tg, id: "main" }) : !admin ? `<div class="muted small" style="margin-top:8px">Подключает администратор.</div>` : `<ol class="muted small" style="margin:10px 0 0 18px"><li>Откройте <b>my.telegram.org</b> → войдите номером рабочего Telegram (код придёт в Telegram) → <b>API development tools</b>.</li><li>Если приложение уже есть — просто скопируйте <b>App api_id</b> и <b>App api_hash</b>. Если нет — заполните название (любое, например Nova CRM) и нажмите Create.</li><li>Вставьте их сюда и нажмите «Подключить». Править .env и перезапускать сервер не нужно.</li></ol>
           <div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">API ID</label><input class="field" id="tg-api-id" inputmode="numeric" autocomplete="off" placeholder="12345678" /></div><div><label class="lbl">API hash</label><input class="field mono" id="tg-api-hash" autocomplete="off" placeholder="32 знака" /></div><div><button class="btn primary" id="tg-keys">Подключить</button></div></div>`}
-          ${tg.authorized && admin ? `<div class="row-actions" style="justify-content:flex-start"><button class="btn danger" id="tg-off">Выйти из аккаунта</button></div>` : ""}
+          ${tg.authorized && admin ? `<div class="row-actions" style="justify-content:flex-start"><button class="btn danger" data-tg="off" data-acc="main">Выйти из аккаунта</button></div>` : ""}
+          ${tg.configured && (admin && tg.authorized || (tg.accounts || []).length) ? `<div style="margin-top:14px;border-top:1px solid var(--line2);padding-top:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>Другие аккаунты Telegram</b>${admin ? `<button class="btn sm primary" data-tg="add">+ Добавить аккаунт</button>` : ""}</div>
+            ${(tg.accounts || []).length ? tg.accounts.map(tgAcc).join("") : `<div class="muted small" style="margin-top:4px">Можно подключить ещё аккаунты — каждый по своему номеру и коду. Чаты всех аккаунтов приходят сюда, ответ уходит с того, на который написал гость.</div>`}
+          </div>` : ""}
         </div>
         <div class="card"><h3>Telegram-бот для гостей ${gb.me && gb.me.username ? `<span class="muted">@${esc(gb.me.username)}</span>` : ""}</h3>
           ${state(gb.configured ? gb.ok : null, !gb.configured ? "Не настроен" : gb.ok ? "Работает" : "Ошибка: " + esc(gb.error || "запуск…"))}
@@ -1145,11 +1162,22 @@
         busy(b, async () => { await post("/channels/whatsapp/logout", { account: id }); toast(a.status === "connected" || a.linked ? `WhatsApp №${id} отключён` : "Отменено"); render(); });
       }));
       on("tg-keys", (e) => busy(e.target, async () => { const r = await post("/channels/telegram/keys", { api_id: val("tg-api-id"), api_hash: val("tg-api-hash") }); toast(r.authorized ? "Telegram подключён" : "Ключи сохранены — теперь войдите номером"); navigate(); }));
-      on("tg-send", async (e) => { e.target.disabled = true; try { await post("/channels/telegram/send_code", { phone: val("tg-phone") }); tgStep = "code"; toast("Код отправлен в Telegram"); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
-      on("tg-again", () => { tgStep = "phone"; render(); });
-      on("tg-sign", async (e) => { e.target.disabled = true; try { const r = await post("/channels/telegram/sign_in", { code: val("tg-code") }); if (r.password_needed) { tgStep = "password"; toast("Нужен пароль двухэтапной защиты"); } else { tgStep = null; toast("Telegram подключён"); } render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
-      on("tg-sign-pass", async (e) => { e.target.disabled = true; try { await post("/channels/telegram/sign_in", { password: $("tg-pass").value }); tgStep = null; toast("Telegram подключён"); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
-      on("tg-off", (e) => { if (!confirm("Выйти из Telegram-аккаунта? Чаты останутся, новые сообщения приходить перестанут.")) return; busy(e.currentTarget, async () => { await post("/channels/telegram/logout"); tgStep = null; render(); }); });
+      $("main").querySelectorAll("[data-tg]").forEach((b) => b.addEventListener("click", () => busy(b, async () => {
+        const act = b.dataset.tg, id = b.dataset.acc, account = id === "main" ? "" : id, u = "/channels/telegram/";
+        if (act === "add") { const r = await post(u + "accounts"); await render(); const f = $("tg-phone-" + r.id); if (f) { f.scrollIntoView({ block: "center" }); if (!matchMedia("(pointer:coarse)").matches) f.focus(); } return; }
+        if (act === "again") { tgAgain[id] = true; await render(); return; }
+        if (act === "send") { await post(u + "send_code", { phone: val("tg-phone-" + id), account }); delete tgAgain[id]; toast("Код отправлен в Telegram"); }
+        if (act === "sign" || act === "pass") {
+          const r = await post(u + "sign_in", act === "sign" ? { code: val("tg-code-" + id), account } : { password: $("tg-pass-" + id).value, account });
+          toast(r.password_needed ? "Нужен пароль двухэтапной защиты" : "Telegram подключён");
+        }
+        if (act === "off") {
+          const a = account ? (tg.accounts || []).find((x) => x.id === id) || {} : tg;
+          if (a.authorized && !confirm(account ? `Выйти из «${a.label}»? Аккаунт отключится от CRM. Чаты останутся, но ответить в них сможет только аккаунт, который знает этих гостей.` : "Выйти из Telegram-аккаунта? Чаты останутся, новые сообщения приходить перестанут.")) return;
+          await post(u + "logout", { account }); toast(a.authorized ? "Вышли из аккаунта" : "Убрано");
+        }
+        await render();
+      })));
     };
     await render();
     // the page fans out to the bridge, Wazzup, Meta and Telegram on every render: not more often
@@ -2055,7 +2083,7 @@
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
     tab = admin ? (tab || "stats") : "debts";
-    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Разбор переписок</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
+    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Качество общения</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
     if (tab === "managers") return managersTab(tabs);
     if (tab === "review") return reviewTab(tabs);
     if (tab === "staff") return staffTab(tabs);
@@ -2248,11 +2276,27 @@
   }
 
   // ---- weekly AI review of the chats (v141): politeness, speed, sales, quotes with better wording ----
+  function speedBlock(R) {
+    const sub = { all: "на любой вопрос гостя", new: "первый ответ на первое сообщение", return: `гость молчал больше суток и написал снова` };
+    const tile = ([k, name]) => {
+      const x = R[k], miss = k !== "all" && x.missed;
+      return `<div class="sk"><small>${name}</small><b class="${speedCls(x.avg)}">${minsW(x.avg)}</b>${cmpLine(x.avg, R.prev[k], "было", false, minsW)}
+        <div class="was">${sub[k]}</div>
+        <dl class="sp-d"><dt>${k === "all" ? "Вопросов с ответом" : "Обращений"}</dt><dd>${k === "all" ? x.answered : x.n}</dd><dt>Половина — быстрее</dt><dd>${minsW(x.median)}</dd><dt>Днём, 9–22</dt><dd>${minsW(x.day)}</dd><dt>Ночью</dt><dd>${minsW(x.night)}</dd>
+        ${k === "all" ? "" : `<dt>Без ответа за сутки</dt><dd class="${miss ? "bad" : ""}">${x.missed}</dd>`}</dl></div>`;
+    };
+    const cell = (x) => `<span class="${speedCls(x.avg)}"><b>${minsW(x.avg).replace(/(\d) ч/, "$1ч").replace(/(ч \d+) мин/, "$1м")}</b><small>${x.n || ""}</small></span>`;
+    return `<div class="sp-k">${SPEED.map(tile).join("")}</div>
+      ${R.people.length ? `<div class="card sp-p"><div class="ch"><h3>Кто как отвечает</h3><span class="muted small">среднее · раз</span></div>
+        <div class="sp-r sp-h"><span>Сотрудник</span><span>Все</span><span>Новым</span><span>После тишины</span></div>
+        ${R.people.map((p) => `<div class="sp-r"><span class="sp-n">${esc(p.label)}</span>${cell(p.all)}${cell(p.new)}${cell(p.return)}</div>`).join("")}</div>` : ""}
+      <div class="note pl-note" style="margin-top:12px">Время идёт от первого сообщения гостя без ответа до ответа сотрудника или ИИ-ассистента. Автоответ не считается. Если за сутки не ответили, вопрос не попадает в среднее${R.new.missed || R.return.missed ? " и виден в строке «Без ответа за сутки»" : ""}.</div>`;
+  }
   async function reviewTab(tabs) {
     const seq = S.navSeq;
     const st = S.cache.rv || { id: 0 };
     S.cache.rv = st;
-    const L = await get("/reviews");
+    const [L, R] = await Promise.all([get("/reviews"), get(`/analytics/replies?days=${st.days || 7}`)]);
     if (stale(seq)) return;
     const r = st.id ? await get(`/reviews/${st.id}`) : L.review;
     if (stale(seq)) return;
@@ -2262,7 +2306,9 @@
     const per = (x) => `${dShort(x.period_from)} – ${dShort(x.period_to)}`;
     const hist = (L.history || []).filter((h) => h.status === "ok");
     const running = L.running;
-    const head = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}
+    const head = `<div class="page-head"><h1>Аналитика</h1><div class="seg" id="sp-days">${[7, 30, 90].map((n) => `<button data-days="${n}" class="${(st.days || 7) === n ? "is-on" : ""}">${n} дней</button>`).join("")}</div></div>${tabs}
+      <h2 class="sp-t">Скорость ответа</h2>${speedBlock(R)}
+      <h2 class="sp-t">Оценка ИИ</h2>
       <div class="pl-bar"><div class="rv-tools">${hist.length > 1 ? `<select class="field" id="rv-pick">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}${h.auto ? "" : " · вручную"}</option>`).join("")}</select>` : ""}
         <label class="small rv-auto"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> сам каждый понедельник</label></div>
         <button class="btn primary" id="rv-run" ${running ? "disabled" : ""}>${running ? "ИИ читает переписки…" : "Разобрать сейчас"}</button></div>`;
@@ -2271,14 +2317,14 @@
     const dl = `<div class="card rv-dl"><div class="rv-dl-t"><b>Скачать переписки файлом</b><div class="small muted">Один текстовый файл: переписки за период (без телефонов и e-mail), время ответа менеджеров и задание для разбора. Пришлите его в чат с Claude — ключ ИИ CRM не тратится.</div></div>
       <div class="rv-dl-a"><select class="field" id="rv-days"><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><a class="btn" id="rv-dl" href="${API}/reviews/export.txt?days=7" download>Скачать</a></div></div>`;
     if (!rep) {
-      body += `<div class="card"><div class="empty-s">Разборов ещё не было. «Разобрать сейчас» — ИИ CRM прочитает переписки за 7 дней и напишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть, советы каждому менеджеру и готовые фразы. Это тратит ключ ИИ (цена видна в разборе). Галочка «сам каждый понедельник» запускает это раз в неделю.</div></div>`;
+      body += `<div class="card"><div class="empty-s">Разборов ещё не было. «Разобрать сейчас» — ИИ CRM прочитает переписки за 7 дней, оценит вежливость и чистоту речи и напишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть, советы каждому менеджеру и готовые фразы. Это тратит ключ ИИ (цена видна в разборе). Галочка «сам каждый понедельник» запускает это раз в неделю.</div></div>`;
     } else {
       const s = rep.scores || {};
       const tile = (k, t) => `<div class="sk"><small>${t}</small><b class="${sc(s[k])}">${s[k] != null ? s[k] + " / 10" : "—"}</b></div>`;
       const mloc = Object.fromEntries((loc.managers || []).map((m) => [m.name, m]));
       const fmtMin = (v) => v < 60 ? v + " мин" : (v / 60).toFixed(1).replace(".", ",") + " ч";
       body += `<div class="note pl-note">Неделя ${esc(per(r))} · разобрано ${plural(r.chats || 0, "чат", "чата", "чатов")}${loc.guests != null ? ` из ${loc.guests}, без ответа команды — ${loc.unanswered}` : ""} · ${esc(dtShort(r.created_at))}${r.cost ? ` · $${Number(r.cost).toFixed(2)}` : ""}</div>
-        <div class="st-kpis">${tile("politeness", "Вежливость")}${tile("speed", "Скорость")}${tile("sales", "Продажи")}${tile("clarity", "Ясность")}</div>
+        <div class="st-kpis">${tile("politeness", "Вежливость")}${tile("clean", "Чистота речи")}${tile("sales", "Продажи")}${tile("clarity", "Ясность")}</div>
         <div class="card"><div class="ch"><h3>Главное за неделю</h3></div><p class="rv-sum">${esc(rep.summary || "")}</p>
           ${(rep.strengths || []).length ? `<div class="rv-sub">Что получается</div><ul class="rv-list ok">${rep.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>
         ${(rep.recommendations || []).length ? `<div class="card"><div class="ch"><h3>Что делать на этой неделе</h3></div><ol class="rv-recs">${rep.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : ""}
@@ -2289,16 +2335,18 @@
         ${(rep.managers || []).length ? `<div class="card"><div class="ch"><h3>Менеджеры</h3></div><div class="pl-people">${rep.managers.map((m) => { const l = mloc[m.name]; return `<div class="pl-p">
             <div class="pl-pt"><b>${esc(m.name)}</b>${l ? `<span class="muted small">${l.messages} сообщ. · ${plural(l.chats, "чат", "чата", "чатов")}</span>` : ""}</div>
             <div class="pl-kv"><span>Вежливость</span><b class="${sc(m.politeness)}">${m.politeness}/10</b></div>
+            ${m.clean != null ? `<div class="pl-kv"><span>Чистота речи</span><b class="${sc(m.clean)}">${m.clean}/10</b></div>` : ""}
             <div class="pl-kv"><span>Продажи</span><b class="${sc(m.sales)}">${m.sales}/10</b></div>
             ${l && l.reply_med != null ? `<div class="pl-kv"><span>Обычно отвечает за</span><b>${fmtMin(l.reply_med)}</b></div>` : ""}
             <div class="small"><span class="ok">✓</span> ${esc(m.good)}</div><div class="small"><span class="warn">→</span> ${esc(m.tip)}</div></div>`; }).join("")}</div></div>` : ""}
         ${(rep.phrases || []).length ? `<div class="card"><div class="ch"><h3>Готовые фразы</h3><span class="muted small">нажмите, чтобы скопировать</span></div>${rep.phrases.map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}</div>` : ""}`;
     }
-    body = dl + body;
+    body += dl;
     $("main").innerHTML = `${head}<div class="pl-wrap rv">${body}</div>`;
     if (S.cache.rvLost) { S.cache.rvLost = false; const l = $("rv-lost"); if (l) l.scrollIntoView({ block: "center" }); }
     const dd = $("rv-days"); if (dd) dd.addEventListener("change", () => { $("rv-dl").href = `${API}/reviews/export.txt?days=${dd.value}`; });
     const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
+    $("sp-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
     $("rv-run").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }));
     $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });
     const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });

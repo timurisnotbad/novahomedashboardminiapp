@@ -29,17 +29,18 @@ started = []
 async def fake_start():
     started.append((config.TG_API_ID, config.TG_API_HASH))
 tg_channels.start = fake_start
-tg_channels._error = "Telegram не отвечает"
+tg_channels.main.error = "Telegram не отвечает"
 class C:
     def is_connected(self): return True
-tg_channels._client = None
+    async def disconnect(self): pass
+tg_channels.main.client = None
 async def go():
-    tg_channels._client = None
+    tg_channels.main.client = None
     r = await tg_channels.configure(" 1234 5678 ", "ABCDEF0123456789abcdef0123456789")
     return r
 orig_start = tg_channels.start
 async def fake_start2():
-    started.append((config.TG_API_ID, config.TG_API_HASH)); tg_channels._client = C(); tg_channels._error = "x"
+    started.append((config.TG_API_ID, config.TG_API_HASH)); tg_channels.main.client = C(); tg_channels.main.error = "x"
 tg_channels.start = fake_start2
 r = asyncio.run(go())
 assert started[-1] == (12345678, "abcdef0123456789abcdef0123456789"), started

@@ -1,8 +1,10 @@
 """Manager analytics: who answers guests, how fast, when — from the inbox messages.
 
-A «response» is the first outgoing message after one or more guest messages in a chat;
-its time is counted from the first unanswered guest message of that burst. Automatic
-authors (assistant, auto-replies) are excluded from the people table but shown in totals."""
+A «question» is one or more guest messages in a row, its answer the first outgoing message after them
+(`_questions`); the time runs from the first unanswered guest message. «Автоответ» does not stop the clock.
+An answer later than GAP_H (a day) counts as «не ответили за сутки», not as a slow answer: otherwise one
+«спасибо» left without a reply and a message two weeks later would spoil the average.
+Automatic authors are excluded from the people table but shown in totals."""
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -19,6 +21,79 @@ def _parse(ts: str) -> datetime:
 
 def _pct(part: int, total: int) -> int:
     return round(part * 100 / total) if total else 0
+
+
+def _questions(d0: date, d1: date) -> list[dict]:
+    """Every guest question of the days d0..d1: {chat_id, at, kind, minutes, by, waiting, night}.
+    kind: «new» — the first message ever of this guest, «return» — after GAP_H hours of silence in the chat (a cold
+    lead), «chat» — inside a conversation. minutes = None: no answer within a day (waiting: the day is not over yet)."""
+    now = NOW or datetime.now()
+    gap = timedelta(hours=GAP_H)
+    lo, hi = datetime.combine(d0, datetime.min.time()), datetime.combine(d1, datetime.max.time())
+    since = (lo - gap).isoformat(timespec="seconds")
+    with database.get_conn() as conn:
+        rows = conn.execute("SELECT chat_id, direction, author, at, kind FROM inbox_messages WHERE at >= ? AND at <= ? AND deleted_at IS NULL "
+                            "ORDER BY chat_id, at, id", (since, (hi + gap).isoformat(timespec="seconds"))).fetchall()
+        older = {r[0] for r in conn.execute("SELECT DISTINCT chat_id FROM inbox_messages WHERE at < ?", (since,)).fetchall()}
+    out: list[dict] = []
+    cid, prev, q = None, None, None
+
+    def close(minutes=None, by=None):
+        nonlocal q
+        if q and lo <= q["t"] <= hi:
+            t = q.pop("t")
+            out.append({**q, "at": t.isoformat(timespec="minutes"), "minutes": minutes, "by": by,
+                        "waiting": minutes is None and now - t < gap, "night": not (9 <= t.hour < 22)})
+        q = None
+    for r in rows:
+        if r["chat_id"] != cid:
+            close()
+            cid, prev = r["chat_id"], None
+        t = _parse(r["at"])
+        if r["direction"] == "in":
+            fresh = prev is None or t - prev >= gap
+            if fresh or (q is None and r["kind"] != "call"):  # a call in the middle of a conversation is answered by voice
+                close()
+                q = {"chat_id": cid, "t": t, "kind": ("return" if prev is not None or cid in older else "new") if fresh else "chat"}
+        elif q and (r["author"] or "").strip() not in AUTO_ONLY:
+            wait = t - q["t"]
+            if wait < gap:
+                close(round(max(0.0, wait.total_seconds()) / 60, 1), (r["author"] or "").strip() or "—")
+            else:
+                close()
+        prev = t
+    close()
+    return out
+
+
+def reply_stats(days: int = 7) -> dict:
+    """«Скорость ответа» (v151): the average answer to a guest's question, to a new guest and to a cold lead
+    (silent for a day and more), the same numbers of the previous period, per person."""
+    d1 = (NOW or datetime.now()).date()
+    d0 = d1 - timedelta(days=max(1, days) - 1)
+
+    def summary(items: list[dict]) -> dict:
+        v = sorted(x["minutes"] for x in items if x["minutes"] is not None)
+        waiting = sum(1 for x in items if x["waiting"])
+        avg = lambda a: round(sum(a) / len(a), 1) if a else None  # noqa: E731
+        return {"n": len(items), "answered": len(v), "avg": avg(v), "median": round(statistics.median(v), 1) if v else None,
+                "day": avg([x["minutes"] for x in items if x["minutes"] is not None and not x["night"]]),
+                "night": avg([x["minutes"] for x in items if x["minutes"] is not None and x["night"]]),
+                "waiting": waiting, "missed": len(items) - len(v) - waiting}
+
+    def split(items: list[dict]) -> dict:
+        return {"all": summary(items), "new": summary([x for x in items if x["kind"] == "new"]),
+                "return": summary([x for x in items if x["kind"] == "return"])}
+    qs = _questions(d0, d1)
+    by: dict[str, list] = defaultdict(list)
+    for x in qs:
+        if x["by"]:
+            by[x["by"]].append(x)
+    people = [{"name": k, "label": "С телефона" if k == PHONE_AUTHOR else k, "system": k in SYSTEM_AUTHORS, **split(v)} for k, v in by.items()]
+    people.sort(key=lambda p: (p["system"], -p["all"]["n"]))
+    prev = split(_questions(d0 - timedelta(days=days), d0 - timedelta(days=1)))
+    return {"from": d0.isoformat(), "to": d1.isoformat(), "days": days, "gap_hours": GAP_H, **split(qs),
+            "prev": {k: v["avg"] for k, v in prev.items()}, "people": people}
 
 
 def manager_stats(days: int = 30, start: str | None = None, end: str | None = None) -> dict:
@@ -38,20 +113,10 @@ def manager_stats(days: int = 30, start: str | None = None, end: str | None = No
                          "first_by_day": {}, "last_by_day": {}, "is_user": name in names, "system": name in SYSTEM_AUTHORS}
         return per[name]
     guest_msgs = 0
-    bursts_total = 0
-    bursts_answered = 0
-    all_responses = []
-    open_since: dict[int, datetime] = {}  # chat → first unanswered guest message of the current burst
-    last_chat = None
     for r in rows:
-        if r["chat_id"] != last_chat:
-            last_chat = r["chat_id"]
         t = _parse(r["at"])
         if r["direction"] == "in":
             guest_msgs += 1
-            if r["chat_id"] not in open_since:
-                open_since[r["chat_id"]] = t
-                bursts_total += 1
             continue
         author = (r["author"] or "").strip() or "—"
         b = bucket(author)
@@ -62,12 +127,13 @@ def manager_stats(days: int = 30, start: str | None = None, end: str | None = No
         b["days"].add(dkey)
         b["first_by_day"][dkey] = min(b["first_by_day"].get(dkey, t), t)
         b["last_by_day"][dkey] = max(b["last_by_day"].get(dkey, t), t)
-        if r["chat_id"] in open_since:
-            mins = (t - open_since.pop(r["chat_id"])).total_seconds() / 60
-            if mins >= 0:
-                b["responses"].append(mins)
-                all_responses.append(mins)
-                bursts_answered += 1
+    questions = _questions(d0, d1)
+    bursts_total = len(questions)
+    all_responses = [q["minutes"] for q in questions if q["minutes"] is not None]
+    bursts_answered = len(all_responses)
+    for q in questions:
+        if q["minutes"] is not None:
+            bucket(q["by"])["responses"].append(q["minutes"])
     def summarize(vals: list[float]) -> dict:
         if not vals:
             return {"n": 0, "median": None, "avg": None, "p90": None, "within5": 0, "within15": 0, "within60": 0, "over60": 0}

@@ -29,8 +29,8 @@ SCHEMA = {
     "required": ["summary", "scores", "strengths", "problems", "recommendations", "managers", "lost", "phrases"],
     "properties": {
         "summary": {"type": "string"},
-        "scores": {"type": "object", "additionalProperties": False, "required": ["politeness", "speed", "sales", "clarity"],
-                   "properties": {k: {"type": "integer"} for k in ("politeness", "speed", "sales", "clarity")}},
+        "scores": {"type": "object", "additionalProperties": False, "required": ["politeness", "clean", "speed", "sales", "clarity"],
+                   "properties": {k: {"type": "integer"} for k in ("politeness", "clean", "speed", "sales", "clarity")}},
         "strengths": {"type": "array", "items": {"type": "string"}},
         "problems": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["title", "chat", "quote", "better", "why"],
@@ -38,8 +38,8 @@ SCHEMA = {
                            "better": {"type": "string"}, "why": {"type": "string"}}}},
         "recommendations": {"type": "array", "items": {"type": "string"}},
         "managers": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["name", "politeness", "sales", "good", "tip"],
-            "properties": {"name": {"type": "string"}, "politeness": {"type": "integer"}, "sales": {"type": "integer"},
+            "type": "object", "additionalProperties": False, "required": ["name", "politeness", "clean", "sales", "good", "tip"],
+            "properties": {"name": {"type": "string"}, "politeness": {"type": "integer"}, "clean": {"type": "integer"}, "sales": {"type": "integer"},
                            "good": {"type": "string"}, "tip": {"type": "string"}}}},
         "lost": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["chat", "what", "do"],
@@ -54,6 +54,7 @@ SYSTEM = """Ты — наставник по продажам и сервису 
 
 Оцени:
 - вежливость и тон: приветствие, обращение (по имени, на «вы»), благодарность, извинения, нет ли сухости, грубости, давления; уместные эмодзи; язык гостя (русский, узбекский, английский) — отвечали ли на нём;
+- чистота речи (clean): грамотно ли написано на языке гостя — ошибки, опечатки, пропущенные буквы и знаки, сленг, обрывки фраз, «ок» вместо ответа, капслок, лишние сокращения;
 - скорость: в тексте у каждого сообщения время, «(ответ через N мин)» — сколько ждал гость; долгие паузы в рабочее время — проблема;
 - продажи: выяснили ли даты, число гостей, цель поездки; предложили ли конкретный вариант с ценой за ночь и итогом; показали ли ценность (вид, расположение, фото); работали ли с возражением «дорого»; предложили ли альтернативу, если занято; попросили ли предоплату и назначили следующий шаг; не потеряли ли гостя без ответа или без дожима;
 - ясность: короткие понятные сообщения, нет ли путаницы с датами и суммами.
@@ -124,9 +125,13 @@ def collect(d0: str, d1: str, max_chats: int = MAX_CHATS, chat_chars: int = CHAT
         label = f"Чат {n}"
         ch = chats.get(cid) or {}
         chat_map[label] = cid
-        lines, last_in = [], None
+        lines, last_in, before = [], None, None
         for m in ms:
             t = _ts(m["at"])
+            if before and t and t - before >= timedelta(hours=24):  # a new inquiry: an old «спасибо» does not wait for an answer
+                lines.append(f"— тишина {(t - before).days} дн. —")
+                last_in = None
+            before = t or before
             body = _clean(m.get("text") or "") or KIND_RU.get(m.get("kind") or "", "")
             if not body:
                 continue
@@ -229,7 +234,7 @@ def _notify(row: dict) -> None:
     recs = (rep.get("recommendations") or [])[:3]
     link = f"{config.WEBAPP_URL.rstrip('/')}/crm/#analytics/review" if config.WEBAPP_URL else ""
     text = (f"🧠 Разбор переписок за {date.fromisoformat(row['period_from']):%d.%m}–{date.fromisoformat(row['period_to']):%d.%m}\n"
-            f"Вежливость {s.get('politeness', '—')}/10 · скорость {s.get('speed', '—')}/10 · продажи {s.get('sales', '—')}/10\n\n"
+            f"Вежливость {s.get('politeness', '—')}/10 · чистота речи {s.get('clean', '—')}/10 · скорость {s.get('speed', '—')}/10 · продажи {s.get('sales', '—')}/10\n\n"
             f"{rep.get('summary') or ''}\n\n" + "\n".join(f"• {r}" for r in recs) + (f"\n\nПодробно: {link}" if link else ""))
     try:
         admins = [u["id"] for u in crm.list_users() if u.get("role") == "admin"]
@@ -301,12 +306,12 @@ def due() -> bool:
 EXPORT_TASK = SYSTEM.split("Правила разбора:")[0].strip() + """
 
 Что написать (обычным текстом, по-русски, просто и по делу — разбор пойдёт команде):
-1. Оценки от 1 до 10: вежливость, скорость, продажи, ясность — каждая с одной фразой почему.
+1. Оценки от 1 до 10: вежливость, чистота речи (грамотность, без ошибок и сленга), скорость, продажи, ясность — каждая с одной фразой почему.
 2. Главное за период — 3–5 предложений.
 3. Что получается — 2–5 пунктов.
 4. Ошибки с примерами — до 8 самых важных: «Чат N», цитата (коротко), как сказать лучше готовой фразой на языке гостя, почему это важно.
 5. Гости, которых ещё можно вернуть — до 8: «Чат N», что случилось, что написать сейчас.
-6. По каждому менеджеру (по имени в квадратных скобках): вежливость и продажи 1–10, что получается, один главный совет. [Команда] — сообщения без имени (с телефона). [ИИ-ассистент] и [Автоответ] не оценивай.
+6. По каждому менеджеру (по имени в квадратных скобках): вежливость, чистота речи и продажи 1–10, что получается, один главный совет. [Команда] — сообщения без имени (с телефона). [ИИ-ассистент] и [Автоответ] не оценивай.
 7. Правила на следующую неделю — 3–6 пунктов, от самого важного.
 8. Готовые фразы — 4–8 для частых ситуаций (приветствие, цена, «дорого», предоплата, занято, гость замолчал) на языках гостей.
 

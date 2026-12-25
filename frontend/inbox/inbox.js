@@ -1021,7 +1021,7 @@
     const first = (chans.find((c) => c.ready) || chans[0] || {}).code;
     $("modal-card").innerHTML = `<h3>Новый чат</h3>
       <p>Написать гостю первым. Номер — с кодом страны. Выберите канал: гость может быть в WhatsApp, но не в Telegram, и наоборот — кнопка «Проверить» покажет, есть ли он там.</p>
-      <div class="ib-chans">${chans.map((c) => `<label class="ib-chan-opt ${c.ready ? "" : "off"}"><input type="radio" name="nc-ch" value="${c.code}" ${c.code === first ? "checked" : ""} ${c.ready ? "" : "disabled"} /><span class="ch-dot ch-${c.code === "wz" || c.code.startsWith("wa:") ? "wa" : c.code}"></span>${esc(c.name)}${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</label>`).join("")}</div>
+      <div class="ib-chans">${chans.map((c) => `<label class="ib-chan-opt ${c.ready ? "" : "off"}"><input type="radio" name="nc-ch" value="${c.code}" ${c.code === first ? "checked" : ""} ${c.ready ? "" : "disabled"} /><span class="ch-dot ch-${c.code === "wz" ? "wa" : c.code.split(":")[0]}"></span>${esc(c.name)}${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</label>`).join("")}</div>
       <div class="ib-check"><input class="ib-field" id="nc-phone" type="tel" placeholder="+998 90 123 45 67" style="margin:0" /><button class="ib-btn" id="nc-check">Проверить</button></div>
       <div id="nc-res" class="ib-muted" style="font-size:13px;margin:4px 0 8px"></div>
       <input class="ib-field" id="nc-name" placeholder="Имя (необязательно)" maxlength="80" />

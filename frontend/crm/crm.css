@@ -1073,7 +1073,7 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .rv-ph { display:block; width:100%; text-align:left; border:1px solid var(--sep); border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.4; background:var(--card); color:var(--label); }
 .rv-ph + .rv-ph { margin-top:8px; } .rv-ph small { display:block; color:var(--label-3); font-size:11.5px; margin-bottom:2px; } .rv-ph:hover { border-color:var(--acc); }
 
-.rv-dl { margin-bottom:16px; display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.rv-dl { display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
 .rv-dl-t { flex:1 1 280px; min-width:0; display:flex; flex-direction:column; gap:4px; }
 .rv-dl-a { display:flex; gap:8px; align-items:center; }
 .rv-dl-a .field { width:auto; }
@@ -1136,3 +1136,18 @@ a.cl-row:hover { background:var(--bg); margin:0 -8px; padding:8px; border-radius
 .hr-b { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin-top:12px; }
 .hr-err { color:var(--red); font-size:13px; margin-bottom:8px; }
 .hr-b .btn { justify-content:center; text-align:center; }
+
+/* v151 «Качество общения»: how long guests wait */
+.hr-sc.c3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.hr-sc.c3 b { font-size:16px; line-height:24px; white-space:nowrap; }
+.sp-t { font-size:17px; margin:20px 0 10px; }
+.sp-k { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:12px; }
+.sp-k .sk .cmp { align-items:center; min-height:22px; } .sp-k .sk .cmp em { font-style:normal; color:var(--label-3); }
+.sp-d { display:grid; grid-template-columns:1fr auto; gap:5px 10px; margin:10px 0 0; padding-top:10px; border-top:1px solid var(--sep); font-size:13px; }
+.sp-d dt { color:var(--label-2); } .sp-d dd { margin:0; text-align:right; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.sp-r { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)); gap:8px; align-items:center; padding:10px 0; border-top:1px solid var(--sep); font-size:14px; }
+.sp-r > span + span { text-align:right; font-variant-numeric:tabular-nums; } .sp-r b, .sp-r small { display:block; } .sp-r b { white-space:nowrap; }
+.sp-r small { font-size:11.5px; color:var(--label-3); min-height:15px; } .sp-h { border-top:0; padding:0 0 8px; font-size:12px; color:var(--label-2); }
+.sp-n { font-weight:600; overflow-wrap:anywhere; }
+@media (max-width:760px) { .sp-k { grid-template-columns:1fr; gap:10px; } .sp-r { font-size:13px; gap:6px; } .sp-h { font-size:11px; } }
+#rv-run { justify-content:center; text-align:center; } .rv > .pl-note { margin-bottom:10px; }
