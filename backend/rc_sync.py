@@ -7,6 +7,7 @@ import json
 import logging
 import random
 import re
+import time
 from datetime import date, datetime, timedelta
 
 import requests
@@ -147,7 +148,7 @@ def statuses_to_request() -> list[str] | None:
     if not raw:
         return None
     try:
-        extra = [s for s in json.loads(raw) if isinstance(s, str)]
+        extra = [s for s in json.loads(raw) if isinstance(s, str) and not database.is_cancelled_status(s)]
     except ValueError:
         extra = []
     return list(dict.fromkeys(KNOWN_STATUSES + extra))
@@ -190,7 +191,7 @@ def probe_statuses(days_back: int = 45) -> dict:
             r = _get_events({**base, "statuses[]": [st]}, timeout=25)
             n, seen = _count_events(r.json() if r.status_code == 200 else {})
             row = {"status": st, "http": r.status_code, "events": n, "seen": seen}
-            if r.status_code == 200 and n and st not in ("cancelled", "canceled", "declined", "rejected", "no_show"):
+            if r.status_code == 200 and n and not database.is_cancelled_status(st):
                 # the answer must really be about this status (RC may ignore an unknown value and return everything)
                 if seen.get(st, 0) > 0 or (len(seen) == 1 and st in KNOWN_STATUSES):
                     report["discovered"].append(st)
@@ -201,7 +202,7 @@ def probe_statuses(days_back: int = 45) -> dict:
             report["rows"].append({"status": st, "http": 0, "events": 0, "error": str(exc)[:120]})
     # every status value RC itself showed in any answer is worth requesting too
     for k in report["seen"]:
-        if k and k not in report["discovered"] and k not in ("cancelled", "canceled", "declined", "rejected", "no_show"):
+        if k and k not in report["discovered"] and not database.is_cancelled_status(k):
             report["discovered"].append(k)
     extra = [s for s in report["discovered"] if s not in KNOWN_STATUSES]
     crm.set_setting("rc_statuses", json.dumps(extra))
@@ -210,7 +211,9 @@ def probe_statuses(days_back: int = 45) -> dict:
     logger.info("RC status probe: seen %s, extra statuses %s", report["seen"], extra)
     return report
 # statuses that mean «no booking»; everything else (checked-in, checked-out, whatever RC adds) is a booking
-CANCELLED_STATUSES = {"cancelled", "canceled", "declined", "rejected", "deleted", "removed", "canceled_by_guest", "no_show"}
+CANCELLED_STATUSES = ["cancelled", "canceled", "declined", "rejected", "deleted", "removed", "canceled_by_guest", "no_show"]
+CANCELLED_EVERY_S = 900  # the mirror window is asked for cancellations this often
+_cancelled_at = 0.0
 _status_seen: dict = {}
 # ids the calendar itself returned as deleted / cancelled during the last fetches (archived by the sync)
 cancelled_seen: set = set()
@@ -252,7 +255,7 @@ def fetch_bookings(date_from: date, date_to: date, apartment_ids: list | None = 
             if not isinstance(event, dict):
                 continue
             st = str(event.get("status") or "").lower()
-            if event.get("is_delete") or st in CANCELLED_STATUSES:
+            if event.get("is_delete") or database.is_cancelled_status(st):
                 if isinstance(event.get("id"), int):
                     cancelled_seen.add(event["id"])
                 continue
@@ -282,6 +285,43 @@ def fetch_bookings(date_from: date, date_to: date, apartment_ids: list | None = 
                 "client_phone": client.get("phone"),
             })
     return bookings
+
+
+def fetch_cancelled(date_from: date, date_to: date) -> int:
+    """Ask RC for the cancelled bookings of the range and remember their ids (clean_up archives them).
+
+    The regular request names the statuses of live bookings, so a booking cancelled on the day of arrival or later just
+    stopped coming and stayed in the statistics for ever. Only events that say themselves «cancelled» / is_delete are
+    believed: if RC ignores the filter and returns live bookings, nothing happens."""
+    base = {"apartment_ids": ",".join(str(i) for i in config.APARTMENTS.keys()),
+            "begin_date": date_from.strftime("%d.%m.%Y"), "end_date": date_to.strftime("%d.%m.%Y")}
+    found = set()
+    for wanted in (CANCELLED_STATUSES, ["cancelled"], ["canceled"]):  # an unknown name may make RC refuse the whole list
+        resp = _get_events({**base, "statuses[]": wanted})
+        if resp.status_code in (400, 422):
+            continue
+        resp.raise_for_status()
+        data = resp.json()
+        for item in (data.get("items") or []) if isinstance(data, dict) else []:
+            for ev in (item.get("events") or []) if isinstance(item, dict) else []:
+                if isinstance(ev, dict) and isinstance(ev.get("id"), int) and (ev.get("is_delete") or database.is_cancelled_status(ev.get("status"))):
+                    found.add(ev["id"])
+        if wanted is CANCELLED_STATUSES or found:
+            break
+    cancelled_seen.update(found)
+    return len(found)
+
+
+def _cancelled_window(d0: date, d1: date) -> None:
+    global _cancelled_at
+    if time.time() - _cancelled_at < CANCELLED_EVERY_S:
+        return
+    try:
+        n = fetch_cancelled(d0, d1)
+        _cancelled_at = time.time()
+        logger.info("sync: RC reports %d cancelled bookings in the window", n)
+    except Exception as exc:  # noqa: BLE001 — the live bookings are already saved
+        logger.warning("cancelled bookings request failed: %s", exc)
 
 
 def sync_to_db() -> int:
@@ -316,6 +356,9 @@ def sync_to_db() -> int:
                 logger.info("sync: %d started stays restored from the cancelled archive", restored)
         except Exception as exc:  # noqa: BLE001
             logger.warning("restore of archived stays failed: %s", exc)
+        if not config.DEMO_MODE:
+            _cancelled_window(d0, d1)
+            database.drop_vanished(bookings, d0.isoformat(), d1.isoformat())
         clean_up()
         try:
             from . import inbox
@@ -337,7 +380,7 @@ def sync_to_db() -> int:
 def clean_up() -> None:
     """Cancelled-in-RC bookings and stale copies out of the mirror (see database.drop_shadowed)."""
     try:
-        ids = list(cancelled_seen)
+        ids = list(cancelled_seen) + database.cancelled_ids_stored()
         cancelled_seen.clear()
         n = database.drop_ids(ids)
         if n:
@@ -366,7 +409,8 @@ def _sync_history(today: date) -> None:
         except Exception as exc:  # noqa: BLE001
             logger.warning("RC status probe failed: %s", exc)
     key = "rc_history_synced"
-    if (crm.get_setting(key) or "")[:10] == today.isoformat():
+    # the first history run with cancellations (v154) does not wait for tomorrow
+    if (crm.get_setting(key) or "")[:10] == today.isoformat() and crm.get_setting("rc_cancelled_history", ""):
         return
     end = today - timedelta(days=config.SYNC_DAYS_BACK + 1)
     start = today - timedelta(days=HISTORY_DAYS)
@@ -378,7 +422,12 @@ def _sync_history(today: date) -> None:
             rows = fetch_bookings(cur, nxt)
             if rows:
                 database.upsert_bookings(rows)
-                clean_up()
+                database.drop_vanished(rows, cur.isoformat(), nxt.isoformat())
+            try:
+                fetch_cancelled(cur, nxt)
+            except Exception as exc:  # noqa: BLE001 — the stays themselves are in; tomorrow again
+                logger.warning("cancelled bookings %s..%s: %s", cur, nxt, exc)
+            clean_up()
             total += len(rows)
         except Exception as exc:  # noqa: BLE001
             ok = False
@@ -386,6 +435,7 @@ def _sync_history(today: date) -> None:
         cur = nxt + timedelta(days=1)
     if ok:
         crm.set_setting(key, today.isoformat())
+        crm.set_setting("rc_cancelled_history", today.isoformat())
         logger.info("history sync: %d past bookings", total)
         try:
             n = crm.import_clients()  # the past guests just fetched → client cards

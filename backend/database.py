@@ -6,6 +6,7 @@ than enough for a single-property operations dashboard.
 """
 import json
 import logging
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -417,6 +418,82 @@ def replace_all_bookings(bookings: list[dict]) -> int:
 
 
 MISSES_TO_CANCEL = 2
+VANISHED_H = 20          # a started stay must stay absent this long before it counts as cancelled
+NEIGHBOUR_DAYS = 15      # …while the calendar does return the stays around it:
+NEIGHBOURS_MIN = 5       # at least this many
+NEIGHBOURS_SHARE = 0.7   # and at least this share of them
+_CANCEL_RE = re.compile(r"cancel|declin|reject|delet|remov|annul|refus|no[_ -]?show")
+
+
+def is_cancelled_status(status) -> bool:
+    """Any wording RealtyCalendar may use for «this booking is off»."""
+    return bool(_CANCEL_RE.search(str(status or "").lower()))
+
+
+def _vanished(conn, ids: set, d0: str, d1: str, now: datetime) -> list[dict]:
+    """Started and finished stays the calendar has stopped returning although it returns the stays around them:
+    cancelled on the day of arrival or later. When the neighbours are absent too, the calendar simply does not give
+    such stays (a status filter, a truncated answer) and nothing is concluded. bookings_missing keeps the count."""
+    today = now.date().isoformat()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM bookings WHERE begin_date >= ? AND begin_date <= ? AND COALESCE(is_delete, 0) = 0",
+                                          (d0, min(d1, today))).fetchall()]
+    day = {r["id"]: date.fromisoformat(str(r["begin_date"])[:10]).toordinal() for r in rows}
+    over = {r["id"]: str(r["end_date"])[:10] <= today for r in rows}
+    out = []
+    for r in rows:
+        i = r["id"]
+        if i in ids:
+            continue
+        near = [x["id"] for x in rows if x["id"] != i and over[x["id"]] == over[i] and abs(day[x["id"]] - day[i]) <= NEIGHBOUR_DAYS]
+        seen = sum(1 for x in near if x in ids)
+        if seen < NEIGHBOURS_MIN or seen < NEIGHBOURS_SHARE * len(near):
+            conn.execute("DELETE FROM bookings_missing WHERE id = ?", (i,))
+            continue
+        m = conn.execute("SELECT since, misses FROM bookings_missing WHERE id = ?", (i,)).fetchone()
+        if m and m["misses"] + 1 >= MISSES_TO_CANCEL and now - _ts(m["since"]) >= timedelta(hours=VANISHED_H):
+            out.append(r)
+        else:
+            conn.execute("INSERT INTO bookings_missing (id, since, misses) VALUES (?, ?, 1) ON CONFLICT(id) DO UPDATE SET misses = misses + 1",
+                         (i, now.isoformat(timespec="seconds")))
+    return out
+
+
+def drop_vanished(bookings: list[dict], d0: str, d1: str, now: datetime | None = None) -> int:
+    """Archive the stays found by _vanished; `bookings` is one full answer of the calendar for [d0, d1]."""
+    now = now or datetime.now()
+    ids = {b.get("id") for b in bookings}
+    with get_conn() as conn:
+        conn.executemany("DELETE FROM bookings_missing WHERE id = ?", [(i,) for i in ids if i is not None])
+        gone = _vanished(conn, ids, d0, d1, now)
+        for r in gone:
+            _archive(conn, r, "cancelled: absent from the calendar", now.isoformat(timespec="seconds"))
+    if gone:
+        logger.info("bookings: %d started stays are no longer in the calendar — archived as cancelled", len(gone))
+    return len(gone)
+
+
+def cancelled_ids_stored() -> list[int]:
+    """Rows kept here with a cancelled status (written before the wording was known)."""
+    with get_conn() as conn:
+        return [r["id"] for r in conn.execute("SELECT id, status FROM bookings").fetchall() if is_cancelled_status(r["status"])]
+
+
+def cancelled_count(d0: str, d1: str, apartments: list[str] | None = None) -> int:
+    """Cancelled bookings with check-in in [d0, d1): only for the note «не считаются». Old copies of moved bookings are not cancellations."""
+    n, seen = 0, set()
+    with get_conn() as conn:
+        for r in conn.execute("SELECT data FROM bookings_cancelled").fetchall():
+            try:
+                b = json.loads(r["data"])
+            except (TypeError, ValueError):
+                continue
+            key = (b.get("apartment_name"), str(b.get("begin_date"))[:10], str(b.get("end_date"))[:10], b.get("client_name"))
+            if not d0 <= key[1] < d1 or "old copy" in (b.get("_reason") or "") or key in seen or (apartments is not None and key[0] not in apartments):
+                continue
+            seen.add(key)
+            n += 1
+    return n
+
 
 
 def replace_window_bookings(bookings: list[dict], d0: str, d1: str) -> dict:
@@ -446,7 +523,8 @@ def replace_window_bookings(bookings: list[dict], d0: str, d1: str) -> dict:
                 continue
             if r["begin_date"] <= today:
                 # a stay that has started or ended is never «cancelled» because the calendar stopped returning it
-                # (a status the API filters out, a truncated answer): it stays as history
+                # (a status the API filters out, a truncated answer): it stays as history, unless the calendar says
+                # «cancelled» (rc_sync.fetch_cancelled) or returns everything around it (drop_vanished)
                 continue
             m = conn.execute("SELECT misses FROM bookings_missing WHERE id = ?", (r["id"],)).fetchone()
             misses = (m["misses"] if m else 0) + 1

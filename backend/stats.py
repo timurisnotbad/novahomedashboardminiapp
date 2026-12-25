@@ -26,7 +26,6 @@ from datetime import date, datetime, timedelta
 
 from . import config, database
 
-CANCELLED = ("cancelled", "canceled", "declined", "rejected", "deleted", "removed", "canceled_by_guest", "no_show")
 KINDS = ("week", "month", "quarter", "year", "custom")
 MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 MONTHS_SHORT = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
@@ -134,7 +133,7 @@ class Data:
             rows = [dict(r) for r in conn.execute(
                 "SELECT id, apartment_name, begin_date, end_date, days_count, amount, source_id, client_name, client_phone, "
                 "created_at, first_seen, status, synced_at FROM bookings WHERE COALESCE(is_delete, 0) = 0").fetchall()]
-            rows = [r for r in rows if str(r.get("status") or "").lower() not in CANCELLED]
+            rows = [r for r in rows if not database.is_cancelled_status(r.get("status"))]
         stale = database.stale_copies([dict(r) for r in rows])  # old copies of moved bookings (normally archived by the sync already)
         self.copies = len(stale)
         rows = [r for r in rows if r["id"] not in stale]
@@ -142,8 +141,6 @@ class Data:
         tracked_from = _d(first_seen_min) + timedelta(days=3) if first_seen_min else None
         self.bookings: list[dict] = []
         for r in rows:
-            if str(r.get("status") or "").lower() in CANCELLED:
-                continue
             b0, b1 = _d(r["begin_date"]), _d(r["end_date"])
             apt = (r.get("apartment_name") or "").strip()
             if not b0 or not b1 or not apt:
@@ -409,6 +406,7 @@ def report(kind: str = "month", anchor: str = "", start: str = "", end: str = ""
         "prev": {"label": plab(kind, p0, p1), "from": p0.isoformat(), "to": (p1 - timedelta(days=1)).isoformat()},
         "yoy": {"label": plab(kind, y0, y1), "from": y0.isoformat(), "to": (y1 - timedelta(days=1)).isoformat()},
         "filter": flt, "apartments": data.apartments, "data_from": first.isoformat() if first else None,
+        "cancelled": database.cancelled_count(d0.isoformat(), full1.isoformat(), data.apts(flt)),
         "partial": partial, "future": d0 > data.today, "today": data.today.isoformat(),
         "current": cur, "previous": prev, "year_ago": yoy, "compare": compare(cur, prev, yoy),
         "series": series(data, kind, d0, flt), "last_sync": database.last_sync(), "expected": expected(data, flt),
