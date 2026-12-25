@@ -24,9 +24,10 @@ def _pct(part: int, total: int) -> int:
 
 
 def _questions(d0: date, d1: date) -> list[dict]:
-    """Every guest question of the days d0..d1: {chat_id, at, kind, minutes, by, waiting, night}.
+    """Every guest question of the days d0..d1: {chat_id, at, kind, minutes, by, own, waiting, night}.
     kind: «new» — the first message ever of this guest, «return» — after GAP_H hours of silence in the chat (a cold
-    lead), «chat» — inside a conversation. minutes = None: no answer within a day (waiting: the day is not over yet)."""
+    lead), «chat» — inside a conversation. minutes = None: no answer within a day (waiting: the day is not over yet).
+    own = the part of the wait since the person who answered began the shift (SHIFT_GAP_H)."""
     now = NOW or datetime.now()
     gap = timedelta(hours=GAP_H)
     lo, hi = datetime.combine(d0, datetime.min.time()), datetime.combine(d1, datetime.max.time())
@@ -37,12 +38,26 @@ def _questions(d0: date, d1: date) -> list[dict]:
         older = {r[0] for r in conn.execute("SELECT DISTINCT chat_id FROM inbox_messages WHERE at < ?", (since,)).fetchall()}
     out: list[dict] = []
     cid, prev, q = None, None, None
+    acts: dict[str, list] = defaultdict(list)  # when each person wrote anything, in every chat
+    for r in rows:
+        if r["direction"] != "in":
+            acts[(r["author"] or "").strip() or "—"].append(_parse(r["at"]))
+    shift: dict[str, dict] = {}  # {author: {time of a message: when that shift began}}
+    for who, times in acts.items():
+        start = last = None
+        shift[who] = {}
+        for x in sorted(times):
+            if last is None or x - last >= timedelta(hours=SHIFT_GAP_H):
+                start = x
+            shift[who][x] = start
+            last = x
 
-    def close(minutes=None, by=None):
+    def close(minutes=None, by=None, at=None):
         nonlocal q
         if q and lo <= q["t"] <= hi:
             t = q.pop("t")
             out.append({**q, "at": t.isoformat(timespec="minutes"), "minutes": minutes, "by": by,
+                        "own": None if at is None else round(max(0.0, (at - max(t, shift[by][at])).total_seconds()) / 60, 1),
                         "waiting": minutes is None and now - t < gap, "night": not (9 <= t.hour < 22)})
         q = None
     for r in rows:
@@ -58,7 +73,7 @@ def _questions(d0: date, d1: date) -> list[dict]:
         elif q and (r["author"] or "").strip() not in AUTO_ONLY:
             wait = t - q["t"]
             if wait < gap:
-                close(round(max(0.0, wait.total_seconds()) / 60, 1), (r["author"] or "").strip() or "—")
+                close(round(max(0.0, wait.total_seconds()) / 60, 1), (r["author"] or "").strip() or "—", t)
             else:
                 close()
         prev = t
@@ -93,7 +108,139 @@ def reply_stats(days: int = 7) -> dict:
     people.sort(key=lambda p: (p["system"], -p["all"]["n"]))
     prev = split(_questions(d0 - timedelta(days=days), d0 - timedelta(days=1)))
     return {"from": d0.isoformat(), "to": d1.isoformat(), "days": days, "gap_hours": GAP_H, **split(qs),
-            "prev": {k: v["avg"] for k, v in prev.items()}, "people": people}
+            "prev": {k: v["avg"] for k, v in prev.items()}, "people": people, "trend": _trend(qs, d0, d1)}
+
+
+# ---- «Игра недели» (v155). One mark 0-100 for the team and for everybody: half speed (share of daytime questions
+# answered within FAST minutes), half the marks of the chat review; without a review the speed alone. The week runs from
+# Monday, then everybody starts again and the best one is the winner of the week. Night questions do not count.
+FAST = 15
+MIN_ANSWERS = 5  # fewer daytime questions in the week: no mark yet
+SHIFT_GAP_H = 3  # silent in every chat for this long = away; the next message starts a new shift
+REVIEW_AGE_D = 28  # an older review says nothing about this week
+STREAK = 80  # percent of fast answers that keeps the row of days
+LEVELS = [(85, "Платина"), (70, "Золото"), (50, "Серебро"), (0, "Бронза")]
+QUALITY = ("politeness", "clean", "sales", "clarity")
+
+
+def level(points: int | None) -> dict | None:
+    if points is None:
+        return None
+    i = next(i for i, (lim, _) in enumerate(LEVELS) if points >= lim)
+    return {"name": LEVELS[i][1], "next": LEVELS[i - 1][1] if i else None, "left": LEVELS[i - 1][0] - points if i else 0}
+
+
+def _counted(items: list[dict], person: bool = False) -> list[dict]:
+    """The daytime questions the speed is counted from. For a person without those that had been waiting before the shift
+    and were answered in FAST minutes after its start: this wait is the team's, not of the one who came and answered."""
+    v = [x for x in items if not x["night"] and not x["waiting"]]
+    return [x for x in v if x["minutes"] is None or x["minutes"] <= FAST or x["own"] > FAST] if person else v
+
+
+def _fast(items: list[dict], person: bool = False, least: int = 1) -> int | None:
+    """Share of the questions answered within FAST minutes; nobody answered counts as not fast."""
+    v = _counted(items, person)
+    return _pct(sum(1 for x in v if x["minutes"] is not None and x["minutes"] <= FAST), len(v)) if len(v) >= least else None
+
+
+def _points(speed: int | None, marks: dict | None) -> tuple[int | None, int | None]:
+    v = [(marks or {}).get(k) for k in QUALITY]
+    v = [x for x in v if x is not None]
+    quality = round(sum(v) * 10 / len(v)) if v else None
+    if speed is None:
+        return None, quality
+    return (speed if quality is None else round((speed + quality) / 2)), quality
+
+
+def _trend(qs: list[dict], d0: date, d1: date) -> list[dict]:
+    """Share of fast answers per day, or per week when the period is longer than a month."""
+    step = 1 if (d1 - d0).days <= 31 else 7
+    out, a = [], d0 if step == 1 else d1 - timedelta(days=7 * (((d1 - d0).days + 1) // 7) - 1)
+    while a <= d1:
+        b = min(d1, a + timedelta(days=step - 1))
+        items = [x for x in qs if a.isoformat() <= x["at"][:10] <= b.isoformat()]
+        out.append({"from": a.isoformat(), "to": b.isoformat(), "fast": _fast(items), "n": len(items)})
+        a = b + timedelta(days=1)
+    return out
+
+
+def _by_person(qs: list[dict]) -> dict[str, list]:
+    by: dict[str, list] = defaultdict(list)
+    for x in qs:
+        if x["by"] and x["by"] not in SYSTEM_AUTHORS and x["by"] not in (PHONE_AUTHOR, "—"):
+            by[x["by"]].append(x)
+    return by
+
+
+def _streaks(d1: date) -> dict[str, int]:
+    """Working days in a row (back from the last one) with STREAK % of the answers within FAST minutes."""
+    out = {}
+    for who, items in _by_person(_questions(d1 - timedelta(days=30), d1)).items():
+        days: dict[str, list] = defaultdict(list)
+        for x in _counted(items, True):
+            days[x["at"][:10]].append(x)
+        n = 0
+        for d in sorted(days, reverse=True):
+            if (_fast(days[d], True) or 0) < STREAK:
+                break
+            n += 1
+        out[who] = n
+    return out
+
+
+def _review_for(end: date, reviews: list[dict]) -> dict:
+    """The review that belongs to the week ending on `end`: made up to the Monday after it, not older than REVIEW_AGE_D."""
+    lo, hi = (end - timedelta(days=REVIEW_AGE_D)).isoformat(), (end + timedelta(days=1)).isoformat()
+    r = next((r for r in reviews if lo <= str(r.get("period_to") or "")[:10] <= hi), None)  # newest first
+    return (r or {}).get("report") or {}
+
+
+def _week(d0: date, d1: date, reviews: list[dict]) -> tuple[list[dict], dict]:
+    qs, rep = _questions(d0, d1), _review_for(d0 + timedelta(days=6), reviews)
+    marks = {m.get("name"): {k: m.get(k) for k in QUALITY} for m in rep.get("managers") or []}
+    rows = []
+    for who, items in _by_person(qs).items():
+        speed = _fast(items, True, MIN_ANSWERS)
+        points, quality = _points(speed, marks.get(who))
+        rows.append({"name": who, "points": points, "speed": speed, "quality": quality, "marks": marks.get(who), "level": level(points), "answers": len(items),
+                     "night": sum(1 for x in items if x["night"]),
+                     "spared": len(_counted(items)) - len(_counted(items, True))})
+    rows.sort(key=lambda r: (r["points"] is None, -(r["points"] or 0), -r["answers"]))
+    speed = _fast(qs, least=MIN_ANSWERS)
+    points, quality = _points(speed, rep.get("scores"))
+    return rows, {"points": points, "speed": speed, "quality": quality, "level": level(points)}
+
+
+def game(today: date | None = None) -> dict:
+    """This week from Monday: the team's mark, one goal (the level above last week's), the rating, last week's winner."""
+    from . import chat_review
+    d1 = today or (NOW or datetime.now()).date()
+    d0 = d1 - timedelta(days=d1.weekday())
+    reviews = chat_review.history(12)
+    rows, team = _week(d0, d1, reviews)
+    was, before = _week(d0 - timedelta(days=7), d0 - timedelta(days=1), reviews)
+    streaks = _streaks(d1)
+    for i, r in enumerate(rows):
+        r.update(place=i + 1 if r["points"] is not None else None, streak=streaks.get(r["name"], 0), badges=[])
+
+    def award(key: str, value) -> None:  # one winner or nobody
+        v = sorted(((value(r) or 0, i) for i, r in enumerate(rows)), reverse=True)
+        if v and v[0][0] > 0 and (len(v) == 1 or v[0][0] > v[1][0]):
+            rows[v[0][1]]["badges"].append(key)
+    if len(rows) > 1:
+        award("fast", lambda r: r["speed"])
+        award("most", lambda r: r["answers"])
+        award("night", lambda r: r["night"] if r["night"] >= 3 else 0)
+        award("polite", lambda r: (r["marks"] or {}).get("politeness"))
+        award("sales", lambda r: (r["marks"] or {}).get("sales"))
+    ranked = [r for r in was if r["points"] is not None]
+    best = [r["name"] for r in ranked if r["points"] == ranked[0]["points"]] if len(ranked) > 1 else []
+    p = before["points"]
+    target, name = (70, "Золото") if p is None else next(((lim, n) for lim, n in reversed(LEVELS) if lim > p), LEVELS[0])
+    return {"from": d0.isoformat(), "to": (d0 + timedelta(days=6)).isoformat(), "today": d1.isoformat(), "league": rows, "team": team,
+            "goal": {"target": target, "name": name, "keep": p is not None and p >= LEVELS[0][0], "value": team["points"],
+                     "done": team["points"] is not None and team["points"] >= target},
+            "last": {"points": p, "winners": best if len(best) < 3 else [], "best": ranked[0]["points"] if best else None}}
 
 
 def manager_stats(days: int = 30, start: str | None = None, end: str | None = None) -> dict:

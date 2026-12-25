@@ -1669,7 +1669,7 @@ def review_user(user: dict = Depends(current_user)) -> dict:  # noqa: B008
 def analytics_replies(days: int = 7, user: dict = Depends(review_user)):  # noqa: B008
     """«Качество общения»: how long guests wait — on average, a new guest, a cold lead."""
     from .. import analytics
-    return analytics.reply_stats(max(1, min(days, 366)))
+    return {**analytics.reply_stats(max(1, min(days, 366))), "game": analytics.game()}
 
 
 @router.get("/stats")

@@ -2083,18 +2083,83 @@
   ROUTES.staff = () => { location.replace("#analytics/staff"); };  // the menu item «Уборки и приходы»
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
-    const open = admin || S.features.review_public !== false;  // «Качество общения» is open to the whole team
+    const open = admin || S.features.review_public !== false;  // «Общение» is open to the whole team
+    if (tab === "managers") tab = "review";  // one page since v153
     tab = admin ? (tab || "stats") : tab === "review" && open ? "review" : "debts";
-    const tabs = `<div class="tabs2">${admin ? `<a href="#analytics" class="${tab === "stats" ? "is-on" : ""}">Брони и доход</a><a href="#analytics/managers" class="${tab === "managers" ? "is-on" : ""}">Менеджеры</a><a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Качество общения</a><a href="#analytics/staff" class="${tab === "staff" ? "is-on" : ""}">Уборки и приходы</a>` : open ? `<a href="#analytics/review" class="${tab === "review" ? "is-on" : ""}">Качество общения</a>` : ""}<a href="#analytics/debts" class="${tab === "debts" ? "is-on" : ""}">Долги</a></div>`;
-    if (tab === "managers") return managersTab(tabs);
-    if (tab === "review") return reviewTab(tabs);
-    if (tab === "staff") return staffTab(tabs);
-    if (tab === "debts") return debtsTab(tabs);
-    return statsTab(tabs);
+    const T = [admin && ["stats", "", "Доход"], open && ["review", "/review", "Общение"], admin && ["staff", "/staff", "Уборки"], ["debts", "/debts", "Долги"]].filter(Boolean);
+    const tabs = `<div class="tabs2">${T.map(([k, h, n]) => `<a href="#analytics${h}" class="${tab === k ? "is-on" : ""}">${n}</a>`).join("")}</div>`;
+    return { stats: statsTab, review: talkTab, staff: staffTab, debts: debtsTab }[tab](tabs);
   };
 
+  // ---- v153: statistics as pictures. One number and one caption per tile, everything else behind a tap (`info`).
+  const GIC = {
+    clock: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", hello: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.5 3.5-6 8-6M18 14v6M15 17h6", back: "M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4",
+    miss: "M5 5l14 14M9 4.6A8.5 8.5 0 0 1 19.4 15M16 18.4A9 9 0 0 1 8 19l-4 1 1-4A8.5 8.5 0 0 1 6 7.6", bolt: "M13 3L5 13h6l-1 8 8-10h-6z", heart: "M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z",
+    spark: "M12 3l2 6.5L20.5 12 14 14.500 12 21l-2-6.500L3.500 12 10 9.500z", bag: "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0", eye: "M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z",
+    moon: "M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z", chat: "M4 5h16v11H9l-5 4z", fire: "M12 21a6 6 0 0 0 6-6c0-4-3-5-3.500-9C11 7 10 10 10 12c-1 0-1.500-1-1.500-2C7 11.500 6 13 6 15a6 6 0 0 0 6 6z", bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900V15h7v-1.100A6 6 0 0 0 12 3z",
+    quote: "M5 6h14M5 11h14M5 16h8", gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", money: "M12 3v18M16.500 7H10a2.800 2.800 0 0 0 0 5.600h4a2.800 2.800 0 0 1 0 5.400H7", bed: "M3 18V6M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-8v5", tag: "M4 4h8l8 8-8 8-8-8zM8.500 8.500h.01", key: "M4 11l8-6 8 6v9H4zM10 20v-5h4v5",
+    broom: "M14 3l-4 9M7 12h7l2 9H5z", ok: "M5 12.500l4.500 4.500L19 7.500", late: "M12 8v5M12 16.500v.01M12 3l9.500 17h-19z", no: "M6 6l12 12M18 6L6 18", cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", down: "M12 4v11M7 11l5 5 5-5M5 20h14", flag: "M6 21V4M6 5h11l-2.5 4 2.5 4H6", cup: "M8 4h8v6a4 4 0 0 1-8 0zM8 6H4.5c0 3 1.500 4.500 3.700 4.500M16 6h3.500c0 3-1.500 4.500-3.700 4.500M12 14v4M8.500 20h7", go: "M8 16l8-8M9.500 8H16v6.500", q: "M9 9.500a3 3 0 1 1 4.500 2.600c-1 .6-1.500 1.200-1.500 2.200M12 17.500v.01",
+  };
+  const gi = (k) => `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="${GIC[k]}"/></svg>`;
+  const RING = [["speed", "Скорость", "#5B47E0"], ["politeness", "Вежливость", "#0FA37F"], ["sales", "Продажи", "#F08A24"]];
+  const clamp = (v) => Math.max(0, Math.min(100, v || 0));
+  // Apple-like activity rings: [{v: 0..100 | null, c}] from the outside in
+  function rings(list, size, label) {
+    const w = size * 0.105, gap = w * 0.28;
+    return `<svg class="gx-rings" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label || "")}">${list.map((x, i) => {
+      const r = size / 2 - w / 2 - i * (w + gap), L = 2 * Math.PI * r;
+      return `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${x.c}" stroke-opacity=".14" stroke-width="${w}"/>${x.v ? `<circle class="v" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${x.c}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${(L * clamp(x.v) / 100).toFixed(1)} ${L.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>` : ""}`;
+    }).join("")}</svg>`;
+  }
+  // half-circle of segments, 0..100
+  function gauge(v, big, small) {
+    const N = 23, on = v == null ? 0 : Math.round(clamp(v) / 100 * N);
+    let s = "";
+    for (let i = 0; i < N; i++) { const a = Math.PI * (1 - i / (N - 1)), c = Math.cos(a), n = Math.sin(a); s += `<line x1="${(120 + 82 * c).toFixed(1)}" y1="${(116 - 82 * n).toFixed(1)}" x2="${(120 + 108 * c).toFixed(1)}" y2="${(116 - 108 * n).toFixed(1)}" class="${i < on ? "on" : ""}"/>`; }
+    return `<div class="gx-gauge"><svg viewBox="0 0 240 124" aria-hidden="true">${s}</svg><div><b>${big}</b><small>${small}</small></div></div>`;
+  }
+  const seg10 = (v) => `<span class="gx-seg" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<i class="${v != null && i < v ? "on" : ""}"></i>`).join("")}</span>`;
+  const gchip = (v, unit, good) => v == null ? "" : `<span class="gx-chip ${v === 0 ? "" : (good === "down" ? v < 0 : v > 0) ? "up" : "dn"}">${v > 0 ? "▲ " : v < 0 ? "▼ " : "= "}${v ? comma(Math.abs(v)) + unit : ""}</span>`;
+  const gtile = (o) => `<${o.k ? "button" : "div"} class="gx-tile ${o.hero ? "hero" : ""}" ${o.k ? `data-info="${o.k}"` : ""}><span class="gx-ic ${o.c || ""}">${gi(o.ic)}</span>${o.k ? `<span class="gx-go">${gi("go")}</span>` : ""}<b class="${o.cls || ""}">${o.v}</b><small>${esc(o.t)}</small>${o.chip || ""}${o.extra || ""}</${o.k ? "button" : "div"}>`;
+  // columns with a readout above them: the last (or current) one is chosen, hover or tap picks another
+  function bars(id, list, o) {
+    o = o || {};
+    const mx = o.max || Math.max(1, ...list.flatMap((x) => [x.v, x.ghost]).filter((v) => v != null));
+    const h = (v) => v == null ? 0 : Math.max(2, 100 * v / mx);
+    return `<div class="gx-bars ${list.length > 16 ? "many" : ""}" id="${id}"><div class="gx-read"><b></b><span></span></div>
+      <div class="gx-plot">${o.goal ? `<div class="gx-goal" style="bottom:${100 * o.goal / mx}%"><em>${esc(o.goalText || "цель")}</em></div>` : ""}${list.map((x, i) => `<button class="${x.soft ? "soft" : ""}" data-bi="${i}" aria-label="${esc(x.label + ": " + x.big)}">${x.ghost != null ? `<i class="g" style="height:${h(x.ghost)}%"></i>` : ""}<i class="v" style="height:${h(x.v)}%"></i></button>`).join("")}</div>
+      <div class="gx-axis">${list.map((x) => `<span>${esc(x.label)}</span>`).join("")}</div></div>`;
+  }
+  function wireBars(id, list, cur) {
+    const el = $(id); if (!el || !list.length) return;
+    const pick = (i) => { const x = list[i]; if (!x) return; el.querySelectorAll(".is-on").forEach((b) => b.classList.remove("is-on")); el.querySelectorAll("[data-bi]")[i].classList.add("is-on"); el.querySelectorAll(".gx-axis span")[i].classList.add("is-on"); el.querySelector(".gx-read b").textContent = x.big; el.querySelector(".gx-read span").textContent = x.small || ""; };
+    const base = cur != null && cur >= 0 ? cur : list.length - 1;
+    pick(base);
+    const plot = el.querySelector(".gx-plot");
+    plot.addEventListener("mouseover", (e) => { const b = e.target.closest("[data-bi]"); if (b) pick(+b.dataset.bi); });
+    plot.addEventListener("click", (e) => { const b = e.target.closest("[data-bi]"); if (b) pick(+b.dataset.bi); });
+    plot.addEventListener("focusin", (e) => { const b = e.target.closest("[data-bi]"); if (b) pick(+b.dataset.bi); });
+    if (matchMedia("(hover: hover)").matches) plot.addEventListener("mouseleave", () => pick(base));
+  }
+  // ranked rows with a bar: [{k, name, v, text, sub}]
+  const rank = (list, o) => { const mx = Math.max(1, ...list.map((x) => x.v || 0)); return `<div class="gx-rank">${list.map((x, i) => `<button data-info="${esc(x.k)}"><em>${(o && o.from || 0) + i + 1}</em><b>${esc(x.name)}</b><span class="gx-line"><i style="width:${Math.round(100 * (x.v || 0) / mx)}%"></i></span><span class="n">${x.text}</span></button>`).join("")}</div>`; };
+  function donut(list, big, small) {
+    const T = list.reduce((a, x) => a + x.v, 0) || 1, R = 54, L = 2 * Math.PI * R; let off = 0;
+    return `<div class="gx-donut"><div><svg viewBox="0 0 140 140" aria-hidden="true">${list.map((x) => { const l = L * x.v / T, s = `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${x.c}" stroke-width="18" stroke-dasharray="${Math.max(0.5, l - (list.length > 1 ? 2.5 : 0)).toFixed(1)} ${L.toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90 70 70)"/>`; off += l; return s; }).join("")}</svg><p><b>${big}</b><small>${small}</small></p></div>
+      <ul>${list.map((x) => `<li><i style="background:${x.c}"></i><span>${esc(x.name)}</span><b>${Math.round(100 * x.v / T)}%</b><small>${x.text}</small></li>`).join("")}</ul></div>`;
+  }
+  const somS = (v) => v == null ? "—" : Math.abs(v) >= 1e6 ? `${comma(Math.round(v / 1e5) / 10)} млн` : Math.abs(v) >= 1e3 ? `${comma(Math.round(v / 100) / 10)} тыс.` : String(Math.round(v));
+  const kv = (rows) => `<dl class="gx-kv">${rows.filter(Boolean).map(([k, v, c]) => `<div><dt>${k}</dt><dd class="${c || ""}">${v}</dd></div>`).join("")}</dl>`;
+  function info(title, body, onclick) {
+    modal(`<div class="gx-sh"><h2>${esc(title)}</h2><button class="gx-x" data-close aria-label="Закрыть">${gi("no")}</button></div><div class="gx-body">${body}</div>`);
+    $("modal-card").scrollTop = 0;
+    $("modal-card").onclick = onclick || ((e) => { const a = e.target.closest("a[href^='#']"); if (a) closeModal(); });
+  }
+  const gHead = (tabs, tools) => `<div class="page-head gx-head"><h1>Аналитика</h1></div><div class="gx-nav">${tabs}${tools ? `<div class="gx-tools">${tools}</div>` : ""}</div>`;
+  const daysSeg = (cur) => `<div class="seg" id="sp-days">${[[7, "Неделя"], [30, "Месяц"], [90, "3 месяца"]].map(([n, t]) => `<button data-days="${n}" class="${cur === n ? "is-on" : ""}">${t}</button>`).join("")}</div>`;
+  const how = `<button class="gx-how" data-info="how">${gi("q")}Как считаем</button>`;
+
   const STK = [["week", "Неделя"], ["month", "Месяц"], ["quarter", "Квартал"], ["year", "Год"], ["custom", "Период"]];
-  const CMPN = { week: ["WoW", "к прошлой неделе"], month: ["MoM", "к прошлому месяцу"], quarter: ["QoQ", "к прошлому кварталу"], year: ["YoY", "к прошлому году"], custom: ["к пред.", "к предыдущему периоду той же длины"] };
   const MET = {
     revenue: { t: "Выручка", f: usd }, occupancy: { t: "Загрузка", f: pct }, adr: { t: "ADR · средняя цена ночи", f: usd2 }, revpar: { t: "RevPAR · доход на доступную ночь", f: usd2 },
     bookings: { t: "Броней (по заезду)", f: (v) => v == null ? "—" : String(v) }, alos: { t: "Средний срок проживания", f: (v) => v == null ? "—" : comma(v) + " н" },
@@ -2117,268 +2182,189 @@
     const qs = `period=${st.kind}&date=${st.date}&start=${st.kind === "custom" ? st.start : ""}&end=${st.kind === "custom" ? st.end : ""}&apt=${encodeURIComponent(st.apt)}`;
     const r = await get(`/stats?${qs}`);
     if (stale(seq)) return;
-    const c = r.current, cmp = r.compare, cn = CMPN[r.kind] || CMPN.custom;
-    const chip = (v, k, lab, title) => v == null ? `<span title="${esc(title)}">${lab} —</span>` : `<span class="${v > 0 ? "up" : v < 0 ? "dn" : ""}" title="${esc(title)}">${lab} ${v > 0 ? "▲" : v < 0 ? "▼" : ""} ${comma(Math.abs(v))}${cmp[k].points ? " п." : "%"}</span>`;
-    const card = (k) => { const m = MET[k], x = cmp[k];
-      return `<div class="sk"><small>${m.t}</small><b>${m.f(x.value)}</b><div class="cmp">${chip(x.d_prev, k, cn[0], `${cn[1]}: ${r.prev.label}`)}${chip(x.d_yoy, k, "YoY", `к тому же периоду год назад: ${r.yoy.label}`)}</div>
-        <div class="was">${esc(r.prev.label)}: ${m.f(x.prev)} · ${esc(r.yoy.label)}: ${m.f(x.yoy)}</div></div>`; };
-    const blocks = [...new Set((r.apartments || []).map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
-    const ba = r.booked_ahead;
-    const note = r.future ? "Период ещё не начался: показано то, что уже забронировано." : r.partial ? `Факт по сегодня включительно: считаются только прошедшие ночи.${ba && ba.revenue ? ` Ещё забронировано до конца периода: ${usd(ba.revenue)}.` : ""}` : "";
-    // trend: 13 weeks or months, bars = this year, dots = the same period a year earlier
-    const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, revpar: 1, bookings: 1 } ? st.metric : "revenue";
+    const c = r.current, cmp = r.compare;
+    const aptName = !st.apt ? "Все квартиры" : /^[A-ZА-Я]$/.test(st.apt) ? "Блок " + st.apt : st.apt;
+    const unit = (k) => cmp[k] && cmp[k].points ? " п." : "%";
+    const NAME = { revenue: "Выручка", occupancy: "Загрузка", adr: "Цена ночи", bookings: "Брони", revpar: "Доход на ночь", alos: "Срок", lead: "Заранее", repeat_pct: "Повторные" };
+    const WHAT = { revenue: "Сумма брони делится поровну на её ночи. Считаются ночи по сегодня.", occupancy: "Занятые ночи из всех доступных.", adr: "Средняя цена одной проданной ночи (ADR).", bookings: "Брони с заездом в этом периоде.",
+      revpar: "Выручка на каждую доступную ночь, занятую или пустую (RevPAR).", alos: "Сколько ночей в среднем живёт гость.", lead: "За сколько дней до заезда бронируют.", repeat_pct: "Доля гостей, которые у нас уже были." };
+    const tile = (k, ic, col, hero) => gtile({ k, ic, c: col, hero, t: NAME[k], v: k === "adr" ? usd(cmp[k].value) : MET[k].f(cmp[k].value), chip: gchip(cmp[k].d_prev, unit(k)) });
+    const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, bookings: 1 } ? st.metric : "revenue";
     const ser = r.series || [];
-    const W = 720, H = 230, P = 34, B = 26, n = ser.length || 1, cw = (W - P - 8) / n;
-    const vals = ser.flatMap((x) => [x[metric], (x.yoy || {})[metric]]).filter((v) => v != null);
-    const mx = Math.max(1, ...vals);
-    const y = (v) => H - B - (v / mx) * (H - B - 18);
-    const fmtShort = (v) => metric === "occupancy" ? Math.round(v) + "%" : metric === "bookings" ? String(v) : v >= 1000 ? "$" + comma((v / 1000).toFixed(v >= 10000 ? 0 : 1)) + "k" : "$" + Math.round(v);
-    let svg = "";
-    for (let i = 0; i <= 3; i++) { const v = mx * i / 3, yy = y(v); svg += `<line x1="${P}" x2="${W - 4}" y1="${yy}" y2="${yy}" stroke="#ECEEF4"/><text x="${P - 6}" y="${yy + 4}" text-anchor="end">${fmtShort(v)}</text>`; }
-    ser.forEach((x, i) => {
-      const v = x[metric], yv = (x.yoy || {})[metric], cx = P + cw * i + cw / 2, bw = Math.min(30, cw * 0.56);
-      if (v != null) svg += `<rect x="${cx - bw / 2}" y="${y(v)}" width="${bw}" height="${Math.max(1, H - B - y(v))}" rx="4" fill="${x.current ? "#5B47E0" : x.future ? "#D9D3FA" : "#A99DF0"}"><title>${esc(x.label)}: ${MET[metric].f(v)}${yv != null ? ` · год назад ${MET[metric].f(yv)}` : ""}</title></rect>`;
-      if (yv != null) svg += `<circle cx="${cx}" cy="${y(yv)}" r="3.5" fill="#fff" stroke="#E8890C" stroke-width="2"/>`;
-      svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="${x.current ? "lbl-cur" : ""}">${esc(x.label)}</text>`;
-    });
-    // a transparent column per period: hover (tap on a phone) shows its numbers
-    ser.forEach((x, i) => { svg += `<rect class="hit" data-ci="${i}" x="${P + cw * i}" y="0" width="${cw}" height="${H}" fill="transparent"/>`; });
-    const yoyPts = ser.map((x, i) => (x.yoy || {})[metric] == null ? null : `${P + cw * i + cw / 2},${y(x.yoy[metric])}`).filter(Boolean);
-    if (yoyPts.length > 1) svg = svg.replace(/(<circle)/, `<polyline fill="none" stroke="#E8890C" stroke-width="1.5" stroke-dasharray="4 3" points="${yoyPts.join(" ")}"/>$1`);
-    const d = (v) => v == null ? "" : `<span class="d ${v > 0 ? "up" : v < 0 ? "dn" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${comma(Math.abs(v))}%</span>`;
-    const dp = (v) => v == null ? "" : `<span class="d ${v > 0 ? "up" : v < 0 ? "dn" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${comma(Math.abs(v))} п.</span>`;
-    const apts = (c.by_apartment || []).slice().sort((p, q) => (q.revenue || 0) - (p.revenue || 0));
-    const maxRev = Math.max(1, ...apts.map((x) => x.revenue || 0));
-    const srcs = c.by_source || [];
-    const wdays = c.by_weekday || [];
-    const maxLos = Math.max(1, ...(c.los || []).map((x) => x.bookings));
-    const xlsx = `/api/crm/stats/export.xlsx?${qs}`;
-    $("main").innerHTML = `<div class="page-head"><h1>Аналитика</h1><a class="btn primary" href="${esc(xlsx)}" download><svg><use href="#i-down"/></svg>Скачать Excel</a></div>
-      ${tabs}
-      <div class="st-bar">
-        <div class="seg">${STK.map(([k, t]) => `<button data-kind="${k}" class="${st.kind === k ? "is-on" : ""}">${t}</button>`).join("")}</div>
-        <span style="display:inline-flex;gap:6px;align-items:center;flex:1;min-width:220px"><button class="btn" data-shift="-1" aria-label="Раньше">‹</button><span class="lbl2">${esc(r.label)}</span><button class="btn" data-shift="1" aria-label="Позже">›</button></span>
-        ${st.kind === "custom" ? `<span style="display:inline-flex;gap:6px;align-items:center"><input class="field" type="date" id="st-from" value="${st.start}" style="width:auto" />–<input class="field" type="date" id="st-to" value="${st.end}" style="width:auto" /></span>` : ""}
-        <button class="btn apt-pick" id="st-apt" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></svg><span>${esc(!st.apt ? "Все квартиры" : /^[A-ZА-Я]$/.test(st.apt) ? "Блок " + st.apt : st.apt)}</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    const lbl = (x) => st.kind === "week" ? `${parseInt(x.from.slice(8, 10), 10)}.${x.from.slice(5, 7)}` : MONTHS[parseInt(x.from.slice(5, 7), 10) - 1].slice(0, 3);
+    const list = ser.map((x) => { const y = (x.yoy || {})[metric]; return { v: x[metric], ghost: y, soft: x.future, label: lbl(x), big: MET[metric].f(x[metric]), small: `${x.label}${y != null ? ` · год назад ${MET[metric].f(y)}` : ""}` }; });
+    const cur = ser.findIndex((x) => x.current);
+    const by = st.by === "occupancy" ? "occupancy" : "revenue";
+    const apts = (c.by_apartment || []).slice().sort((p, q) => (q[by] || 0) - (p[by] || 0));
+    const aptRows = apts.map((x) => ({ k: "apt:" + x.apartment, name: x.apartment, v: x[by], text: by === "revenue" ? usd(x.revenue) : pct(x.occupancy == null ? null : Math.round(x.occupancy)) }));
+    const SC = { "Прямое": "#5B47E0", "Booking.com": "#3B9DF2", "Airbnb": "#F08A24", "Сайт": "#0FA37F" };
+    const srcs = (c.by_source || []).filter((x) => (x.revenue || 0) > 0);
+    const known = srcs.filter((x) => SC[x.source]), rest = srcs.filter((x) => !SC[x.source]);
+    const slices = known.map((x) => ({ name: x.source, v: x.revenue, c: SC[x.source], text: usd(x.revenue) }));
+    if (rest.length) slices.push({ name: rest.length === 1 ? rest[0].source : "Другое", v: rest.reduce((a, x) => a + x.revenue, 0), c: "#C3C6D4", text: usd(rest.reduce((a, x) => a + x.revenue, 0)) });
+    const wd = (c.by_weekday || []).map((x) => ({ label: x.day, v: x.occupancy, big: pct(x.occupancy == null ? null : Math.round(x.occupancy)), small: `${x.day} · ночь ${usd(x.adr)}` }));
+    const best = (l) => l.reduce((b, x, i) => (x.v || 0) > ((l[b] || {}).v || 0) ? i : b, 0);
+    const los = (c.los || []).map((x) => ({ label: x.label.replace(/\s*ноч.*$/, ""), v: x.bookings, big: plural(x.bookings, "бронь", "брони", "броней"), small: x.label }));
+    const ex = r.expected || [], exMax = Math.max(1, ...ex.map((x) => x.expected || 0));
+    const range = (r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to));
+    $("main").innerHTML = `<div class="gx">${gHead(tabs, `<div class="seg">${STK.map(([k, t]) => `<button data-kind="${k}" class="${st.kind === k ? "is-on" : ""}">${t}</button>`).join("")}</div>`)}
+      <div class="gx-bar"><div class="gx-per"><button data-shift="-1" aria-label="Раньше">‹</button><div><b>${esc(r.label)}</b><small>${r.future ? "уже забронировано" : esc(range)}</small></div><button data-shift="1" aria-label="Позже">›</button></div>
+        <button class="gx-pill" id="st-apt" aria-haspopup="dialog">${gi("key")}<span>${esc(aptName)}</span></button><a class="gx-pill ic" href="/api/crm/stats/export.xlsx?${esc(qs)}" download aria-label="Скачать Excel" title="Скачать Excel">${gi("down")}</a></div>
+      ${st.kind === "custom" ? `<div class="gx-dates"><input class="field" type="date" id="st-from" value="${st.start}" /><input class="field" type="date" id="st-to" value="${st.end}" /></div>` : ""}
+      <div class="gx-tiles">${tile("revenue", "money", "", true)}${tile("occupancy", "bed", "sky")}${tile("adr", "tag", "or")}${tile("bookings", "cal", "gr")}</div>
+      <div class="gx-2">
+        <div class="card"><div class="ch"><h3>По ${st.kind === "week" ? "неделям" : "месяцам"}</h3><span class="gx-lg"><i class="g"></i>год назад</span></div>
+          <div class="gx-pills">${["revenue", "occupancy", "adr", "bookings"].map((k) => `<button data-metric="${k}" class="${metric === k ? "is-on" : ""}">${NAME[k]}</button>`).join("")}</div>${bars("st-ch", list)}</div>
+        ${ex.length ? `<div class="card"><div class="ch"><h3>Впереди</h3><span class="gx-lg"><i></i>есть <i class="s"></i>забронировано</span></div><div class="gx-ex">${ex.map((x) => `<button data-info="ex:${x.month}"><span>${esc(x.label.replace(/ \d{4}$/, ""))}</span><b>${usd(x.expected)}</b><span class="gx-line"><i style="width:${100 * (x.current ? x.fact : 0) / exMax}%"></i><i class="s" style="width:${100 * (x.current ? x.booked : x.expected) / exMax}%"></i></span></button>`).join("")}</div></div>` : ""}
       </div>
-      <div class="note" style="margin:-4px 0 12px">${esc(r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to))} · сравнение: <b>${esc(r.prev.label)}</b> (${cn[0]}) и <b>${esc(r.yoy.label)}</b> (год назад)${note ? " · " + note : ""}</div>
-      <div class="st-kpis">${["revenue", "occupancy", "adr", "revpar", "bookings", "alos", "lead", "repeat_pct"].map(card).join("")}</div>
-      ${expectedCard(r.expected, "Ожидаемая выручка" + (st.apt ? " · " + (/^[A-ZА-Я]$/.test(st.apt) ? "блок " + st.apt : st.apt) : ""))}
-      <div class="card"><div class="ch"><h3>${r.kind === "week" ? "13 недель" : "13 месяцев"}</h3><div class="metric-tabs">${["revenue", "occupancy", "adr", "revpar", "bookings"].map((k) => `<button data-metric="${k}" class="${metric === k ? "is-on" : ""}">${{ revenue: "Выручка", occupancy: "Загрузка", adr: "ADR", revpar: "RevPAR", bookings: "Брони" }[k]}</button>`).join("")}</div></div>
-        <div class="chart-wrap" id="ch-wrap"><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Динамика">${svg}</svg><div class="ch-tip hidden" id="ch-tip"></div></div>
-        <div class="ch-legend"><span><i style="background:#A99DF0"></i>этот год</span><span><i style="background:#5B47E0"></i>выбранный период</span><span><i style="background:#fff;border:2px solid #E8890C;border-radius:50%"></i>тот же период год назад</span></div></div>
-      <div class="grid c2" style="margin-top:16px">
-        <div class="card"><div class="ch"><h3>По квартирам</h3><span class="note">${apts.length} кв. · YoY к ${esc(r.yoy.label)}</span></div>
-          <div class="scroll-x"><table class="stbl"><thead><tr><th>Квартира</th><th>Загрузка</th><th>ADR</th><th>RevPAR</th><th>Выручка</th><th>Ночей</th><th>Броней</th><th>Ср. срок</th><th class="barc"></th></tr></thead><tbody>
-          ${apts.map((x) => `<tr><td><b>${esc(x.apartment)}</b></td><td>${pct(x.occupancy)}${dp(x.d_yoy_occupancy)}</td><td>${usd(x.adr)}</td><td>${usd2(x.revpar)}</td><td>${usd(x.revenue)}${d(x.d_yoy_revenue)}</td><td>${x.occupied}</td><td>${x.bookings}</td><td>${x.alos == null ? "—" : comma(x.alos)}</td><td class="barc"><i style="width:${Math.round(100 * (x.revenue || 0) / maxRev)}%"></i></td></tr>`).join("") || `<tr><td colspan="9" class="muted">Нет данных</td></tr>`}
-          <tr class="tot"><td>Всего</td><td>${pct(c.occupancy)}</td><td>${usd(c.adr)}</td><td>${usd2(c.revpar)}</td><td>${usd(c.revenue)}</td><td>${c.occupied}</td><td>${c.bookings}</td><td>${c.alos == null ? "—" : comma(c.alos)}</td><td></td></tr></tbody></table></div></div>
-        <div class="card"><div class="ch"><h3>По каналам</h3><span class="note">доля выручки и ночей</span></div>
-          <div class="scroll-x"><table class="stbl"><thead><tr><th>Канал</th><th>Броней</th><th>Ночей</th><th>Доля ночей</th><th>ADR</th><th>Выручка</th><th>Доля</th></tr></thead><tbody>
-          ${srcs.map((x) => `<tr><td><b>${esc(x.source)}</b></td><td>${x.bookings}</td><td>${x.occupied}</td><td>${pct(x.nights_share)}</td><td>${usd(x.adr)}</td><td>${usd(x.revenue)}${d(x.d_yoy_revenue)}</td><td>${pct(x.share)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">Нет броней</td></tr>`}</tbody></table></div>
-          <div class="ch" style="margin:18px 0 8px"><h3>По дням недели</h3></div>
-          <div class="scroll-x"><table class="stbl"><thead><tr><th>День</th><th>Загрузка</th><th>ADR</th><th>Выручка</th><th class="barc"></th></tr></thead><tbody>
-          ${wdays.map((x) => `<tr><td>${esc(x.day)}</td><td>${pct(x.occupancy)}</td><td>${usd(x.adr)}</td><td>${usd(x.revenue)}</td><td class="barc"><i style="width:${Math.round(x.occupancy || 0)}%"></i></td></tr>`).join("")}</tbody></table></div>
-          <div class="ch" style="margin:18px 0 8px"><h3>Длительность броней</h3></div>
-          <div class="scroll-x"><table class="stbl"><tbody>${(c.los || []).map((x) => `<tr><td>${esc(x.label)}</td><td>${x.bookings}</td><td class="barc"><i style="width:${Math.round(100 * x.bookings / maxLos)}%"></i></td></tr>`).join("")}</tbody></table></div></div>
+      <div class="gx-2 eq">
+        <div class="card"><div class="ch"><h3>Квартиры</h3><div class="seg sm"><button data-by="revenue" class="${by === "revenue" ? "is-on" : ""}">Доход</button><button data-by="occupancy" class="${by === "occupancy" ? "is-on" : ""}">Загрузка</button></div></div>
+          ${aptRows.length ? rank(aptRows.slice(0, 5)) + (aptRows.length > 5 ? `<button class="gx-all" data-info="apts">Все ${aptRows.length}</button>` : "") : `<div class="empty-s">Нет данных</div>`}</div>
+        <div class="card"><div class="ch"><h3>Откуда гости</h3></div>${slices.length ? donut(slices, usd(c.revenue), "выручка") : `<div class="empty-s">Броней с ценой нет</div>`}</div>
+        <div class="card"><div class="ch"><h3>Загрузка по дням недели</h3></div>${bars("st-wd", wd, { max: 100 })}</div>
+        <div class="card"><div class="ch"><h3>На сколько ночей</h3></div>${bars("st-los", los)}</div>
       </div>
-      <div class="card" style="margin-top:16px"><div class="note"><b>Как считается.</b> Всё — из шахматки RealtyCalendar. Сумма брони делится поровну на её ночи, ночь относится к своей дате (бронь на стыке месяцев делится между ними). Загрузка = занятые ночи / доступные; квартира доступна с первой брони, удалённые из RealtyCalendar квартиры не считаются. Если на одну ночь одной квартиры пришлось несколько броней (старая копия перенесённой брони), считается одна — самая свежая. ADR = выручка / ночи с ценой, RevPAR = выручка / доступные ночи. Брони, средний срок, «бронируют заранее» и повторные гости — по броням с заездом в периоде. Отменённые брони не считаются нигде: ни в количестве, ни в выручке, ни в загрузке${r.cancelled ? ` (за этот период отменено ${r.cancelled})` : ""}. Загрузка и повторные сравниваются в процентных пунктах (п.), остальное — в процентах. Неделя год назад — те же дни недели 52 недели назад. ${c.unpriced_nights ? `Без цены: ${c.unpriced_nights} ноч. — они в загрузке, но не в ADR.` : ""} ${r.last_sync ? "Обновлено " + esc(dtShort(r.last_sync)) + "." : ""}</div></div>`;
+      <div class="gx-mini">${["revpar", "alos", "lead", "repeat_pct"].map((k) => `<button data-info="${k}"><b>${k === "revpar" ? usd(cmp[k].value) : MET[k].f(cmp[k].value)}</b><small>${NAME[k]}</small></button>`).join("")}</div>
+      ${how}</div>`;
+    wireBars("st-ch", list, cur); wireBars("st-wd", wd, best(wd)); wireBars("st-los", los, best(los));
+    const three = (k) => { const x = cmp[k], m = Math.max(1, x.value || 0, x.prev || 0, x.yoy || 0), row = (t, v, on, d) => `<div class="gx-cmp ${on ? "on" : ""}"><span>${esc(t)}</span><b>${MET[k].f(v)} ${d || ""}</b><i style="width:${100 * (v || 0) / m}%"></i></div>`;
+      return `<div class="gx-big">${MET[k].f(x.value)}</div>${row(range, x.value, true)}${row(r.prev.label, x.prev, false, gchip(x.d_prev, unit(k)))}${row("Год назад", x.yoy, false, gchip(x.d_yoy, unit(k)))}<p class="gx-p">${WHAT[k]}</p>`; };
+    const SHOW = {
+      how: () => info("Как считаем", `<ul class="gx-ul"><li>Всё берётся из шахматки RealtyCalendar, отменённые брони не считаются.</li><li>Идущий период считается по сегодня и сравнивается с таким же числом дней раньше.</li><li>Сумма брони делится поровну на её ночи.</li><li>Квартира считается с первой брони. Удалённые из RealtyCalendar не считаются.</li>${c.unpriced_nights ? `<li>${plural(c.unpriced_nights, "ночь", "ночи", "ночей")} без цены: они есть в загрузке, но не в цене ночи.</li>` : ""}${r.last_sync ? `<li>Обновлено ${esc(dtShort(r.last_sync))}.</li>` : ""}</ul>`),
+      apts: () => info("Квартиры", rank(aptRows), (e) => { const b = e.target.closest("[data-info]"); if (b) open(b.dataset.info); }),
+    };
+    function open(k) {
+      if (SHOW[k]) return SHOW[k]();
+      if (k.startsWith("apt:")) { const x = apts.find((a) => a.apartment === k.slice(4)); if (!x) return;
+        return info(x.apartment, `<div class="gx-big">${usd(x.revenue)} ${gchip(x.d_prev_revenue, "%")}</div>${kv([["Загрузка", pct(x.occupancy)], ["Цена ночи", usd(x.adr)], ["На одну ночь", usd(x.revpar)], ["Ночей занято", x.occupied], ["Броней", x.bookings], ["Средний срок", MET.alos.f(x.alos)], x.d_yoy_revenue != null && ["К прошлому году", gchip(x.d_yoy_revenue, "%")]])}`); }
+      if (k.startsWith("ex:")) { const x = ex.find((a) => a.month === k.slice(3));
+        return info(x.label, `<div class="gx-big">${usd(x.expected)}</div>${kv([x.current && ["Уже заработано", usd(x.fact)], [x.current ? "Ещё забронировано" : "Забронировано", usd(x.current ? x.booked : x.expected)], ["Загрузка", x.occupancy == null ? "—" : Math.round(x.occupancy) + "%"], x.last_year != null && ["Год назад", usd(x.last_year)], x.unpriced && ["Ночей без цены", x.unpriced, "warn"]])}`); }
+      if (cmp[k]) return info(NAME[k], three(k));
+    }
     onMain((e) => {
+      const i = e.target.closest("[data-info]"); if (i) return open(i.dataset.info);
       const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; if (st.kind !== "custom") st.date = todayIso(); navigate(); return; }
       const sh = e.target.closest("[data-shift]"); if (sh) { shiftAnchor(st, parseInt(sh.dataset.shift, 10)); navigate(); return; }
+      const b = e.target.closest("[data-by]"); if (b) { st.by = b.dataset.by; navigate(); return; }
       const m = e.target.closest("[data-metric]"); if (m) { st.metric = m.dataset.metric; navigate(); }
-    });
-    const tip = $("ch-tip"), wrap = $("ch-wrap");
-    let tipI = -1;
-    const showTip = (i, ev) => {
-      const x = ser[i]; if (!x) return;
-      tipI = i;
-      const y = x.yoy || {};
-      const row = (k) => { const v = x[k], b = y[k]; const dd = v != null && b != null ? (k === "occupancy" ? v - b : b ? 100 * (v - b) / Math.abs(b) : null) : null;
-        return `<tr class="${k === metric ? "on" : ""}"><td>${esc(MET[k].t.split(" · ")[0])}</td><td><b>${MET[k].f(v)}</b></td><td>${b != null ? MET[k].f(b) : "—"}</td><td>${dd == null ? "" : `<span class="d ${dd > 0 ? "up" : dd < 0 ? "dn" : ""}">${dd > 0 ? "+" : dd < 0 ? "−" : ""}${comma(Math.abs(Math.round(dd * 10) / 10))}${k === "occupancy" ? " п." : "%"}</span>`}</td></tr>`; };
-      tip.innerHTML = `<div class="t">${esc(x.label)}${x.current ? " · по сегодня" : x.future ? " · уже забронировано" : ""}</div>
-        <table><tr><th></th><th>период</th><th>год назад</th><th></th></tr>${["revenue", "occupancy", "adr", "revpar", "bookings"].map(row).join("")}</table>
-        <button class="btn sm" data-goto="${esc(x.from)}">Открыть ${st.kind === "week" ? "неделю" : "месяц"}</button>`;
-      tip.classList.remove("hidden");
-      const wr = wrap.getBoundingClientRect(), tw = tip.offsetWidth;
-      const px = (ev && ev.clientX != null ? ev.clientX : wr.left + wr.width / 2) - wr.left;
-      tip.style.left = `${Math.max(4, Math.min(wr.width - tw - 4, px - tw / 2))}px`;
-    };
-    wrap.addEventListener("mousemove", (e) => { const h = e.target.closest(".hit"); if (h) { const i = +h.dataset.ci; if (i !== tipI) showTip(i, e); } });
-    wrap.addEventListener("mouseleave", () => { tip.classList.add("hidden"); tipI = -1; });
-    wrap.addEventListener("click", (e) => {
-      const go = e.target.closest("[data-goto]"); if (go) { st.kind = st.kind === "week" ? "week" : "month"; st.date = go.dataset.goto; navigate(); return; }
-      const h = e.target.closest(".hit"); if (h) showTip(+h.dataset.ci, e);
     });
     $("st-apt").addEventListener("click", () => aptPicker(r.apartments || [], st.apt || "", (v) => { st.apt = v; navigate(); }));
     const f = $("st-from"), t = $("st-to");
     if (f) [f, t].forEach((el) => el.addEventListener("change", () => { if (f.value && t.value && f.value <= t.value) { st.start = f.value; st.end = t.value; navigate(); } }));
   }
 
-  // v128 «Скорость реакции на обращение»: first reply to a new client / a client back after a long silence,
-  // and what happened next at each speed (kept talking, booked, dropped off)
-  function leadsCard(L, mins) {
-    if (!L) return "";
-    const t = L.total;
-    if (!t.n) return `<div class="card" style="margin-top:16px"><div class="card__title">Скорость реакции на обращение</div><div class="muted">За период новых обращений не было.</div></div>`;
-    const tile = (title, x, sub) => `<div class="sk"><small>${title}</small><b class="${x.median != null && x.median > 30 ? "bad" : x.median != null && x.median > 10 ? "warn" : x.median != null ? "ok" : ""}">${mins(x.median)}</b><div class="was">${x.n ? `${plural(x.n, "обращение", "обращения", "обращений")} · за 15 мин ${x.within15}%` : "обращений не было"}${sub ? " · " + sub : ""}</div></div>`;
-    const maxN = Math.max(1, ...L.bands.map((b) => b.n));
-    const bandRow = (b) => `<tr class="${b.n ? "" : "muted"}"><td class="ld-b"><b>${esc(b.band)}</b></td><td class="ld-c" data-l="обращений"><div class="ld-n"><i style="width:${Math.round(b.n / maxN * 100)}%"></i><span>${b.n}</span></div></td>
-      <td class="ld-k" data-l="продолжили">${b.n ? `<div class="ld-p"><i style="width:${b.continued}%"></i><span>${b.continued}%</span></div>` : "—"}</td><td class="ld-k ${b.n && b.booked ? "ok" : ""}" data-l="бронь">${b.n ? b.booked + "%" : "—"}</td><td class="ld-k ${b.lost ? "bad" : ""}" data-l="отвалились">${b.n ? b.lost : "—"}</td></tr>`;
-    const ppl = L.people.filter((p) => p.n);
-    const KIND = { new: ["новый", "b-acc"], return: ["вернулся", "b-blue"] };
-    const CH = { wa: "WhatsApp", wz: "WhatsApp", wac: "WhatsApp", tg: "Telegram", tgbot: "Telegram", ig: "Instagram", fb: "Facebook", bk: "Booking" };
-    return `<div class="card ld" style="margin-top:16px"><div class="card__title">Скорость реакции на обращение</div>
-      <div class="note" style="margin:-4px 0 12px">Обращение — первое сообщение нового клиента или сообщение после ${L.gap_hours} ч тишины (в том числе пропущенный звонок). Считается время до первого ответа человека или ИИ; автоответ не считается. «Продолжил» — гость написал ещё раз в течение ${L.continue_days} дней после ответа, «бронь» — его бронь появилась в течение ${L.book_days} дней.</div>
-      <div class="st-kpis">
-        ${tile("Новые клиенты · первый ответ", L.new)}
-        ${tile("Вернулись после перерыва", L.return)}
-        ${tile("Днём (9:00–22:00)", L.day)}
-        <div class="sk"><small>Отвалились</small><b class="${t.lost ? "bad" : ""}">${t.lost}</b><div class="was">${t.lost_pct}% обращений: не написали снова и не забронировали</div></div>
-      </div>
-      <div class="table-wrap"><table class="table ld-t"><thead><tr><th>Скорость ответа</th><th>Обращений</th><th>Продолжили диалог</th><th>Бронь</th><th>Отвалились</th></tr></thead><tbody>${L.bands.map(bandRow).join("")}</tbody></table></div>
-      ${L.night.n ? `<div class="note" style="margin-top:8px">Ночью (22:00–9:00) пришло ${plural(L.night.n, "обращение", "обращения", "обращений")}, медиана ответа ${mins(L.night.median)}.</div>` : ""}
-      ${ppl.length ? `<h4 class="ld-h">Кто отвечал первым</h4><div class="table-wrap"><table class="table ld-pp"><thead><tr><th>Кто</th><th><span class="lg">Обращений</span><span class="sh">Обр.</span></th><th><span class="lg">Медиана</span><span class="sh">Мед.</span></th><th>≤ 5 мин</th><th>≤ 15 мин</th><th>Продолжили</th><th>Бронь</th></tr></thead>
-        <tbody>${ppl.map((p) => `<tr><td><b>${esc(p.label)}</b>${p.system ? ` <span class="muted small">авто</span>` : ""}</td><td>${p.n}</td><td class="${p.median > 30 ? "bad" : p.median > 10 ? "warn" : "ok"}"><b>${mins(p.median)}</b></td><td>${p.within5}%</td><td>${p.within15}%</td><td>${p.continued}%</td><td>${p.booked}%</td></tr>`).join("")}</tbody></table></div>` : ""}
-      ${L.lost.length ? `<h4 class="ld-h">Отвалились и ждут ответа</h4><div class="ld-lost">${L.lost.map((x, i) => `${i === 8 ? `<details class="ld-more"><summary>Показать ещё ${L.lost.length - 8}</summary>` : ""}<a class="ld-r" href="#messages/${x.chat_id}"><span class="ld-who"><b>${esc(x.name)}</b><small>${esc(CH[x.channel] || x.channel || "")} · ${esc(dtShort(x.at))}${x.call ? " · 📞 звонок" : ""}</small></span><span class="badge ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span><span class="ld-m ${x.waiting ? "bad" : x.minutes > 60 ? "warn" : ""}">${x.waiting ? "ждёт ответа" : x.minutes == null ? "без ответа" : "ответ через " + mins(x.minutes)}</span></a>`).join("")}${L.lost.length > 8 ? "</details>" : ""}</div>` : ""}
-    </div>`;
-  }
-
-  async function managersTab(tabs) {
-    const seq = S.navSeq;
-    const st = S.cache.an || { days: 30 };
-    S.cache.an = st;
-    const d = await get(`/analytics?days=${st.days}`);
-    if (stale(seq)) return;
-    const mins = (v) => v == null ? "—" : v < 60 ? `${Math.round(v)} мин` : v < 1440 ? `${(v / 60).toFixed(1)} ч` : `${(v / 1440).toFixed(1)} дн`;
-    const t = d.totals;
-    const people = d.managers.filter((m) => !m.system), systems = d.managers.filter((m) => m.system);
-    const maxH = Math.max(1, ...people.flatMap((m) => m.hours));
-    const bars = (m) => `<div class="an-hours">${m.hours.map((v, h) => `<i style="height:${Math.max(2, Math.round(v / maxH * 28))}px" title="${h}:00 — ${v}"></i>`).join("")}</div>`;
-    const row = (m) => `<tr class="${m.replies ? "" : "muted"}"><td><b>${esc(m.label)}</b>${m.is_user ? "" : ` <span class="muted small">не пользователь CRM</span>`}</td><td><b>${m.replies}</b> <span class="muted small">${m.share}%</span></td><td>${m.chats}</td><td>${m.n}</td>
-      <td class="${m.median != null && m.median > 30 ? "bad" : m.median != null && m.median > 10 ? "warn" : "ok"}"><b>${mins(m.median)}</b></td><td>${mins(m.avg)}</td><td>${mins(m.p90)}</td><td>${m.within15}%</td><td class="${m.over60 ? "bad" : ""}">${m.over60}</td>
-      <td>${m.days_active} <span class="muted small">· ${m.per_day}/день</span></td><td class="small">${esc(m.first_reply_avg || "—")}–${esc(m.last_reply_avg || "—")}</td><td>${bars(m)}</td></tr>`;
-    $("main").innerHTML = `<div class="page-head"><h1>Аналитика</h1><div class="seg" id="an-days">${[7, 30, 90].map((n) => `<button data-days="${n}" class="${st.days === n ? "is-on" : ""}">${n} дней</button>`).join("")}</div></div>
-      ${tabs}
-      <div class="page-sub">${esc(dShort(d.from))} – ${esc(dShort(d.to))}. Скорость ответа — от первого сообщения гостя без ответа до первого ответа сотрудника в этом чате. Считаются все часы суток, включая ночь.</div>
-      <div class="grid c5">
-        <div class="stat"><b>${mins(t.median)}</b><span>медиана ответа</span></div>
-        <div class="stat ${t.within15 < 70 ? "warn" : ""}"><b>${t.within15}%</b><span>ответов за 15 минут</span></div>
-        <div class="stat"><b>${t.guest_messages}</b><span>сообщений от гостей</span></div>
-        <div class="stat"><b>${t.people_replies}</b><span>ответов сотрудников · ${t.replies - t.people_replies} авто</span></div>
-        <div class="stat ${t.unanswered_now ? "warn" : ""}"><b>${t.unanswered_now}</b><span>без ответа сейчас</span></div>
-      </div>
-      ${leadsCard(d.leads, mins)}
-      <div class="card" style="margin-top:16px"><div class="card__title">Сотрудники</div>
-        <div class="table-wrap"><table class="table an-table"><thead><tr><th>Кто</th><th>Ответов</th><th>Чатов</th><th>Первых ответов</th><th>Медиана</th><th>Среднее</th><th>90% быстрее</th><th>≤ 15 мин</th><th>> 1 часа</th><th>Дней</th><th>Активен</th><th>По часам</th></tr></thead>
-        <tbody>${people.map(row).join("") || `<tr><td colspan="12" class="muted">За период сотрудники не писали гостям</td></tr>`}</tbody></table></div>
-        <div class="muted small" style="margin-top:8px">«Первых ответов» — сколько обращений гостей сотрудник закрыл первым. «Активен» — среднее время первого и последнего ответа за день. «По часам» — когда сотрудник отвечает чаще всего.</div></div>
-      ${systems.length ? `<div class="card" style="margin-top:16px"><div class="card__title">Автоматика</div><div class="table-wrap"><table class="table an-table"><thead><tr><th>Кто</th><th>Ответов</th><th>Чатов</th><th>Первых ответов</th><th>Медиана</th></tr></thead><tbody>${systems.map((m) => `<tr><td>${esc(m.label)}</td><td>${m.replies}</td><td>${m.chats}</td><td>${m.n}</td><td>${mins(m.median)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
-      <div class="card" style="margin-top:16px"><div class="card__title">Обращения гостей</div><div class="small">За период гости начинали разговор <b>${t.bursts}</b> раз; получили ответ <b>${t.answered}</b> (${t.answered_pct}%). Из ответов: за 5 минут — ${t.within5}%, за 15 минут — ${t.within15}%, за час — ${t.within60}%, дольше часа — ${t.over60}.</div></div>`;
-    $("an-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
-  }
-
-  // ---- weekly AI review of the chats (v141): politeness, speed, sales, quotes with better wording ----
-  function speedBlock(R) {
-    const sub = { all: "на любой вопрос гостя", new: "первый ответ на первое сообщение", return: `гость молчал больше суток и написал снова` };
-    const tile = ([k, name]) => {
-      const x = R[k], miss = k !== "all" && x.missed;
-      return `<div class="sk"><small>${name}</small><b class="${speedCls(x.avg)}">${minsW(x.avg)}</b>${cmpLine(x.avg, R.prev[k], "было", false, minsW)}
-        <div class="was">${sub[k]}</div>
-        <dl class="sp-d"><dt>${k === "all" ? "Вопросов с ответом" : "Обращений"}</dt><dd>${k === "all" ? x.answered : x.n}</dd><dt>Половина — быстрее</dt><dd>${minsW(x.median)}</dd><dt>Днём, 9–22</dt><dd>${minsW(x.day)}</dd><dt>Ночью</dt><dd>${minsW(x.night)}</dd>
-        ${k === "all" ? "" : `<dt>Без ответа за сутки</dt><dd class="${miss ? "bad" : ""}">${x.missed}</dd>`}</dl></div>`;
-    };
-    const cell = (x) => `<span class="${speedCls(x.avg)}"><b>${minsW(x.avg).replace(/(\d) ч/, "$1ч").replace(/(ч \d+) мин/, "$1м")}</b><small>${x.n || ""}</small></span>`;
-    return `<div class="sp-k">${SPEED.map(tile).join("")}</div>
-      ${R.people.length ? `<div class="card sp-p"><div class="ch"><h3>Кто как отвечает</h3><span class="muted small">среднее · раз</span></div>
-        <div class="sp-r sp-h"><span>Сотрудник</span><span>Все</span><span>Новым</span><span>После тишины</span></div>
-        ${R.people.map((p) => `<div class="sp-r"><span class="sp-n">${esc(p.label)}</span>${cell(p.all)}${cell(p.new)}${cell(p.return)}</div>`).join("")}</div>` : ""}
-      <div class="note pl-note" style="margin-top:12px">Время идёт от первого сообщения гостя без ответа до ответа сотрудника или ИИ-ассистента. Автоответ не считается. Если за сутки не ответили, вопрос не попадает в среднее${R.new.missed || R.return.missed ? " и виден в строке «Без ответа за сутки»" : ""}.</div>`;
-  }
-  async function reviewTab(tabs) {
-    const seq = S.navSeq;
+  // ---- «Общение» (v153): who answers how, as a game — points, levels, rings, goals; the AI review behind taps
+  const BADGE = { fast: ["bolt", "Быстрее всех"], most: ["chat", "Больше всех ответов"], night: ["moon", "Ночная смена"], polite: ["heart", "Вежливее всех"], sales: ["bag", "Лучшие продажи"] };
+  const CRIT = [["politeness", "Вежливость", "heart", "gr"], ["clean", "Чистота речи", "spark", "sky"], ["sales", "Продажи", "bag", "or"], ["clarity", "Ясность", "eye", ""]];
+  const LV = { "Платина": "pl", "Золото": "go", "Серебро": "si", "Бронза": "br" };
+  const lvl = (l) => l ? `<span class="gx-lv ${LV[l.name]}">${l.name}</span>` : `<span class="gx-lv">мало ответов</span>`;
+  async function talkTab(tabs) {
+    const seq = S.navSeq, admin = S.me.role === "admin";
     const st = S.cache.rv || { id: 0 };
     S.cache.rv = st;
-    const [L, R] = await Promise.all([get("/reviews"), get(`/analytics/replies?days=${st.days || 7}`)]);
+    const days = st.days || 7;
+    const [L, R, A] = await Promise.all([get("/reviews"), get(`/analytics/replies?days=${days}`), admin ? get(`/analytics?days=${days}`) : null]);
     if (stale(seq)) return;
     const r = st.id ? await get(`/reviews/${st.id}`) : L.review;
     if (stale(seq)) return;
-    const rep = (r && r.report) || null, map = (r && r.chat_map) || {}, loc = (r && r.stats) || {};
-    const chatLink = (lbl) => map[lbl] ? `<a href="#messages/${map[lbl]}">${esc(lbl)}</a>` : esc(lbl || "");
-    const sc = (v) => v == null ? "" : v >= 8 ? "ok" : v >= 6 ? "warn" : "bad";
-    const per = (x) => `${dShort(x.period_from)} – ${dShort(x.period_to)}`;
-    const hist = (L.history || []).filter((h) => h.status === "ok");
-    const running = L.running, admin = S.me.role === "admin", ag = L.agent || {};
-    const head = `<div class="page-head"><h1>Аналитика</h1><div class="seg" id="sp-days">${[7, 30, 90].map((n) => `<button data-days="${n}" class="${(st.days || 7) === n ? "is-on" : ""}">${n} дней</button>`).join("")}</div></div>${tabs}
-      <h2 class="sp-t">Скорость ответа</h2>${speedBlock(R)}
-      <h2 class="sp-t">Оценка ИИ</h2>
-      <div class="pl-bar"><div class="rv-tools">${hist.length > 1 ? `<select class="field" id="rv-pick">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}${h.source === "claude" ? " · Claude" : h.auto ? "" : " · вручную"}</option>`).join("")}</select>` : ""}
-        ${admin ? `<label class="small rv-auto"><input type="checkbox" id="rv-public" ${L.public ? "checked" : ""} /> видно всем сотрудникам</label>` : ""}</div></div>`;
-    let body = running ? `<div class="card rv-wait"><b>ИИ читает переписки за последние 7 дней.</b> Обычно 1–3 минуты — страница обновится сама.</div>` : "";
-    if (L.last_error && !running) body += `<div class="card note bad" style="margin-bottom:16px">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>`;
-    const agent = !admin ? "" : `<div class="card rv-dl"><div class="rv-dl-t"><b>Разбор делает Claude</b><div class="small muted">${ag.on ? `Ключ создан ${esc(dtShort(ag.made))}${ag.used ? ` · последний раз Claude заходил ${esc(dtShort(ag.used))}` : " · Claude ещё не заходил"}. Чтобы получить разбор, напишите в чат с Claude: «сделай разбор».` : "Claude из вашего чата сам берёт переписки за неделю (без телефонов и e-mail) и возвращает сюда оценки. Счёт ИИ в CRM не тратится. Ключ открывает только это."}</div></div>
-      <div class="rv-dl-a">${ag.on ? `<button class="btn" id="rv-key-off">Отключить</button>` : ""}<button class="btn ${ag.on ? "" : "primary"}" id="rv-key">${ag.on ? "Новый ключ" : "Создать ключ"}</button></div></div>
-      <div class="card rv-dl"><div class="rv-dl-t"><b>Разбор делает ИИ в CRM</b><div class="small muted">За последние 7 дней, 1–3 минуты. Платно, со счёта ИИ.</div><label class="small rv-auto" style="margin-top:4px"><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /> сам каждый понедельник</label></div>
-      <div class="rv-dl-a"><button class="btn" id="rv-run" ${running ? "disabled" : ""}>${running ? "ИИ читает…" : "Разобрать сейчас"}</button></div></div>`;
-    const dl = !admin ? "" : `<div class="card rv-dl"><div class="rv-dl-t"><b>Скачать переписки файлом</b><div class="small muted">Один текстовый файл: переписки за период (без телефонов и e-mail), время ответа менеджеров и задание для разбора. Пришлите его в чат с Claude — ключ ИИ CRM не тратится.</div></div>
-      <div class="rv-dl-a"><select class="field" id="rv-days"><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><a class="btn" id="rv-dl" href="${API}/reviews/export.txt?days=7" download>Скачать</a></div></div>`;
-    if (!rep) {
-      body += `<div class="card"><div class="empty-s">Разборов ещё не было. «Разобрать сейчас» — ИИ CRM прочитает переписки за 7 дней, оценит вежливость и чистоту речи и напишет: что хорошо, где ошибки (с цитатами и как сказать лучше), каких гостей можно вернуть, советы каждому менеджеру и готовые фразы. Это тратит ключ ИИ (цена видна в разборе). Галочка «сам каждый понедельник» запускает это раз в неделю.</div></div>`;
-    } else {
-      const s = rep.scores || {};
-      const cn = rep.counts || {};
-      const tile = (k, t) => `<div class="sk"><small>${t}</small><b class="${sc(s[k])}">${s[k] != null ? s[k] + " / 10" : "—"}</b>${cn[k] ? `<div class="was">${cn[k].n < 3 ? "мало чатов для оценки" : cn[k].bad ? `замечания в ${cn[k].bad} из ${plural(cn[k].n, "чата", "чатов", "чатов")}` : `без замечаний, ${plural(cn[k].n, "чат", "чата", "чатов")}`}</div>` : ""}</div>`;
-      const of10 = (v) => v == null ? "—" : `${v}/10`;
-      const CR = [["politeness", "Вежливость"], ["clean", "Чистота речи"], ["sales", "Продажи"], ["clarity", "Ясность"]];
-      const why = (rep.remarks || []).length ? `<div class="card"><div class="ch"><h3>Почему такие оценки</h3></div><div class="small muted">Балл считает CRM по доле чатов с замечаниями: ни одного — 10, до 5% — 9, до 10% — 8, до 20% — 7, до 30% — 6, до 40% — 5, до 50% — 4, больше — ниже. Каждую неделю одинаково.</div>
-        ${CR.map(([k, t]) => { const list = rep.remarks.filter((x) => x.criterion === k); return list.length ? `<details class="rv-why"><summary><b>${t}</b><span class="muted small">${plural(list.length, "замечание", "замечания", "замечаний")}</span></summary>${list.map((x) => `<div class="rv-wr"><span>${chatLink(x.chat)}</span><span>${esc(x.note)}${x.manager ? ` <small class="muted">· ${esc(x.manager === "Телефон" ? "С телефона" : x.manager)}</small>` : ""}</span></div>`).join("")}</details>` : ""; }).join("")}</div>` : "";
-      const mloc = Object.fromEntries((loc.managers || []).map((m) => [m.name, m]));
-      const fmtMin = (v) => v < 60 ? v + " мин" : (v / 60).toFixed(1).replace(".", ",") + " ч";
-      body += `<div class="note pl-note">${esc(per(r))} · разобрано ${plural(r.chats || 0, "чат", "чата", "чатов")}${loc.guests != null ? ` из ${loc.guests}, без ответа команды — ${loc.unanswered}` : ""} · ${r.source === "claude" ? "разобрал Claude " : ""}${esc(dtShort(r.created_at))}${r.cost ? ` · $${Number(r.cost).toFixed(2)}` : ""}</div>
-        <div class="st-kpis">${tile("politeness", "Вежливость")}${tile("clean", "Чистота речи")}${tile("sales", "Продажи")}${tile("clarity", "Ясность")}</div>
-        ${why}
-        <div class="card"><div class="ch"><h3>Главное</h3></div><p class="rv-sum">${esc(rep.summary || "")}</p>
-          ${(rep.strengths || []).length ? `<div class="rv-sub">Что получается</div><ul class="rv-list ok">${rep.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>
-        ${(rep.recommendations || []).length ? `<div class="card"><div class="ch"><h3>Что делать на этой неделе</h3></div><ol class="rv-recs">${rep.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>` : ""}
-        ${(rep.problems || []).length ? `<div class="card"><div class="ch"><h3>Ошибки с примерами</h3><span class="muted small">цитата → как лучше</span></div>${rep.problems.map((p) => `<div class="rv-pr">
-            <div class="rv-pt"><b>${esc(p.title)}</b><span class="muted small">${chatLink(p.chat)}</span></div>
-            <div class="rv-q">«${esc(p.quote)}»</div><div class="rv-b"><span>Лучше:</span> ${esc(p.better)}</div><div class="muted small">${esc(p.why)}</div></div>`).join("")}</div>` : ""}
-        ${(rep.lost || []).length ? `<div class="card" id="rv-lost"><div class="ch"><h3>Гости, которых можно вернуть</h3></div>${rep.lost.map((x) => `<div class="pl-r rv-lost"><span class="pl-apt">${chatLink(x.chat)}</span><span class="pl-who" style="white-space:normal">${esc(x.what)}<div class="ok small">→ ${esc(x.do)}</div></span></div>`).join("")}</div>` : ""}
-        ${(rep.managers || []).length ? `<div class="card"><div class="ch"><h3>Менеджеры</h3></div><div class="pl-people">${rep.managers.map((m) => { const l = mloc[m.name]; return `<div class="pl-p">
-            <div class="pl-pt"><b>${esc(m.name === "Телефон" ? "С телефона" : m.name)}</b>${l ? `<span class="muted small">${l.messages} сообщ. · ${plural(l.chats, "чат", "чата", "чатов")}</span>` : ""}</div>
-            <div class="pl-kv"><span>Вежливость</span><b class="${sc(m.politeness)}">${of10(m.politeness)}</b></div>
-            <div class="pl-kv"><span>Чистота речи</span><b class="${sc(m.clean)}">${of10(m.clean)}</b></div>
-            <div class="pl-kv"><span>Продажи</span><b class="${sc(m.sales)}">${of10(m.sales)}</b></div>
-            ${"clarity" in m ? `<div class="pl-kv"><span>Ясность</span><b class="${sc(m.clarity)}">${of10(m.clarity)}</b></div>` : ""}
-            ${l && l.reply_med != null ? `<div class="pl-kv"><span>Обычно отвечает за</span><b>${fmtMin(l.reply_med)}</b></div>` : ""}
-            <div class="small"><span class="ok">✓</span> ${esc(m.good)}</div><div class="small"><span class="warn">→</span> ${esc(m.tip)}</div></div>`; }).join("")}</div></div>` : ""}
-        ${(rep.phrases || []).length ? `<div class="card"><div class="ch"><h3>Готовые фразы</h3><span class="muted small">нажмите, чтобы скопировать</span></div>${rep.phrases.map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}</div>` : ""}`;
-    }
-    body += agent + dl;
-    $("main").innerHTML = `${head}<div class="pl-wrap rv">${body}</div>`;
-    if (S.cache.rvLost) { S.cache.rvLost = false; const l = $("rv-lost"); if (l) l.scrollIntoView({ block: "center" }); }
-    const dd = $("rv-days"); if (dd) dd.addEventListener("change", () => { $("rv-dl").href = `${API}/reviews/export.txt?days=${dd.value}`; });
-    const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
-    $("sp-days").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (!b) return; st.days = parseInt(b.dataset.days, 10); navigate(); });
-    const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });
-    if (admin) {
-    $("rv-run").addEventListener("click", (e) => { if (!confirm("Разбор оплачивается со счёта ИИ. Начать?")) return; busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; navigate(); }); });
-    $("rv-public").addEventListener("change", async (e) => { try { await post("/reviews/public", { on: e.target.checked }); toast(e.target.checked ? "Теперь раздел видят все сотрудники" : "Теперь раздел видит только администратор"); } catch (err) { toast(err.message); } });
-    $("rv-key").addEventListener("click", (e) => { if (ag.on && !confirm("Старый ключ перестанет работать. Создать новый?")) return; busy(e.currentTarget, async () => {
-      const k = await post("/reviews/key");
-      modal(`<h2>Ключ для Claude</h2><p class="small">Ключ виден один раз. Скопируйте его и вставьте в форму, которую покажет Claude. В сам чат его не отправляйте.</p>
-        <input class="field mono" id="rk-v" style="margin-top:10px" readonly value="${esc(k.key)}" /><div class="row-actions"><button class="btn" id="rk-x">Закрыть</button><button class="btn primary" id="rk-c">Скопировать</button></div>`);
-      $("rk-c").onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(k.key) : Promise.reject(new Error())).then(() => toast("Ключ скопирован"), () => { $("rk-v").focus(); $("rk-v").select(); toast("Выделено — скопируйте"); });
-      $("rk-x").onclick = () => { closeModal(); navigate(); };
-    }); });
-    const ko = $("rv-key-off"); if (ko) ko.addEventListener("click", () => { if (!confirm("Отключить Claude от CRM? Готовые разборы останутся.")) return; busy(ko, async () => { await del("/reviews/key"); toast("Отключено"); navigate(); }); });
-    $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });
+    const rep = (r && r.report) || null, map = (r && r.chat_map) || {}, s = (rep && rep.scores) || {}, ag = L.agent || {}, running = L.running;
+    const hist = (L.history || []).filter((h) => h.status === "ok"), per = (x) => `${dShort(x.period_from)} – ${dShort(x.period_to)}`;
+    const chat = (lbl) => map[lbl] ? `<a class="gx-chat" href="#messages/${map[lbl]}">${gi("chat")}${esc(lbl)}</a>` : `<span class="gx-chat">${esc(lbl || "")}</span>`;
+    const who = (n) => n === "Телефон" ? "С телефона" : n;
+    const W = R.game || {}, T = W.team || {}, Q = W.goal || {}, last = W.last || {}, first = (n) => (n || "?").trim().charAt(0).toUpperCase();
+    const league = W.league || [];
+    const val = (x, k) => k === "speed" ? x.speed : x.marks && x.marks[k] != null ? x.marks[k] * 10 : null;
+    const ringsOf = (x, size) => rings(RING.map(([k, , c]) => ({ v: val(x, k), c })), size, RING.map(([k, t]) => `${t} ${val(x, k) == null ? "нет данных" : Math.round(val(x, k)) + "%"}`).join(", "));
+    const TO = { "Серебро": ["Серебра", "Серебро"], "Золото": ["Золота", "Золото"], "Платина": ["Платины", "Платину"] }[Q.name] || ["", ""];
+    const half = (ic, c, t, v) => `<div><span class="gx-ic ${c}">${gi(ic)}</span><p><b>${v == null ? "—" : v}</b><small>${t}</small></p><span class="gx-line"><i style="width:${clamp(v)}%"></i></span></div>`;
+    const DUR = (v) => minsW(v).replace(/(\d) ч (\d+) мин/, "$1 ч $2 м");
+    const sp = (k, ic, c, t) => gtile({ k: "sp:" + k, ic, c, t, v: DUR(R[k].avg), chip: R[k].avg != null && R.prev[k] != null ? gchip(Math.round(R[k].avg - R.prev[k]), " мин", "down") : "" });
+    const miss = (R.new.missed || 0) + (R.return.missed || 0);
+    const trend = (R.trend || []).map((x) => ({ v: x.fast, label: R.trend.length > 16 ? (parseInt(x.from.slice(8), 10) % 5 === 0 ? String(parseInt(x.from.slice(8), 10)) : "") : days === 7 ? C.WD[new Date(x.from + "T00:00").getDay()] : `${parseInt(x.from.slice(8), 10)}.${x.from.slice(5, 7)}`, big: x.fast == null ? "—" : x.fast + "%", small: `${x.from === x.to ? dShort(x.from) : dShort(x.from) + " – " + dShort(x.to)} · ${plural(x.n, "вопрос", "вопроса", "вопросов")}` }));
+    const B = A && A.leads ? A.leads.bands.filter((b) => b.band !== "нет ответа") : [], bk = B.some((b) => b.booked) ? "booked" : "continued";
+    const SH = { "до 5 мин": "5 мин", "5–15 мин": "15 мин", "15–60 мин": "1 ч", "1–3 ч": "3 ч", "3–12 ч": "12 ч", "больше 12 ч": "дольше" };
+    const conv = B.map((b) => ({ v: b.n ? b[bk] : null, label: SH[b.band] || b.band, big: b.n ? b[bk] + "%" : "—", small: `ответ ${b.band} · ${plural(b.n, "гость", "гостя", "гостей")}` }));
+    const sheets = rep ? [["tips", "bulb", "", "Советы", (rep.recommendations || []).length], ["problems", "quote", "or", "Примеры", (rep.problems || []).length], ["lost", "back", "sky", "Вернуть гостей", (rep.lost || []).length], ["phrases", "chat", "gr", "Фразы", (rep.phrases || []).length]] : [];
+    $("main").innerHTML = `<div class="gx">${gHead(tabs)}
+      <div class="gx-2 wk">
+        <div class="card gx-team">${gauge(T.points, T.points == null ? "—" : T.points, "оценка команды")}<div class="gx-lvrow">${lvl(T.level)}</div>
+          <div class="gx-half">${half("bolt", "", "Скорость", T.speed)}${half("heart", "gr", "Качество", T.quality)}</div>
+          <div class="gx-goalrow ${Q.done ? "done" : ""}"><span class="gx-ic ${Q.done ? "gr" : "or"}">${gi(Q.done ? "ok" : "flag")}</span><div><p><b>${Q.keep ? "Удержать " + TO[1] : "Дойти до " + TO[0]}</b><span>${Q.value == null ? "—" : Q.value} <small>из ${Q.target}</small></span></p><span class="gx-line"><i style="width:${clamp(100 * (Q.value || 0) / (Q.target || 100))}%"></i></span></div></div></div>
+        <div class="card"><div class="ch"><h3>Рейтинг недели</h3><span class="gx-lg">${esc(dShort(W.from))} – ${esc(dShort(W.to))}</span></div>
+          ${(last.winners || []).length ? `<div class="gx-win"><span class="gx-ic">${gi("cup")}</span><p><small>${last.winners.length > 1 ? "Победители" : "Победитель"} прошлой недели</small><b>${last.winners.map(esc).join(" и ")}</b></p><em>${last.best}</em></div>` : ""}
+          <div class="gx-league">${league.map((x) => `<button data-info="who:${esc(x.name)}"><span class="gx-av">${ringsOf(x, 60)}<em>${esc(first(x.name))}</em></span><span class="m"><b>${x.place ? `<i class="gx-pl p${x.place}">${x.place}</i>` : ""}${esc(x.name)}</b><span>${lvl(x.level)}</span></span><span class="pt"><b>${x.points == null ? "—" : x.points}</b></span></button>`).join("") || `<div class="empty-s">Неделя только началась. Первые ответы откроют рейтинг.</div>`}</div>
+          ${league.length ? `<div class="gx-lg rk">${RING.map(([, t, c]) => `<i style="background:${c}"></i>${t} `).join("")}</div>` : ""}</div>
+      </div>
+      <div class="gx-t"><h2>Скорость ответов</h2>${daysSeg(days)}</div>
+      <div class="gx-tiles">${sp("all", "clock", "", "Средний ответ")}${sp("new", "hello", "gr", "Новому гостю")}${sp("return", "back", "sky", "После тишины")}${gtile({ k: "miss", ic: "miss", c: "or", t: "Без ответа", v: miss })}</div>
+      <div class="${conv.some((x) => x.v != null) ? "gx-2 eq" : ""}">
+        <div class="card"><div class="ch"><h3>Ответы за 15 минут</h3></div>${bars("sp-tr", trend, { max: 100, goal: 80, goalText: "цель 80%" })}</div>
+        ${conv.some((x) => x.v != null) ? `<div class="card"><div class="ch"><h3>${bk === "booked" ? "Быстрее ответ — больше броней" : "Быстрее ответ — чаще пишут дальше"}</h3></div>${bars("sp-cv", conv, {})}</div>` : ""}
+      </div>
+      <div class="gx-t"><h2>Оценка ИИ</h2>${hist.length > 1 ? `<select class="gx-sel" id="rv-pick" aria-label="Период разбора">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}</option>`).join("")}</select>` : r && rep ? `<span class="gx-lg">${esc(per(r))}</span>` : ""}${admin ? `<button class="gx-pill ic" data-info="set" aria-label="Настройки разбора">${gi("gear")}</button>` : ""}</div>
+      ${running ? `<div class="card gx-run"><i></i>ИИ читает переписки, 1–3 минуты</div>` : L.last_error ? `<div class="card note bad">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>` : ""}
+      ${rep ? `<div class="gx-tiles q">${CRIT.map(([k, t, ic, c]) => gtile({ k: "cr:" + k, ic, c, t, v: `${s[k] == null ? "—" : s[k]}<small>/10</small>`, extra: seg10(s[k]) })).join("")}</div>
+        <div class="gx-links">${sheets.map(([k, ic, c, t, n]) => `<button data-info="${k}"><span class="gx-ic ${c}">${gi(ic)}</span><b>${t}</b><em>${n}</em></button>`).join("")}</div>` : running ? "" : `<div class="card gx-none"><span class="gx-ic">${gi("spark")}</span><b>Разбора ещё нет</b>${admin ? `<button class="btn primary" data-info="set">Настроить</button>` : ""}</div>`}
+      ${how}</div>`;
+    wireBars("sp-tr", trend, trend.reduce((a, x, i) => x.v != null ? i : a, trend.length - 1)); wireBars("sp-cv", conv, conv.findIndex((x) => x.v != null));
+
+    const crit = (k) => { const [, t] = CRIT.find((x) => x[0] === k), list = (rep.remarks || []).filter((x) => x.criterion === k), cn = (rep.counts || {})[k];
+      info(t, `<div class="gx-big">${s[k] == null ? "—" : s[k]}<small>/10</small></div>${seg10(s[k])}${cn ? `<p class="gx-p">${cn.n < 3 ? "Мало чатов, поэтому без оценки." : cn.bad ? `Замечания в ${cn.bad} из ${plural(cn.n, "чата", "чатов", "чатов")}.` : `Без замечаний, ${plural(cn.n, "чат", "чата", "чатов")}.`}</p>` : ""}${list.map((x) => `<div class="gx-note"><p>${esc(x.note)}</p><div>${chat(x.chat)}${x.manager ? `<span>${esc(who(x.manager))}</span>` : ""}</div></div>`).join("")}`); };
+    const person = (n) => {
+      const x = league.find((y) => y.name === n), p = R.people.find((y) => y.name === n) || {}, m = A && A.managers.find((y) => y.name === n), v = rep && (rep.managers || []).find((y) => y.name === n);
+      const hrs = m ? m.hours.map((q, h) => ({ v: q, label: h % 6 === 0 ? String(h) : "", big: plural(q, "ответ", "ответа", "ответов"), small: `${h}:00–${h + 1}:00` })) : null;
+      info(p.label || n, `${x ? `<div class="gx-who">${ringsOf(x, 132)}<div><b>${x.points == null ? "—" : x.points}</b><small>из 100</small>${lvl(x.level)}</div></div>
+          ${x.badges.length || x.streak > 1 ? `<div class="gx-bds">${x.streak > 1 ? `<span>${gi("fire")}${plural(x.streak, "быстрый день", "быстрых дня", "быстрых дней")} подряд</span>` : ""}${x.badges.map((b) => `<span>${gi(BADGE[b][0])}${BADGE[b][1]}</span>`).join("")}</div>` : ""}
+          <div class="gx-crit">${[["speed", "Скорость"], ...CRIT].map(([k, t]) => `<div><span>${t}</span>${seg10(val(x, k) == null ? null : Math.round(val(x, k) / 10))}<b>${val(x, k) == null ? "—" : k === "speed" ? x.speed + "%" : x.marks[k]}</b></div>`).join("")}</div>` : ""}
+        ${x && x.spared ? `<p class="gx-p">${plural(x.spared, "вопрос ждал", "вопроса ждали", "вопросов ждали")} ещё до начала смены. В личную оценку не вошли.</p>` : ""}
+        ${p.all ? `<h3 class="gx-h3">${{ 7: "За 7 дней", 30: "За 30 дней" }[days] || "За 3 месяца"}</h3>` + kv([["Средний ответ", DUR(p.all.avg)], ["Новому гостю", DUR(p.new.avg)], ["После тишины", DUR(p.return.avg)], ["Ответов на вопросы", p.all.n]]) : ""}
+        ${v ? `<div class="gx-note ok"><p>${esc(v.good)}</p></div><div class="gx-note tip"><p>${esc(v.tip)}</p></div>` : ""}
+        ${hrs ? `<h3 class="gx-h3">Когда отвечает</h3>${bars("wh-h", hrs)}` : ""}`);
+      if (hrs) wireBars("wh-h", hrs, m.hours.indexOf(Math.max(...m.hours)));
+    };
+    const who2 = (k) => { const l = R.people.filter((p) => p[k].avg != null).sort((a, b) => a[k].avg - b[k].avg); return l.length ? `<h3 class="gx-h3">Кто как отвечает</h3>${kv(l.map((p) => [esc(p.label), DUR(p[k].avg)]))}` : ""; };
+    const CHN = { wa: "WhatsApp", wz: "WhatsApp", wac: "WhatsApp", tg: "Telegram", tgbot: "Telegram", ig: "Instagram", fb: "Facebook", bk: "Booking" };
+    const SHOW = {
+      how: () => info("Как считаем", `<ul class="gx-ul"><li><b>Оценка</b> от 0 до 100: половина — скорость, половина — качество. Пока разбора переписок нет, считается только скорость.</li><li><b>Скорость</b>: доля вопросов с 9 до 22, на которые ответили за 15 минут. Ночные не считаются.</li><li><b>Качество</b>: средний балл разбора переписок за вежливость, чистоту речи, продажи и ясность.</li><li><b>Неделя</b> начинается в понедельник с нуля. Победитель — у кого оценка выше.</li><li><b>Цель</b>: уровень выше, чем был у команды на прошлой неделе.</li><li><b>Чужое ожидание</b>: если вопрос пришёл до начала смены и сотрудник ответил сразу, как вышел, это снижает только оценку команды. Начало смены — первое сообщение после 3 часов тишины.</li><li><b>Уровни</b>: Серебро с 50, Золото с 70, Платина с 85.</li><li><b>Огонёк</b>: дни подряд, когда 80% ответов были быстрыми.</li><li><b>Оценка ИИ</b>: чем меньше чатов с замечаниями, тем выше балл. Правила каждую неделю одни.</li><li><b>После тишины</b>: гость молчал больше суток и написал снова.</li><li>Автоответ не считается. ИИ-ассистент и ответы с телефона в рейтинг не входят.</li></ul>`),
+      miss: () => { const l = A && A.leads ? A.leads.lost : []; info("Без ответа", `<div class="gx-big">${miss}</div><p class="gx-p">Новые и вернувшиеся гости, которым не ответили за сутки.</p>${l.length ? `<h3 class="gx-h3">Пропали или ждут</h3><div class="gx-list">${l.map((x) => `<a href="#messages/${x.chat_id}"><span><b>${esc(x.name)}</b><small>${esc(CHN[x.channel] || "")} · ${esc(dtShort(x.at))}</small></span><em class="${x.waiting ? "bad" : ""}">${x.waiting ? "ждёт" : x.minutes == null ? "без ответа" : DUR(x.minutes)}</em></a>`).join("")}</div>` : ""}`); },
+      tips: () => info("Советы", `<p class="gx-lead">${esc(rep.summary || "")}</p><ol class="gx-ol">${(rep.recommendations || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>${(rep.strengths || []).length ? `<h3 class="gx-h3">Уже хорошо</h3>${rep.strengths.map((x) => `<div class="gx-note ok"><p>${esc(x)}</p></div>`).join("")}` : ""}`),
+      problems: () => info("Примеры", (rep.problems || []).map((p) => `<div class="gx-ex2"><div><b>${esc(p.title)}</b>${chat(p.chat)}</div><p class="q">${esc(p.quote)}</p><p class="a">${esc(p.better)}</p><small>${esc(p.why)}</small></div>`).join("") || `<div class="empty-s">Примеров нет</div>`),
+      lost: () => info("Вернуть гостей", (rep.lost || []).map((x) => `<div class="gx-note"><p><b>${esc(x.what)}</b></p><p>${esc(x.do)}</p><div>${chat(x.chat)}</div></div>`).join("") || `<div class="empty-s">Возвращать некого</div>`),
+      phrases: () => info("Фразы", `<p class="gx-p">Нажмите, чтобы скопировать.</p>${(rep.phrases || []).map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}`, (e) => { const c = e.target.closest("[data-copy]"); if (!c) return; const t = c.dataset.copy; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))).then(() => toast("Скопировано"), () => toast(t)); }),
+      set: () => settings(),
+    };
+    function settings() {
+      info("Настройки разбора", `<label class="gx-sw"><span><b>Видно всем сотрудникам</b></span><input type="checkbox" id="rv-public" ${L.public ? "checked" : ""} /></label>
+        <div class="gx-opt"><span class="gx-ic">${gi("spark")}</span><div><b>Разбор делает Claude</b><small>${ag.on ? `Напишите в чат «сделай разбор».${ag.used ? ` Заходил ${esc(dtShort(ag.used))}.` : ""}` : "Бесплатно для CRM. Нужен ключ."}</small></div><button class="btn sm ${ag.on ? "" : "primary"}" id="rv-key">${ag.on ? "Новый ключ" : "Создать ключ"}</button>${ag.on ? `<button class="btn sm" id="rv-key-off">Отключить</button>` : ""}</div>
+        <div class="gx-opt"><span class="gx-ic or">${gi("bolt")}</span><div><b>Разбор делает ИИ в CRM</b><small>Платно, со счёта ИИ.</small></div><button class="btn sm" id="rv-run" ${running ? "disabled" : ""}>${running ? "Читает…" : "Запустить"}</button></div>
+        <label class="gx-sw"><span><b>Каждый понедельник</b><small>платный разбор сам</small></span><input type="checkbox" id="rv-auto" ${L.auto ? "checked" : ""} /></label>
+        <div class="gx-opt"><span class="gx-ic sky">${gi("down")}</span><div><b>Переписки файлом</b><small>Без телефонов и e-mail.</small></div><select class="field" id="rv-days" aria-label="Период"><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><a class="btn sm" id="rv-dl" href="${API}/reviews/export.txt?days=7" download>Скачать</a></div>`, () => {});
+      $("rv-days").addEventListener("change", (e) => { $("rv-dl").href = `${API}/reviews/export.txt?days=${e.target.value}`; });
+      $("rv-run").addEventListener("click", (e) => { if (!confirm("Разбор оплачивается со счёта ИИ. Начать?")) return; busy(e.currentTarget, async () => { await post("/reviews/run"); st.id = 0; closeModal(); navigate(); }); });
+      $("rv-public").addEventListener("change", async (e) => { try { await post("/reviews/public", { on: e.target.checked }); L.public = e.target.checked; toast(e.target.checked ? "Раздел видят все сотрудники" : "Раздел видит только администратор"); } catch (err) { toast(err.message); } });
+      $("rv-auto").addEventListener("change", async (e) => { try { await post("/reviews/auto", { on: e.target.checked }); L.auto = e.target.checked; toast(e.target.checked ? "Разбор каждый понедельник включён" : "Еженедельный разбор выключен"); } catch (err) { toast(err.message); } });
+      $("rv-key").addEventListener("click", (e) => { if (ag.on && !confirm("Старый ключ перестанет работать. Создать новый?")) return; busy(e.currentTarget, async () => {
+        const k = await post("/reviews/key");
+        info("Ключ для Claude", `<p class="gx-p">Виден один раз. Скопируйте и вставьте в форму, которую покажет Claude. В сам чат не отправляйте.</p><input class="field mono" id="rk-v" readonly value="${esc(k.key)}" /><div class="row-actions"><button class="btn" id="rk-x">Закрыть</button><button class="btn primary" id="rk-c">Скопировать</button></div>`, () => {});
+        $("rk-c").onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(k.key) : Promise.reject(new Error())).then(() => toast("Ключ скопирован"), () => { $("rk-v").focus(); $("rk-v").select(); toast("Выделено — скопируйте"); });
+        $("rk-x").onclick = () => closeModal();
+        navigate();
+      }); });
+      const ko = $("rv-key-off"); if (ko) ko.addEventListener("click", () => { if (!confirm("Отключить Claude от CRM? Готовые разборы останутся.")) return; busy(ko, async () => { await del("/reviews/key"); toast("Отключено"); closeModal(); navigate(); }); });
     }
     onMain((e) => {
-      const c = e.target.closest("[data-copy]"); if (!c) return;
-      const t = c.dataset.copy;
-      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))).then(() => toast("Скопировано"), () => toast(t));
+      const d = e.target.closest("[data-days]"); if (d) { st.days = parseInt(d.dataset.days, 10); navigate(); return; }
+      const i = e.target.closest("[data-info]"); if (!i) return;
+      const k = i.dataset.info;
+      if (SHOW[k]) SHOW[k]();
+      else if (k.startsWith("who:")) person(k.slice(4));
+      else if (k.startsWith("cr:")) crit(k.slice(3));
+      else if (k.startsWith("sp:")) { const x = R[k.slice(3)], t = { all: "Средний ответ", new: "Новому гостю", return: "После тишины" }[k.slice(3)];
+        info(t, `<div class="gx-big">${DUR(x.avg)}</div>${kv([R.prev[k.slice(3)] != null && ["Было раньше", DUR(R.prev[k.slice(3)])], ["Половина быстрее", DUR(x.median)], ["Днём, 9–22", DUR(x.day)], ["Ночью", DUR(x.night)], ["Вопросов", x.n], k !== "sp:all" && ["Без ответа за сутки", x.missed, x.missed ? "bad" : ""]])}${who2(k.slice(3))}`); }
     });
-    if (running) setTimeout(() => { if (!stale(seq) && location.hash === "#analytics/review") navigate(); }, 5000);
+    const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });
+    if (S.cache.rvLost) { S.cache.rvLost = false; if (rep) SHOW.lost(); }
+    if (running) setTimeout(() => { if (!stale(seq) && location.hash === "#analytics/review" && $("modal").classList.contains("hidden")) navigate(); }, 5000);
   }
 
   // ---- «Уборки и приходы» (v125): what the Telegram dashboard showed in «Контроль» —
@@ -2444,15 +2430,6 @@
       closeModal(); toast("Оклад сохранён"); navigate();
     });
   }
-  // «▲ 3 · 1–7 нояб.: 24»: change against the same days of the previous month; goodUp colours it (null = neutral)
-  function prevLabel(per) { const pm = parseInt(per.prev_month.slice(5), 10) - 1; return per.current ? `1–${parseInt(per.prev_to.slice(8), 10)} ${MONTHS[pm]}` : MONTHS_NOM[pm]; }
-  function cmpLine(cur, prev, lbl, goodUp, fv, fd) {
-    if (prev == null) return `<div class="cmp"><span title="${esc(lbl)}">${esc(lbl)}: —</span></div>`;
-    fd = fd || fv;
-    const d = cur == null ? null : Math.round((cur - prev) * 10) / 10;
-    const cls = !d || goodUp == null ? "" : (d > 0) === goodUp ? "up" : "dn";
-    return `<div class="cmp">${d == null ? "" : `<span class="${cls}">${d > 0 ? "▲" : d < 0 ? "▼" : "="}${d ? " " + fd(Math.abs(d)) : ""}</span>`}<em>${esc(lbl)}: ${fv(prev)}</em></div>`;
-  }
   function byDate(rows, row, limit) {
     const days = [...new Set(rows.map((r) => r.date))];
     const shown = limit ? days.slice(0, limit) : days;
@@ -2462,144 +2439,108 @@
   async function staffTab(tabs) {
     const seq = S.navSeq;
     const thisYm = todayIso().slice(0, 7);
-    const st = S.cache.staff || { view: "clean", ym: thisYm, all: false };
+    const st = S.cache.staff || { view: "clean", ym: thisYm };
+    if (st.view === "days") st.view = "clean";
     S.cache.staff = st;
     const [y, m] = st.ym.split("-").map(Number);
-    const monthNav = st.view === "buy" ? "" : `<div class="pl-mnav"><button class="ib" data-mon="-1" aria-label="Предыдущий месяц">‹</button><b>${st.ym === thisYm ? `1–${new Date().getDate()} ${MONTHS_FULL[m - 1]}` : `${MONTHS_NOM[m - 1]} ${y}`}</b><button class="ib" data-mon="1" aria-label="Следующий месяц" ${st.ym >= thisYm ? "disabled" : ""}>›</button></div>`;
-    const seg = `<div class="seg" id="pl-seg">${[["clean", "Уборки"], ["days", "По дням"], ["att", "Приходы"], ["team", "Команда"], ["buy", "Закупки"]].map(([k, t]) => `<button data-view="${k}" class="${st.view === k ? "is-on" : ""}">${t}</button>`).join("")}</div>`;
-    const head = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}<div class="pl-bar">${seg}${monthNav}</div>`;
-    let body = "";
+    const VIEWS = [["clean", "Уборки"], ["att", "Приходы"], ["team", "Команда"], ["buy", "Закупки"]];
+    const nav = `<div class="gx-bar"><div class="seg" id="pl-seg">${VIEWS.map(([k, t]) => `<button data-view="${k}" class="${st.view === k ? "is-on" : ""}">${t}</button>`).join("")}</div>${st.view === "buy" ? "" : `<div class="gx-per"><button data-mon="-1" aria-label="Предыдущий месяц">‹</button><div><b>${MONTHS_NOM[m - 1]}${y === new Date().getFullYear() ? "" : " " + y}</b><small>${st.ym === thisYm ? `1–${new Date().getDate()} ${MONTHS_FULL[m - 1]}` : "весь месяц"}</small></div><button data-mon="1" aria-label="Следующий месяц" ${st.ym >= thisYm ? "disabled" : ""}>›</button></div>`}</div>`;
+    const av = (n) => `<span class="gx-av sm"><em>${esc((n || "?").trim().charAt(0).toUpperCase())}</em></span>`;
+    const none = (ic, t, sub) => `<div class="card gx-none"><span class="gx-ic">${gi(ic)}</span><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    const SHOW = {};
+    let body = "", after = null;
     if (st.view === "clean") {
-      const d = await get(`/staff/cleaning?month=${st.ym}`);
+      const [d, w] = await Promise.all([get(`/staff/cleaning?month=${st.ym}`), get(`/staff/days?month=${st.ym}`)]);
       if (stale(seq)) return;
-      if (!d.total) body = `<div class="card"><div class="empty-s">Отчётов об уборках за этот месяц нет. Горничная присылает в группу кружок и «до 103» перед уборкой, а после — кружок и «103».</div></div>`;
-      else {
-        const forced = d.staff.reduce((a, r) => a + r.forced, 0), noBefore = d.staff.reduce((a, r) => a + r.no_before, 0);
-        const aAvg = (a) => a.avg != null ? a.avg : a.est_med;
-        const maxApt = Math.max(1, ...d.apartments.map((a) => aAvg(a) || 0));
-        const per = d.period, pv = d.prev, pl = prevLabel(per), num = (v) => String(v);
-        body = `<div class="st-kpis">
-            <div class="sk"><small>Уборок${per.current ? ` с 1 по ${per.days} ${MONTHS_FULL[m - 1]}` : " за месяц"}</small><b>${d.total}</b>${cmpLine(d.total, pv.total, pl, null, num)}<div class="was">${plural(d.apartments.length, "квартира", "квартиры", "квартир")}</div></div>
-            <div class="sk"><small>Среднее время уборки</small><b>${tm(d.avg, d.est_avg)}</b>${cmpLine(d.avg != null ? d.avg : d.est_avg, pv.avg != null ? pv.avg : pv.est_avg, pl, null, dur)}<div class="was">${d.avg != null ? `обычно ${dur(d.med)}` : d.est_avg != null ? `≈ по ${d.est_n} отчётам, обычно ${dur(d.est_med)}` : "нет отчётов «до»"}</div></div>
-            <div class="sk"><small>Самая долгая</small><b>${tm(d.max, d.est_max)}</b>${cmpLine(d.max != null ? d.max : d.est_max, pv.max != null ? pv.max : pv.est_max, pl, null, dur)}<div class="was">самая быстрая ${tm(d.min, d.est_min)}</div></div>
-            <div class="sk"><small>Без отчёта «до» / не закрыто</small><b class="${noBefore + forced ? "warn" : ""}">${noBefore} / ${forced}</b><div class="cmp"><em>${esc(pl)}: ${pv.no_before} / ${pv.forced}</em></div><div class="was">такие уборки без времени</div></div></div>
-          <div class="note pl-note">${per.current ? `Считаются дни с 1 по ${per.days} ${MONTHS_FULL[m - 1]} включительно и сравниваются с теми же днями прошлого месяца (${esc(pl)}).` : `Весь месяц; сравнение — с прошлым месяцем (${esc(pl)}).`}</div>
-          <div class="card"><div class="ch"><h3>Горничные</h3></div><div class="pl-people">${d.staff.map((r) => `<div class="pl-p">
-            <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n">${r.count} <small>${plural(r.count, "уборка", "уборки", "уборок").replace(/^\d+\s/, "")}</small></span></div>
-            <div class="pl-kv"><span>Среднее</span><b>${tm(r.avg, r.est_med)}</b></div>
-            <div class="pl-kv"><span>Быстрее – дольше</span><b>${r.min != null ? `${dur(r.min)} – ${dur(r.max)}` : r.est_min != null ? `≈ ${dur(r.est_min)} – ${dur(r.est_max)}` : "—"}</b></div>
-            <div class="pl-kv"><span>Переход</span><b class="${r.travel_avg > 60 ? "warn" : ""}">${r.travel_avg != null ? `${dur(r.travel_avg)} (макс ${dur(r.travel_max)})` : "—"}</b></div>
-            ${pv.staff[r.staff] ? `<div class="pl-prev">${esc(pl)}: ${plural(pv.staff[r.staff].count, "уборка", "уборки", "уборок")} · ср. ${tm(pv.staff[r.staff].avg, pv.staff[r.staff].est_med)}</div>` : `<div class="pl-prev">${esc(pl)}: уборок не было</div>`}
-            ${r.no_before || r.forced ? `<div class="pl-tags">${r.no_before ? `<span class="badge b-warn">без «до»: ${r.no_before}</span>` : ""}${r.forced ? `<span class="badge b-bad">не закрыто: ${r.forced}</span>` : ""}</div>` : ""}</div>`).join("")}</div></div>
-          <div class="card"><div class="ch"><h3>Квартиры · среднее время уборки</h3></div><div class="pl-apts">${d.apartments.map((a) => `<div class="pl-a"><b>${esc(a.apartment)}</b><div class="pl-bar-t"><i style="width:${Math.round((aAvg(a) || 0) / maxApt * 100)}%"></i></div><span>${tm(a.avg, a.est_med)}</span><small>${a.count} уб.${a.avg != null ? (a.min != null && a.max !== a.min ? ` · ${dur(a.min)}–${dur(a.max)}` : "") : a.est_n ? ` · оценка по ${a.est_n}${a.est_n > 1 && a.est_max !== a.est_min ? ` · ${dur(a.est_min)}–${dur(a.est_max)}` : ""}` : " · без времени"}</small></div>`).join("")}</div>
-            ${d.avg == null || d.est_n > d.staff.reduce((x, r) => x + (r.timed || 0), 0) ? `<div class="note" style="margin-top:10px">≈ — оценка: время между двумя отчётами одной горничной за день (переход между квартирами входит; первая квартира дня без оценки, паузы больше 3 часов не считаются), по квартире — обычное значение. Точное время считается, когда перед уборкой присылают кружок и «до 103».</div>` : ""}</div>
-          <div class="card"><div class="ch"><h3>Журнал уборок</h3></div><div class="pl-log">${byDate(d.log, (r) => {
-            let t, cls = "";
-            if (r.open) { t = `начата ${esc(r.start)} · ещё идёт`; cls = "warn"; }
-            else if (r.forced) { t = `${esc(r.start || "—")} → не закрыта горничной`; cls = "bad"; }
-            else if (r.no_before) { t = r.est_min != null ? `закончена ${esc(r.end)} · <b>≈ ${dur(r.est_min)}</b>` : `закончена ${esc(r.end)} · без отчёта «до»`; cls = r.est_min != null ? "" : "warn"; }
-            else t = `${esc(r.start)}–${esc(r.end)} · <b>${dur(r.duration_min)}</b>`;
-            return `<div class="pl-r"><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t ${cls}">${t}${r.travel_min != null ? ` <em class="${r.travel_min > 60 ? "warn" : ""}">🚶 ${dur(r.travel_min)}</em>` : ""}</span></div>`;
-          }, st.all ? 0 : 7)}</div></div>`;
+      S.cache.staffDays = w;
+      const t = w.totals, pv = d.prev, aAvg = (a) => a.avg != null ? a.avg : a.est_med;
+      const line = (mk, r, txt, cls, act) => `<div class="pl-r"><span class="pl-mk ${cls || ""}">${gi(mk)}</span><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff || r.guest || "")}</span><span class="pl-t ${cls || ""}">${txt}</span>${act || ""}</div>`;
+      const fix = (r) => r.id ? `<button class="pl-ed" data-sfix="${r.id}" data-apt="${esc(r.apartment)}" aria-label="Исправить">✎</button>` : "";
+      const rNum = (r) => line("q", { apartment: "?", staff: r.staff }, `без номера · ${esc(r.time || "")}`, "warn", `<span class="pl-acts2"><a class="btn sm" href="/api/crm/staff/reports/${r.id}/media" target="_blank" rel="noopener">Смотреть</a><button class="btn sm primary" data-rep="${r.id}">Квартира?</button></span>`);
+      const rMiss = (r, date) => line("no", r, `нет отчёта`, "bad", `<button class="btn sm" data-clean="${esc(r.apartment)}" data-day="${date}">Убрано</button>`);
+      const dayHtml = (x) => `<div class="pl-log">${x.unnumbered.map(rNum).join("")}${x.missed.map((r) => rMiss(r, x.date)).join("")}
+          ${x.waiting.map((r) => line("clock", r, `ждём${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "warn")).join("")}
+          ${x.late.map((r) => line("back", r, `на следующий день${r.end ? ` в ${esc(r.end)}` : ""}`, "warn", fix(r))).join("")}
+          ${x.done.map((r) => line("ok", r, r.start ? `${esc(r.start)}–${esc(r.end || "")}` : r.end ? `в ${esc(r.end)}` : "убрано", "ok", fix(r))).join("")}
+          ${x.extra.map((r) => line("broom", r, `без выезда${r.end ? ` · ${esc(r.end)}` : ""}`, "", fix(r))).join("")}</div>`;
+      const byDay = Object.fromEntries(w.days.map((x) => [x.date, x]));
+      const n = new Date(y, m, 0).getDate(), lead = (new Date(y, m - 1, 1).getDay() + 6) % 7, today = todayIso();
+      let cal = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((q) => `<small>${q}</small>`).join("") + "<i></i>".repeat(lead);
+      for (let q = 1; q <= n; q++) {
+        const ds = `${st.ym}-${C.pad(q)}`, x = byDay[ds];
+        const k = !x ? "" : x.missed.length ? "bad" : x.unnumbered.length || x.waiting.length ? "warn" : x.late.length ? "late" : x.done.length || x.extra.length ? "ok" : "";
+        cal += `<button ${x ? `data-info="day:${ds}"` : "disabled"} class="${ds === today ? "tod" : ""}" aria-label="${q}: ${{ bad: "есть пропуск", warn: "нужно проверить", late: "убрано на следующий день", ok: "всё убрано" }[k] || "уборок не было"}">${q}<em class="${k}"></em></button>`;
       }
+      const todo = w.days.flatMap((x) => [...x.unnumbered.map((r) => [x.date, rNum(r)]), ...x.missed.map((r) => [x.date, rMiss(r, x.date)])]);
+      const todoHtml = (l) => { let last = ""; return l.map(([ds, h]) => { const hd = ds !== last ? `<div class="pl-dh">${esc(dShort(ds))}</div>` : ""; last = ds; return hd + h; }).join(""); };
+      const time = d.avg != null ? d.avg : d.est_avg, ptime = pv.avg != null ? pv.avg : pv.est_avg;
+      const done = t.done + t.late, share = t.due - t.waiting > 0 ? Math.round(100 * done / (t.due - t.waiting)) : null;
+      const maxC = Math.max(1, ...d.staff.map((r) => r.count));
+      const apts = d.apartments.filter((a) => aAvg(a) != null).sort((a, b) => aAvg(b) - aAvg(a)).map((a) => ({ k: "ap:" + a.apartment, name: a.apartment, v: aAvg(a), text: tm(a.avg, a.est_med) }));
+      if (!d.total && !w.days.length) body = none("broom", "Уборок пока нет");
+      else body = `<div class="gx-hero"><div class="card gx-team">${gauge(share, share == null ? "—" : share + "%", "выездов убрано")}<div class="gx-lvrow"><span>${done} из ${t.due}</span></div></div>
+          <div class="gx-tiles">${gtile({ k: "log", ic: "broom", t: "Уборок", v: d.total, chip: pv.total != null ? gchip(d.total - pv.total, "") : "" })}${gtile({ ic: "clock", c: "sky", t: "Среднее время", v: tm(d.avg, d.est_avg), chip: time != null && ptime != null ? gchip(time - ptime, " мин", "down") : "" })}${gtile({ k: t.missed ? "todo" : "", ic: "no", c: t.missed ? "re" : "gr", t: "Нет отчёта", v: t.missed })}${gtile({ k: t.unnumbered ? "todo" : "", ic: "q", c: t.unnumbered ? "or" : "gr", t: "Без номера", v: t.unnumbered || 0 })}</div></div>
+        <div class="gx-2">
+          <div class="card"><div class="ch"><h3>Календарь</h3><span class="gx-lg"><i class="ok"></i>убрано <i class="warn"></i>проверить <i class="bad"></i>пропуск</span></div><div class="gx-cal">${cal}</div></div>
+          <div class="card"><div class="ch"><h3>Горничные</h3></div>${d.staff.length ? `<div class="gx-league">${d.staff.map((r) => `<button data-info="cl:${esc(r.staff)}">${av(r.staff)}<span class="m"><b>${esc(r.staff)}</b><span class="gx-line"><i style="width:${100 * r.count / maxC}%"></i></span></span><span class="pt"><b>${r.count}</b><small>${tm(r.avg, r.est_med)}</small></span></button>`).join("")}</div>` : `<div class="empty-s">Отчётов нет</div>`}</div>
+        </div>
+        ${todo.length ? `<div class="card" id="pl-todo"><div class="ch"><h3>Нужно поправить</h3><span class="gx-lg">${todo.length}</span></div><div class="pl-log">${todoHtml(todo.slice(0, 5))}</div>${todo.length > 5 ? `<button class="gx-all" data-info="todo">Все ${todo.length}</button>` : ""}</div>` : ""}
+        ${apts.length ? `<div class="card"><div class="ch"><h3>Дольше всего убирают</h3></div>${rank(apts.slice(0, 5))}${apts.length > 5 ? `<button class="gx-all" data-info="apts">Все ${apts.length}</button>` : ""}</div>` : ""}`;
+      const logRow = (r) => { const q = r.open ? "ещё идёт" : r.forced ? "не закрыта" : r.no_before ? (r.est_min != null ? `в ${esc(r.end)} · <b>≈ ${dur(r.est_min)}</b>` : `в ${esc(r.end)}`) : `${esc(r.start)}–${esc(r.end)} · <b>${dur(r.duration_min)}</b>`; return `<div class="pl-r"><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t ${r.forced ? "bad" : ""}">${q}</span></div>`; };
+      const log = (f) => { const l = d.log.filter(f); return l.length ? `<div class="pl-log">${byDate(l, logRow, 0)}</div>` : `<div class="empty-s">Отчётов нет</div>`; };
+      SHOW.log = () => info("Журнал уборок", log(() => true), act);
+      SHOW.todo = () => info("Нужно поправить", `<div class="pl-log">${todoHtml(todo)}</div>`, act);
+      SHOW.apts = () => info("Время по квартирам", rank(apts), act);
+      SHOW.open = (k) => {
+        if (k.startsWith("day:")) { const x = byDay[k.slice(4)]; info(dShort(x.date), x.due || x.extra.length || x.unnumbered.length ? dayHtml(x) : `<div class="empty-s">Уборок не было</div>`, act); }
+        if (k.startsWith("ap:")) { const a = d.apartments.find((q) => q.apartment === k.slice(3)); info(a.apartment, `<div class="gx-big">${tm(a.avg, a.est_med)}</div>${kv([["Уборок", a.count], ["Быстрее всего", tm(a.min, a.est_min)], ["Дольше всего", tm(a.max, a.est_max)]])}${log((q) => q.apartment === a.apartment)}`, act); }
+        if (k.startsWith("cl:")) { const r = d.staff.find((q) => q.staff === k.slice(3)), p = pv.staff[r.staff]; info(r.staff, `<div class="gx-big">${plural(r.count, "уборка", "уборки", "уборок")} ${p ? gchip(r.count - p.count, "") : ""}</div>${kv([["Среднее время", tm(r.avg, r.est_med)], ["Быстрее всего", tm(r.min, r.est_min)], ["Дольше всего", tm(r.max, r.est_max)], r.travel_avg != null && ["Переход", dur(r.travel_avg), r.travel_avg > 60 ? "warn" : ""], r.no_before && ["Без отчёта «до»", r.no_before], r.forced && ["Не закрыто", r.forced, "bad"]])}${log((q) => q.staff === r.staff)}`, act); }
+      };
+      SHOW.how = () => info("Как считаем", `<ul class="gx-ul"><li>Выезды берутся из шахматки, уборки — из отчётов горничных в Telegram. Засчитывается день выезда и следующий день.</li><li>Время точное, если перед уборкой прислали «до 103».</li><li>Знак ≈ — оценка по времени между двумя отчётами одной горничной.</li><li>Стрелки сравнивают с теми же днями прошлого месяца.</li><li>Ошибку можно исправить: «Убрано», «Квартира?» или ✎.</li></ul>`);
     } else if (st.view === "att") {
       const d = await get(`/staff/attendance?month=${st.ym}`);
       if (stale(seq)) return;
-      if (!d.rows.length) body = `<div class="card"><div class="empty-s">За этот месяц отметок о приходе нет. Сотрудники отмечаются в боте геолокацией.</div></div>`;
-      else {
-        const t = d.totals, okPct = t.ok_pct == null ? 0 : t.ok_pct;
-        const per = d.period, pv = d.prev, pl = prevLabel(per), num = (v) => String(v);
-        body = `<div class="st-kpis">
-            <div class="sk"><small>Выходов${per.current ? ` с 1 по ${per.days} ${MONTHS_FULL[m - 1]}` : " за месяц"}</small><b>${t.days}</b>${cmpLine(t.days, pv.days, pl, null, num)}<div class="was">${plural(d.rows.length, "сотрудник", "сотрудника", "сотрудников")}</div></div>
-            <div class="sk"><small>Пришли вовремя</small><b class="${okPct < 80 ? "warn" : "ok"}">${okPct}%</b>${cmpLine(t.ok_pct, pv.ok_pct, pl, true, (v) => v + "%", (v) => v + " п.")}<div class="was">${t.ok} из ${t.days}</div></div>
-            <div class="sk"><small>Опозданий</small><b class="${t.late ? "warn" : ""}">${t.late}</b>${cmpLine(t.late, pv.late, pl, false, num)}<div class="was">всего ${dur(t.late_min)}</div></div>
-            <div class="sk"><small>Неявок</small><b class="${t.absent ? "bad" : ""}">${t.absent}</b>${cmpLine(t.absent, pv.absent, pl, false, num)}<div class="was">не отметились за день</div></div></div>
-          <div class="note pl-note">${per.current ? `Считаются дни с 1 по ${per.days} ${MONTHS_FULL[m - 1]} включительно и сравниваются с теми же днями прошлого месяца (${esc(pl)}).` : `Весь месяц; сравнение — с прошлым месяцем (${esc(pl)}).`}</div>
-          <div class="card"><div class="ch"><h3>Сотрудники</h3></div><div class="pl-people">${d.rows.map((r) => { const n = r.days + r.absent, w = (v) => n ? (v / n * 100).toFixed(1) : 0; return `<div class="pl-p">
-            <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n">${r.days} <small>${plural(r.days, "выход", "выхода", "выходов").replace(/^\d+\s/, "")}</small></span></div>
-            <div class="pl-stack" title="вовремя ${r.ok} · опозданий ${r.late} · неявок ${r.absent}"><i class="ok" style="width:${w(r.ok)}%"></i><i class="late" style="width:${w(r.late)}%"></i><i class="abs" style="width:${w(r.absent)}%"></i></div>
-            <div class="pl-kv"><span>Вовремя</span><b class="ok">${r.ok}</b></div>
-            <div class="pl-kv"><span>Опозданий</span><b class="${r.late ? "warn" : ""}">${r.late}${r.late_min ? ` · ${dur(r.late_min)}` : ""}</b></div>
-            <div class="pl-kv"><span>Неявок</span><b class="${r.absent ? "bad" : ""}">${r.absent}</b></div>
-            <div class="pl-kv"><span>Средний приход</span><b>${esc(r.avg_arrival || "—")}</b></div>
-            ${r.far ? `<div class="pl-kv"><span>Отметка не у объекта</span><b class="warn">${r.far}</b></div>` : ""}
-            <div class="pl-prev">${pv.staff[r.staff] ? `${esc(pl)}: вовремя ${pv.staff[r.staff].ok} · опозданий ${pv.staff[r.staff].late} · неявок ${pv.staff[r.staff].absent}` : `${esc(pl)}: отметок не было`}</div></div>`; }).join("")}</div></div>
-          <div class="card"><div class="ch"><h3>Журнал приходов</h3><span class="muted small">📍 — где отметился, расстояние до объекта</span></div><div class="pl-log">${byDate(d.log, (r) => {
-            const s = r.status === "absent" ? `<span class="bad">неявка</span>` : r.status === "late" ? `<b>${esc(r.time || "")}</b> <span class="warn">опоздание ${dur(r.late_minutes)}</span>` : `<b>${esc(r.time || "")}</b> <span class="ok">вовремя</span>`;
-            const loc = r.lat != null ? ` <a class="pl-loc${r.far ? " warn" : ""}" href="https://maps.google.com/?q=${r.lat},${r.lng}" target="_blank" rel="noopener" title="Открыть на карте">📍 ${r.dist_m < 1000 ? r.dist_m + " м" : (r.dist_m / 1000).toFixed(1).replace(".", ",") + " км"}</a>` : "";
-            return `<div class="pl-r"><span class="pl-mk">${r.status === "absent" ? "❌" : r.status === "late" ? "⚠️" : "✅"}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t">${s}${loc}</span></div>`;
-          }, st.all ? 0 : 7)}</div></div>`;
-      }
-    } else if (st.view === "days") {
-      const d = await get(`/staff/days?month=${st.ym}`);
-      if (stale(seq)) return;
-      const t = d.totals, per = d.period;
-      S.cache.staffDays = d;
-      const days = st.onlyMissed ? d.days.filter((x) => x.missed.length || x.unnumbered.length) : d.days;
-      const line = (mk, r, txt, cls, act) => `<div class="pl-r"><span class="pl-mk">${mk}</span><span class="pl-apt">${esc(r.apartment)}</span><span class="pl-who">${esc(r.staff || r.guest || "")}</span><span class="pl-t ${cls || ""}">${txt}</span>${act || ""}</div>`;
-      const fix = (r) => r.id ? `<button class="pl-ed" data-sfix="${r.id}" data-apt="${esc(r.apartment)}" aria-label="Исправить">✎</button>` : "";
-      const dayHtml = (x) => `<div class="pl-day"><div class="pl-dh">${esc(dShort(x.date))}<span>${esc(C.WD ? C.WD[new Date(x.date + "T00:00").getDay()] : "")} · выездов ${x.due}${x.missed.length ? ` · <b class="bad">не убрано ${x.missed.length}</b>` : x.waiting.length ? ` · ждём ${x.waiting.length}` : x.due ? " · всё убрано" : ""}</span></div>
-          ${x.unnumbered.map((r) => line("📹", { apartment: "?", staff: r.staff }, `кружок без номера · ${esc(r.time || "")}`, "warn", `<span class="pl-acts2"><a class="btn sm ghost" href="/api/crm/staff/reports/${r.id}/media" target="_blank" rel="noopener">Смотреть</a><button class="btn sm primary" data-rep="${r.id}">Квартира?</button></span>`)).join("")}
-          ${x.missed.map((r) => line("❌", r, `нет отчёта об уборке${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "bad", `<button class="btn sm" data-clean="${esc(r.apartment)}" data-day="${x.date}">Убрано</button>`)).join("")}
-          ${x.waiting.map((r) => line("⏳", r, `ждём уборку${r.departure ? ` · выезд ${esc(r.departure)}` : ""}`, "warn")).join("")}
-          ${x.late.map((r) => line("↪️", r, `убрано на следующий день${r.end ? ` в ${esc(r.end)}` : ""}`, "warn", fix(r))).join("")}
-          ${x.done.map((r) => line("✅", r, r.start ? `${esc(r.start)}–${esc(r.end || "")}` : r.end ? `в ${esc(r.end)}` : "убрано", "", fix(r))).join("")}
-          ${x.extra.map((r) => line("➕", r, `уборка без выезда${r.end ? ` · ${esc(r.end)}` : ""}`, "muted", fix(r))).join("")}</div>`;
-      const shown = st.all ? days : days.slice(0, 7);
-      body = `<div class="st-kpis">
-          <div class="sk"><small>Выездов${per.current ? ` с 1 по ${per.days} ${MONTHS_FULL[m - 1]}` : " за месяц"}</small><b>${t.due}</b><div class="was">столько уборок нужно было сделать</div></div>
-          <div class="sk"><small>Убрано</small><b class="ok">${t.done + t.late}</b><div class="was">${t.late ? `из них на следующий день: ${t.late}` : "в день выезда"}</div></div>
-          <div class="sk"><small>Не убрано (нет отчёта)</small><b class="${t.missed ? "bad" : ""}">${t.missed}</b><div class="was">${t.missed ? plural(t.missed_days, "день", "дня", "дней") + " с пропусками" : "пропусков нет"}${t.waiting ? ` · сегодня ждём: ${t.waiting}` : ""}</div>${t.unnumbered ? `<div class="was warn">📹 кружков без номера: ${t.unnumbered} — укажите квартиру ниже</div>` : ""}</div>
-          <div class="sk"><small>Уборок без выезда</small><b>${t.extra}</b><div class="was">гость живёт, генеральная или номер квартиры с ошибкой</div></div></div>
-        <div class="note pl-note">Выезды берутся из шахматки, уборки — из отчётов горничных в Telegram. Уборка засчитывается в день выезда или на следующий день. Поэтому «Уборок» на первой вкладке может быть больше или меньше, чем выездов. Ошибку можно поправить: «Убрано» у пропуска, ✎ у неверного номера, «Квартира?» у кружка без номера.</div>
-        <div class="card"><div class="ch"><h3>Дни</h3><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pl-miss" ${st.onlyMissed ? "checked" : ""} /> только с пропусками</label></div>
-          <div class="pl-log">${shown.length ? shown.map(dayHtml).join("") : `<div class="empty-s">${st.onlyMissed ? "Дней с пропущенными уборками нет 👍" : "За этот месяц выездов нет"}</div>`}
-          ${!st.all && days.length > 7 ? `<button class="btn ghost pl-more" data-more="1">Показать все дни (${days.length})</button>` : ""}</div></div>`;
+      const t = d.totals, pv = d.prev;
+      const row = (r) => `<div class="pl-r"><span class="pl-mk ${r.status === "absent" ? "bad" : r.status === "late" ? "warn" : "ok"}">${gi(r.status === "absent" ? "no" : r.status === "late" ? "late" : "ok")}</span><span class="pl-who">${esc(r.staff)}</span><span class="pl-t">${r.status === "absent" ? `<span class="bad">неявка</span>` : `<b>${esc(r.time || "")}</b>${r.status === "late" ? ` <span class="warn">+${dur(r.late_minutes)}</span>` : ""}`}${r.lat != null ? ` <a class="pl-loc${r.far ? " warn" : ""}" href="https://maps.google.com/?q=${r.lat},${r.lng}" target="_blank" rel="noopener" title="Открыть на карте">${r.dist_m < 1000 ? r.dist_m + " м" : (r.dist_m / 1000).toFixed(1).replace(".", ",") + " км"}</a>` : ""}</span></div>`;
+      if (!d.rows.length) body = none("clock", "Отметок о приходе нет");
+      else body = `<div class="gx-hero"><div class="card gx-team">${gauge(t.ok_pct, t.ok_pct == null ? "—" : t.ok_pct + "%", "пришли вовремя")}<div class="gx-lvrow"><span>${t.ok} из ${t.days}</span>${pv.ok_pct != null && t.ok_pct != null ? gchip(t.ok_pct - pv.ok_pct, " п.") : ""}</div></div>
+          <div class="gx-tiles">${gtile({ k: "log", ic: "cal", t: "Выходов", v: t.days })}${gtile({ ic: "late", c: "or", t: "Опозданий", v: t.late, chip: pv.late != null ? gchip(t.late - pv.late, "", "down") : "" })}${gtile({ ic: "no", c: "re", t: "Неявок", v: t.absent, chip: pv.absent != null ? gchip(t.absent - pv.absent, "", "down") : "" })}${gtile({ ic: "clock", c: "sky", t: "Всего опоздали на", v: dur(t.late_min) })}</div></div>
+        <div class="card"><div class="ch"><h3>Сотрудники</h3><span class="gx-lg"><i class="ok"></i>вовремя <i class="warn"></i>опоздали <i class="bad"></i>неявка</span></div><div class="gx-league">${d.rows.slice().sort((a, b) => b.ok / Math.max(1, b.days + b.absent) - a.ok / Math.max(1, a.days + a.absent)).map((r) => { const n = Math.max(1, r.days + r.absent), w = (v, c) => v ? `<i class="${c}" style="flex:${v}"></i>` : ""; return `<button data-info="at:${esc(r.staff)}">${av(r.staff)}<span class="m"><b>${esc(r.staff)}</b><span class="gx-stack">${w(r.ok, "ok")}${w(r.late, "warn")}${w(r.absent, "bad")}</span></span><span class="pt"><b>${Math.round(100 * r.ok / n)}%</b><small>${esc(r.avg_arrival || "")}</small></span></button>`; }).join("")}</div></div>`;
+      SHOW.log = () => info("Журнал приходов", `<div class="pl-log">${byDate(d.log, row, 0)}</div>`, act);
+      SHOW.open = (k) => { const r = d.rows.find((q) => q.staff === k.slice(3)); if (!r) return; info(r.staff, `${kv([["Вовремя", r.ok, "ok"], ["Опозданий", r.late + (r.late_min ? ` · ${dur(r.late_min)}` : ""), r.late ? "warn" : ""], ["Неявок", r.absent, r.absent ? "bad" : ""], ["Обычно приходит", esc(r.avg_arrival || "—")], r.far && ["Отметка не у объекта", r.far, "warn"]])}<div class="pl-log">${byDate(d.log.filter((q) => q.staff === r.staff), row, 0)}</div>`, act); };
+      SHOW.how = () => info("Как считаем", `<ul class="gx-ul"><li>Сотрудники отмечаются в боте геолокацией.</li><li>Неявка — день без отметки.</li><li>Рядом со временем — расстояние от места отметки до объекта.</li><li>Стрелки сравнивают с теми же днями прошлого месяца.</li></ul>`);
     } else if (st.view === "team") {
       const d = await get(`/staff/team?month=${st.ym}`);
       if (stale(seq)) return;
       st.names = d.names; S.cache.staffTeam = d;
-      const t = d.totals;
-      const kc = (v) => v == null ? "" : v >= 90 ? "ok" : v >= 70 ? "warn" : "bad";
-      const person = (r) => `<div class="pl-p">
-          <div class="pl-pt"><b>${esc(r.staff)}</b><span class="pl-n ${kc(r.kpi)}">${r.kpi != null ? r.kpi + "%" : "—"} <small>KPI</small></span></div>
-          ${r.parts.map((x) => `<div class="pl-kpi"><span>${esc(x.label)}</span><div class="pl-bar-t"><i style="width:${x.pct || 0}%"></i></div><b class="${kc(x.pct)}">${x.pct}%</b><small>${esc(x.text)}</small></div>`).join("")}
-          <div class="pl-kv"><span>Приходы</span><b>${r.days ? `${r.days} · опозд. ${r.late}${r.late_min ? ` (${dur(r.late_min)})` : ""}${r.absent ? ` · неявок ${r.absent}` : ""}` : r.absent ? `неявок ${r.absent}` : "—"}</b></div>
-          <div class="pl-kv"><span>Уборки</span><b>${r.cleanings ? `${r.cleanings} · ср. ${tm(r.avg, r.est_med)}` : "—"}</b></div>
-          <div class="pl-money">
-            <div class="pl-kv"><span>Оклад</span><b><button class="lnk" data-terms="${esc(r.staff)}" data-sal="${r.salary || 0}">${som(r.salary)} ✎</button></b></div>
-            ${r.bonuses ? `<div class="pl-kv"><span>Премии</span><b class="ok">+${som(r.bonuses)}</b></div>` : ""}
-            ${r.fines ? `<div class="pl-kv"><span>Штрафы</span><b class="bad">−${som(r.fines)}</b></div>` : ""}
-            <div class="pl-kv"><span>К выплате</span><b>${som(r.due)}</b></div>
-            <div class="pl-kv"><span>Выплачено</span><b>${som(r.paid)}</b></div>
-            <div class="pl-kv"><span>Остаток</span><b class="${r.balance > 0 ? "warn" : ""}">${som(r.balance)}</b></div></div>
-          <div class="pl-acts"><button class="btn sm" data-pen="fine" data-who="${esc(r.staff)}">− Штраф</button><button class="btn sm" data-pen="bonus" data-who="${esc(r.staff)}">+ Премия</button><button class="btn sm" data-pay="${esc(r.staff)}">Выплата</button></div></div>`;
-      body = `<div class="st-kpis">
-          <div class="sk"><small>Штрафы за месяц</small><b class="${t.fines ? "bad" : ""}">${som(t.fines)}</b><div class="was">${plural(d.penalties.filter((x) => x.kind === "fine").length, "запись", "записи", "записей")}</div></div>
-          <div class="sk"><small>Премии</small><b class="${t.bonuses ? "ok" : ""}">${som(t.bonuses)}</b><div class="was">${plural(d.penalties.filter((x) => x.kind === "bonus").length, "запись", "записи", "записей")}</div></div>
-          <div class="sk"><small>Выплачено</small><b>${som(t.paid)}</b><div class="was">оклады ${som(t.salary)}</div></div>
-          <div class="sk"><small>Осталось выплатить</small><b class="${t.balance > 0 ? "warn" : ""}">${som(t.balance)}</b><div class="was">оклад + премии − штрафы − выплаты</div></div></div>
-        <div class="note pl-note">KPI — среднее из трёх долей: явка (отметился геолокацией, а не неявка), пришёл вовремя (до ${esc(d.shift_start || "начала смены")}), уборки с отчётом «до» и «после». Штрафы, премии и выплаты — те же, что в Telegram-дашборде.</div>
-        <div class="card"><div class="ch"><h3>Сотрудники</h3><button class="btn sm" data-pen="fine" data-who="">− Штраф / + премия</button></div>${d.people.length ? `<div class="pl-people">${d.people.map(person).join("")}</div>` : `<div class="empty-s">За этот месяц нет ни приходов, ни уборок, ни выплат.</div>`}</div>
-        <div class="card"><div class="ch"><h3>Штрафы и премии</h3></div><div class="pl-log">${d.penalties.length ? d.penalties.map((x) => `<div class="pl-r"><span class="pl-mk">${x.kind === "bonus" ? "🎁" : "⚠️"}</span><span class="pl-who"><b>${esc(x.staff)}</b> <span class="muted small">${esc(x.reason || "")}</span></span><span class="pl-t"><b class="${x.kind === "bonus" ? "ok" : "bad"}">${x.kind === "bonus" ? "+" : "−"}${som(x.amount)}</b> <span class="muted small">${esc(dShort(x.at))}</span></span><button class="pl-del" data-pdel="${x.id}" aria-label="Удалить">×</button></div>`).join("") : `<div class="empty-s">Штрафов и премий за месяц нет</div>`}</div></div>
-        <div class="card"><div class="ch"><h3>Выплаты</h3></div><div class="pl-log">${d.payments.length ? d.payments.map((x) => `<div class="pl-r"><span class="pl-mk">💸</span><span class="pl-who"><b>${esc(x.staff)}</b> <span class="muted small">${esc(x.note || "")}</span></span><span class="pl-t"><b>${som(x.amount)}</b> <span class="muted small">${esc(dShort(x.at))}</span></span><button class="pl-del" data-paydel="${x.id}" aria-label="Удалить">×</button></div>`).join("") : `<div class="empty-s">Выплат за месяц нет</div>`}</div></div>`;
+      const t = d.totals, KC = { presence: ["Явка", "#5B47E0"], on_time: ["Вовремя", "#0FA37F"], reports: ["Отчёты", "#F08A24"] };
+      const part = (r, k) => (r.parts.find((x) => x.key === k) || {}).pct;
+      const rg = (r, size) => rings(Object.keys(KC).map((k) => ({ v: part(r, k), c: KC[k][1] })), size, Object.keys(KC).map((k) => `${KC[k][0]} ${part(r, k) == null ? "нет данных" : part(r, k) + "%"}`).join(", "));
+      const ppl = d.people.slice().sort((a, b) => (b.kpi == null ? -1 : b.kpi) - (a.kpi == null ? -1 : a.kpi));
+      body = `<div class="gx-tiles q">${gtile({ hero: true, ic: "money", t: "Осталось выплатить", v: somS(t.balance) })}${gtile({ k: "pays", ic: "ok", c: "gr", t: "Выплачено", v: somS(t.paid) })}${gtile({ k: "pens", ic: "heart", c: "sky", t: "Премии", v: somS(t.bonuses) })}${gtile({ k: "pens", ic: "late", c: "re", t: "Штрафы", v: somS(t.fines) })}</div>
+        <div class="card"><div class="ch"><h3>Рейтинг команды</h3><span class="gx-lg">${Object.values(KC).map(([n, c]) => `<i style="background:${c}"></i>${n} `).join("")}</span></div>${ppl.length ? `<div class="gx-league">${ppl.map((r, i) => `<button data-info="tm:${esc(r.staff)}"><span class="gx-av">${rg(r, 60)}<em>${esc(r.staff.trim().charAt(0).toUpperCase())}</em></span><span class="m"><b>${r.kpi != null ? `<i class="gx-pl p${i + 1}">${i + 1}</i>` : ""}${esc(r.staff)}</b><span><small>${r.due ? `к выплате ${somS(r.due)}` : ""}</small></span></span><span class="pt"><b>${r.kpi != null ? r.kpi : "—"}</b></span></button>`).join("")}</div>` : `<div class="empty-s">За этот месяц данных нет</div>`}</div>`;
+      const pens = () => d.penalties.length ? d.penalties.map((x) => `<div class="pl-r"><span class="pl-mk ${x.kind === "bonus" ? "ok" : "bad"}">${gi(x.kind === "bonus" ? "heart" : "late")}</span><span class="pl-who"><b>${esc(x.staff)}</b> <span class="muted small">${esc(x.reason || "")}</span></span><span class="pl-t"><b class="${x.kind === "bonus" ? "ok" : "bad"}">${x.kind === "bonus" ? "+" : "−"}${som(x.amount)}</b> <span class="muted small">${esc(dShort(x.at))}</span></span><button class="pl-del" data-pdel="${x.id}" aria-label="Удалить">×</button></div>`).join("") : `<div class="empty-s">За месяц записей нет</div>`;
+      SHOW.pens = () => info("Премии и штрафы", `<div class="pl-acts"><button class="btn" data-pen="bonus" data-who="">+ Премия</button><button class="btn" data-pen="fine" data-who="">− Штраф</button></div><div class="pl-log">${pens()}</div>`, act);
+      SHOW.pays = () => info("Выплаты", `<div class="pl-log">${d.payments.length ? d.payments.map((x) => `<div class="pl-r"><span class="pl-who"><b>${esc(x.staff)}</b> <span class="muted small">${esc(x.note || "")}</span></span><span class="pl-t"><b>${som(x.amount)}</b> <span class="muted small">${esc(dShort(x.at))}</span></span><button class="pl-del" data-paydel="${x.id}" aria-label="Удалить">×</button></div>`).join("") : `<div class="empty-s">Выплат за месяц нет</div>`}</div>`, act);
+      SHOW.open = (k) => { const r = d.people.find((q) => q.staff === k.slice(3)); if (!r) return;
+        info(r.staff, `<div class="gx-who">${rg(r, 132)}<div><b>${r.kpi != null ? r.kpi : "—"}</b><small>из 100</small></div></div>
+          <div class="gx-crit">${r.parts.map((x) => `<div><span>${esc((KC[x.key] || [x.label])[0])}</span>${seg10(Math.round((x.pct || 0) / 10))}<b>${x.pct}%</b></div>`).join("")}</div>
+          ${kv([r.cleanings && ["Уборок", `${r.cleanings} · ${tm(r.avg, r.est_med)}`], r.late && ["Опозданий", r.late, "warn"], r.absent && ["Неявок", r.absent, "bad"], ["Оклад", `<button class="lnk" data-terms="${esc(r.staff)}" data-sal="${r.salary || 0}">${som(r.salary)} ✎</button>`], r.bonuses && ["Премии", "+" + som(r.bonuses), "ok"], r.fines && ["Штрафы", "−" + som(r.fines), "bad"], ["Выплачено", som(r.paid)], ["Осталось", som(r.balance), r.balance > 0 ? "warn" : ""]])}
+          <div class="pl-acts"><button class="btn" data-pen="bonus" data-who="${esc(r.staff)}">+ Премия</button><button class="btn" data-pen="fine" data-who="${esc(r.staff)}">− Штраф</button><button class="btn primary" data-pay="${esc(r.staff)}">Выплата</button></div>`, act); };
+      SHOW.how = () => info("Как считаем", `<ul class="gx-ul"><li><b>Оценка</b> — среднее трёх колец.</li><li><b>Явка</b>: дни с отметкой, а не неявки.</li><li><b>Вовремя</b>: приход до ${esc(d.shift_start || "начала смены")}.</li><li><b>Отчёты</b>: уборки, где прислали и «до», и «после».</li><li>Осталось = оклад + премии − штрафы − выплаты.</li></ul>`);
     } else {
       const d = await get("/staff/supplies");
       if (stale(seq)) return;
       const row = (r, bought) => `<div class="pl-r pl-buy${bought ? " done" : ""}"><button class="pl-chk" data-buy="${r.id}" data-b="${bought ? 0 : 1}" aria-label="${bought ? "Вернуть в список" : "Куплено"}">${bought ? "✓" : ""}</button>
         <span class="pl-who">${esc(r.item)}${r.qty > 1 ? ` <b>×${r.qty}</b>` : ""}</span><span class="pl-t muted small">${r.apartment ? `${esc(r.apartment)} · ` : ""}${esc(r.staff_name || "")} · ${esc(dShort(bought ? r.bought_at : r.created_at))}</span>
         <button class="pl-del" data-sdel="${r.id}" aria-label="Удалить">×</button></div>`;
-      body = `<div class="card"><div class="ch"><h3>Добавить в список</h3></div>
-          <form id="pl-add" class="pl-form"><input id="pl-item" maxlength="80" placeholder="Что купить" autocomplete="off" /><input id="pl-qty" type="number" inputmode="numeric" min="1" placeholder="Кол-во" /><input id="pl-apt" maxlength="20" placeholder="Квартира" /><button class="btn primary">Добавить</button></form>
-          <div class="note" style="margin-top:8px">Горничные добавляют через бота: «нужно 103 полотенца 2, шампунь». Строки «купить…» и «нет…» из темы «Поломки» попадают сюда сами.</div></div>
-        ${d.summary.length ? `<div class="card"><div class="ch"><h3>Итого купить · ${d.open.length}</h3></div><div class="pl-sum">${d.summary.map((a) => `<span class="pl-chip"><b>${esc(a.item)}</b>${a.qty > 1 ? ` ×${a.qty}` : ""}${a.apartments.length ? ` <small>${esc(a.apartments.join(", "))}</small>` : ""}</span>`).join("")}</div></div>
-          <div class="card"><div class="ch"><h3>Заявки</h3><span class="muted small">отметьте купленное</span></div><div class="pl-log">${d.open.map((r) => row(r, false)).join("")}</div></div>` : `<div class="card"><div class="empty-s">Список закупок пуст 👍</div></div>`}
+      body = `<div class="card"><form id="pl-add" class="pl-form"><input id="pl-item" maxlength="80" placeholder="Что купить" autocomplete="off" /><input id="pl-qty" type="number" inputmode="numeric" min="1" placeholder="Кол-во" /><input id="pl-apt" maxlength="20" placeholder="Квартира" /><button class="btn primary">Добавить</button></form></div>
+        ${d.open.length ? `<div class="card"><div class="ch"><h3>Купить</h3><span class="gx-lg">${d.open.length}</span></div><div class="pl-log">${d.open.map((r) => row(r, false)).join("")}</div></div>` : none("bag", "Список пуст")}
         ${d.bought.length ? `<details class="card pl-bought"><summary><h3>Куплено · ${d.bought.length}</h3></summary><div class="pl-log">${d.bought.map((r) => row(r, true)).join("")}</div></details>` : ""}`;
+      SHOW.how = () => info("Как добавить", `<ul class="gx-ul"><li>Горничные пишут боту: «нужно 103 полотенца 2, шампунь».</li><li>Строки «купить…» и «нет…» из темы «Поломки» попадают сюда сами.</li></ul>`);
     }
-    $("main").innerHTML = `${head}<div class="pl-wrap">${body}</div>`;
-    const on = document.querySelector(".tabs2 a.is-on"); if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 12;
-    $("pl-seg").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (!b || b.dataset.view === st.view) return; st.view = b.dataset.view; st.all = false; navigate(); });
-    const om = $("pl-miss"); if (om) om.addEventListener("change", () => { st.onlyMissed = om.checked; st.all = false; navigate(); });
+    $("main").innerHTML = `<div class="gx pl-wrap">${gHead(tabs)}${nav}${body}${SHOW.how ? how : ""}</div>`;
+    $("pl-seg").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (!b || b.dataset.view === st.view) return; st.view = b.dataset.view; navigate(); });
     const f = $("pl-add");
     if (f) f.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -2608,14 +2549,18 @@
       try { await post("/staff/supplies", { item, qty: parseInt($("pl-qty").value, 10) || 1, apartment: $("pl-apt").value.trim() || null }); navigate(); }
       catch (err) { toast(err.message); }
     });
-    onMain(async (e) => {
+    onMain(act);
+    // the same buttons work on the page and inside a sheet; a finished action closes the sheet
+    async function act(e) {
+      const redo = () => { closeModal(); navigate(); };
+      const inf = e.target.closest("[data-info]");
+      if (inf) { const k = inf.dataset.info; if (SHOW[k]) SHOW[k](); else if (k && SHOW.open) SHOW.open(k); return; }
       const mon = e.target.closest("[data-mon]");
-      if (mon && !mon.disabled) { st.ym = ymShift(st.ym, parseInt(mon.dataset.mon, 10)); st.all = false; return navigate(); }
-      if (e.target.closest("[data-more]")) { st.all = true; return navigate(); }
+      if (mon && !mon.disabled) { st.ym = ymShift(st.ym, parseInt(mon.dataset.mon, 10)); return navigate(); }
       const dd = S.cache.staffDays || {}, aptList = (dd.apartments || []).filter((a) => /\d/.test(a));
       const pickApt = (cur, fn) => aptPicker(aptList, cur, (v) => { if (aptList.includes(v)) fn(v); }, true);
       const rp = e.target.closest("[data-rep]");
-      if (rp) return pickApt("", async (apt) => { try { await post(`/staff/reports/${rp.dataset.rep}`, { apartment: apt }); toast(`Засчитано: ${apt}`); navigate(); } catch (err) { toast(err.message); } });
+      if (rp) return pickApt("", async (apt) => { try { await post(`/staff/reports/${rp.dataset.rep}`, { apartment: apt }); toast(`Засчитано: ${apt}`); redo(); } catch (err) { toast(err.message); } });
       const cn = e.target.closest("[data-clean]");
       if (cn) return cleanedForm(cn.dataset.clean, cn.dataset.day, (S.cache.staffTeam || {}).names);
       const sf = e.target.closest("[data-sfix]");
@@ -2627,14 +2572,14 @@
       const tr = e.target.closest("[data-terms]");
       if (tr) return termsForm(tr.dataset.terms, tr.dataset.sal);
       const pd = e.target.closest("[data-pdel]");
-      if (pd) { if (!confirm("Удалить эту запись?")) return; try { await del(`/staff/penalties/${pd.dataset.pdel}`); navigate(); } catch (err) { toast(err.message); } return; }
+      if (pd) { if (!confirm("Удалить эту запись?")) return; try { await del(`/staff/penalties/${pd.dataset.pdel}`); redo(); } catch (err) { toast(err.message); } return; }
       const pyd = e.target.closest("[data-paydel]");
-      if (pyd) { if (!confirm("Удалить эту выплату?")) return; try { await del(`/staff/pay/${pyd.dataset.paydel}`); navigate(); } catch (err) { toast(err.message); } return; }
+      if (pyd) { if (!confirm("Удалить эту выплату?")) return; try { await del(`/staff/pay/${pyd.dataset.paydel}`); redo(); } catch (err) { toast(err.message); } return; }
       const bu = e.target.closest("[data-buy]");
       if (bu) { try { await patch(`/staff/supplies/${bu.dataset.buy}`, { bought: bu.dataset.b === "1" }); navigate(); } catch (err) { toast(err.message); } return; }
       const sd = e.target.closest("[data-sdel]");
       if (sd) { try { await del(`/staff/supplies/${sd.dataset.sdel}`); navigate(); } catch (err) { toast(err.message); } }
-    });
+    }
   }
 
   async function debtsTab(tabs) {
@@ -2643,17 +2588,19 @@
     S.cache.debts = st;
     const d = await get(`/debts${st.past ? "?past=1" : ""}`);
     if (stale(seq)) return;
-    const items = d.items || [];
+    const items = (d.items || []).filter((x) => st.past ? x.when === "past" : x.when !== "past");
     const WHEN = { now: ["живёт сейчас", "b-acc"], next: ["заезд впереди", "b-blue"], past: ["выехал", "b-grey"] };
-    $("main").innerHTML = `<div class="page-head"><h1>Аналитика</h1></div>${tabs}
-      <div class="st-kpis" style="grid-template-columns:repeat(3, minmax(0, 1fr))"><div class="sk"><small>Долг по текущим и будущим броням</small><b class="${d.total ? "bad" : ""}">${usd2(d.total)}</b><div class="was">${plural(d.count || 0, "бронь", "брони", "броней")}</div></div>
-        ${st.past ? `<div class="sk"><small>Выехали за 60 дней, не отмечено оплаченным</small><b>${usd2(d.past_total)}</b><div class="was">часто это оплата, не отмеченная в RealtyCalendar</div></div>` : ""}</div>
-      <div class="card"><div class="ch"><h3>Брони с долгом</h3><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="db-past" ${st.past ? "checked" : ""} /> показать выехавших за 60 дней</label></div>
-        ${items.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Квартира</th><th>Гость</th><th>Даты</th><th>Когда</th><th>Сумма</th><th>Оплачено</th><th>Долг</th></tr></thead><tbody>
-          ${items.map((x) => { const w = WHEN[x.when] || WHEN.next; return `<tr class="click" data-bopen="${x.id}"><td><b>${esc(x.apartment)}</b></td><td>${esc(x.guest || "Гость")}${x.phone ? ` <span class="muted small">+${esc(x.phone)}</span>` : ""}</td><td class="muted small">${esc(dShort(x.checkin))} – ${esc(dShort(x.checkout))}</td><td><span class="badge ${w[1]}">${w[0]}</span></td><td>${usd2(x.amount)}</td><td>${usd2(x.paid)}</td><td class="bad"><b>${usd2(x.debt)}</b></td></tr>`; }).join("")}</tbody></table></div>
-          <div class="note" style="margin-top:8px">Долг = сумма брони минус то, что RealtyCalendar знает об оплате (предоплата, остаток долга, статус «оплачено»). Нажмите на строку — откроется бронь.</div>` : `<div class="ok">✓ Долгов нет</div>`}</div>`;
-    $("db-past").addEventListener("change", (e) => { st.past = e.target.checked; navigate(); });
-    onMain((e) => { const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); } });
+    const sum = st.past ? d.past_total : d.total;
+    $("main").innerHTML = `<div class="gx">${gHead(tabs, `<div class="seg" id="db-seg"><button data-past="0" class="${st.past ? "" : "is-on"}">Сейчас и впереди</button><button data-past="1" class="${st.past ? "is-on" : ""}">Выехали</button></div>`)}
+      <div class="gx-tiles two">${gtile({ hero: true, ic: "money", t: st.past ? "Не отмечено оплаченным" : "Нам должны", v: usd(sum || 0) })}${gtile({ ic: "cal", c: "sky", t: "Броней с долгом", v: items.length })}</div>
+      ${items.length ? `<div class="card gx-debts">${items.map((x) => { const w = WHEN[x.when] || WHEN.next, p = x.amount ? clamp(100 * (x.paid || 0) / x.amount) : 0; return `<button data-bopen="${x.id}"><b class="a">${esc(x.apartment)}</b><span class="m"><b>${esc(x.guest || "Гость")}</b><small>${esc(dShort(x.checkin))} – ${esc(dShort(x.checkout))}</small></span><span class="badge ${w[1]}">${w[0]}</span><b class="s">${usd(x.debt)}</b><span class="gx-line"><i style="width:${p}%"></i></span><small class="p">оплачено ${usd(x.paid || 0)} из ${usd(x.amount)}</small></button>`; }).join("")}</div>`
+        : `<div class="card gx-none"><span class="gx-ic gr">${gi("ok")}</span><b>Долгов нет</b></div>`}
+      ${how}</div>`;
+    onMain((e) => {
+      const p = e.target.closest("[data-past]"); if (p) { st.past = p.dataset.past === "1"; navigate(); return; }
+      if (e.target.closest("[data-info]")) return info("Как считаем", `<ul class="gx-ul"><li>Долг — сумма брони минус то, что RealtyCalendar знает об оплате.</li><li>«Выехали» — гости за последние 60 дней. Часто это оплата, которую не отметили в RealtyCalendar.</li></ul>`);
+      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); }
+    });
   }
 
   // ---- «Подключения»: one card per service, green works / orange needs action / grey off.
