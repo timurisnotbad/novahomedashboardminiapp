@@ -12,11 +12,11 @@ BST = {"status": "connected"}
 inbox.bridge_status = lambda fresh=False: dict(BST)
 inbox._bridge = lambda method, path, payload=None, timeout=20: BR.append((path, payload)) or {"id": "B%d" % len(BR)}
 
-JID = "77057788366@s.whatsapp.net"
+JID = "77000000366@s.whatsapp.net"
 with database.get_conn() as conn:
-    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wz', ?, '77057788366', 'Аскер', '2026-12-10T10:00:00')", (JID,))
+    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wz', ?, '77000000366', 'Гость Т', '2026-12-10T10:00:00')", (JID,))
     cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = ?", (JID,)).fetchone()[0]
-    conn.execute("INSERT OR REPLACE INTO wazzup_chats (chat_id, channel_id, chat_type, ext_chat_id) VALUES (?, 'ch1', 'whatsapp', '77057788366')", (cid,))
+    conn.execute("INSERT OR REPLACE INTO wazzup_chats (chat_id, channel_id, chat_type, ext_chat_id) VALUES (?, 'ch1', 'whatsapp', '77000000366')", (cid,))
 def chan():
     with database.get_conn() as conn:
         return conn.execute("SELECT channel FROM inbox_chats WHERE id = ?", (cid,)).fetchone()[0]
@@ -48,11 +48,11 @@ seen = []
 orig = inbox.store_message
 inbox.store_message = lambda msg, notify=True: seen.append(msg["id"]) or {"chat_id": cid}
 wazzup._handle({"messages": [
-    {"chatType": "whatsapp", "chatId": "77057788366", "messageId": "x1", "type": "text", "text": "hi", "dateTime": "2026-12-10T10:00:00Z"},
+    {"chatType": "whatsapp", "chatId": "77000000366", "messageId": "x1", "type": "text", "text": "hi", "dateTime": "2026-12-10T10:00:00Z"},
     {"chatType": "instagram", "chatId": "555", "messageId": "x2", "type": "text", "text": "ig", "dateTime": "2026-12-10T10:00:00Z"}]})
 assert seen == ["wz:x2"], seen
 BST["status"] = "offline"; seen.clear()
-wazzup._handle({"messages": [{"chatType": "whatsapp", "chatId": "77057788366", "messageId": "x3", "type": "text", "text": "hi", "dateTime": "2026-12-10T10:00:00Z"}]})
+wazzup._handle({"messages": [{"chatType": "whatsapp", "chatId": "77000000366", "messageId": "x3", "type": "text", "text": "hi", "dateTime": "2026-12-10T10:00:00Z"}]})
 assert seen == ["wz:x3"], seen
 inbox.store_message = orig
 

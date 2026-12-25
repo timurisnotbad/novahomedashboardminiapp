@@ -10,7 +10,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, auth, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, standby, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
+from . import ai, auth, bodylimit, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, standby, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
 from .routers import (bookings, cleaning, control, dashboard, finance, occupancy, payments,
                       payrecon, payroll, penalties, prices, sync, tasks)
 from .routers import crm as crm_router
@@ -123,6 +123,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(bodylimit.BodyLimit)
 app.add_middleware(GZipMiddleware, minimum_size=1500)  # chat lists / bookings grids shrink 5-10x over the tunnel
 
 # API routers — every data endpoint requires a legitimate dashboard user
@@ -155,6 +156,25 @@ async def standby_gate(request, call_next):
     if getattr(app.state, "standby", False) and request.url.path != f"{config.API_PREFIX}/health":
         return HTMLResponse(standby.page(), status_code=503)
     return await call_next(request)
+
+
+# who may show our pages in a frame: the CRM itself (chats and payments are frames inside it); the Telegram Mini App
+# pages are also opened inside web.telegram.org. No other site can lay an invisible CRM under its own buttons.
+_FRAMES = "'self' https://web.telegram.org https://*.telegram.org https://t.me"
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    h, path = response.headers, request.url.path
+    h.setdefault("X-Content-Type-Options", "nosniff")  # a file is never guessed to be a page or a script
+    h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    frames = "'self'" if path.startswith(("/crm", "/g/")) else _FRAMES
+    pages = "" if path.startswith(config.API_PREFIX) else "; object-src 'none'; base-uri 'self'"  # a PDF needs the browser's viewer
+    h.setdefault("Content-Security-Policy", f"frame-ancestors {frames}{pages}")
+    if config.WEBAPP_URL.startswith("https"):
+        h.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 
 
 @app.middleware("http")

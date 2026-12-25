@@ -1,0 +1,6 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.use_as_origin"],
+    "target": { "namespace": "android_app", "package_name": "uz.novahome.crm", "sha256_cert_fingerprints": ["14:B7:D2:18:B8:20:6F:81:E9:83:65:D0:B4:3A:70:E4:0C:FD:7E:94:4C:B5:11:D6:04:69:AD:D9:CA:24:E0:BF"] }
+  }
+]

@@ -5,12 +5,12 @@ database.init_db(); inbox.init_db(); crm.init_db(); crm_ext.init_db(); docs.init
 d = lambda n: (date.today() + timedelta(days=n)).isoformat()
 with database.get_conn() as conn:
     cols = [r[1] for r in conn.execute("PRAGMA table_info(bookings)").fetchall()]
-    row = {"id": 770001, "apartment_id": 3, "apartment_name": "B-003", "begin_date": d(5), "end_date": d(11), "client_name": "Reham Osman", "client_phone": "+971505200873",
+    row = {"id": 770001, "apartment_id": 3, "apartment_name": "B-003", "begin_date": d(5), "end_date": d(11), "client_name": "Test Osman", "client_phone": "+971500000321",
            "status": "booked", "is_delete": 0, "amount": 570, "days_count": 6, "prepayment": 200}
     row = {k: v for k, v in row.items() if k in cols}
     conn.execute(f"INSERT OR REPLACE INTO bookings ({','.join(row)}) VALUES ({','.join('?'*len(row))})", list(row.values()))
-    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wa', 'reham@c.us', '971505200873', 'Reham Abdalla', ?)", (d(0) + "T10:00:00",))
-    cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = 'reham@c.us'").fetchone()[0]
+    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wa', 'test@c.us', '971500000321', 'Test Abdalla', ?)", (d(0) + "T10:00:00",))
+    cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = 'test@c.us'").fetchone()[0]
 SENT = []
 inbox.send = lambda chat_id, author, text="", media=None, mime=None, file_name=None, quoted_id=None: SENT.append((chat_id, author, text, media, mime, file_name)) or {"id": len(SENT)}
 inbox._phone_cache.update(at=0); inbox._pin_cache.update(at=0)

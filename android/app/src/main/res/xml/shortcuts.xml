@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutId="chats" android:shortcutShortLabel="@string/s_chats">
+        <intent android:action="android.intent.action.VIEW" android:data="https://app.novahomedashboard.com/crm/#messages" android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" android:targetPackage="uz.novahome.crm" />
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutId="grid" android:shortcutShortLabel="@string/s_grid">
+        <intent android:action="android.intent.action.VIEW" android:data="https://app.novahomedashboard.com/crm/#bookings" android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" android:targetPackage="uz.novahome.crm" />
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutId="cash" android:shortcutShortLabel="@string/s_cash">
+        <intent android:action="android.intent.action.VIEW" android:data="https://app.novahomedashboard.com/crm/#cash" android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" android:targetPackage="uz.novahome.crm" />
+    </shortcut>
+</shortcuts>

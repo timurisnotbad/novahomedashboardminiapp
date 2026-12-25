@@ -1,0 +1,45 @@
+// Nova Home CRM for Android: a Trusted Web Activity — the app opens https://app.novahomedashboard.com/crm/ full screen
+// in the phone's browser engine, so every release of the CRM reaches it without a new APK.
+// Signing: NOVA_KEYSTORE + NOVA_KEYSTORE_PASSWORD (the key is the owner's and is NOT in this public repository).
+plugins { id "com.android.application" }
+
+def host = "app.novahomedashboard.com"
+
+android {
+    namespace "uz.novahome.crm"
+    compileSdk 36
+    defaultConfig {
+        applicationId "uz.novahome.crm"
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+        manifestPlaceholders = [hostName: host]
+        resValue "string", "host", host
+        resValue "string", "launch_url", "https://${host}/crm/"
+        resValue "string", "asset_statements", "[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://${host}\" } }]".replace("\"", "\\\"")
+        resValue "string", "files_authority", "uz.novahome.crm.files"
+    }
+    signingConfigs {
+        release {
+            if (System.getenv("NOVA_KEYSTORE")) {
+                storeFile file(System.getenv("NOVA_KEYSTORE"))
+                storePassword System.getenv("NOVA_KEYSTORE_PASSWORD")
+                keyAlias "novacrm"
+                keyPassword System.getenv("NOVA_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    buildFeatures { resValues true }
+}
+
+dependencies { implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.7.4" }

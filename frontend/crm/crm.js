@@ -181,7 +181,7 @@
     S.route = r;
     const seq = ++S.navSeq;
     const TAB4 = ["home", "messages", "bookings", "cash"];
-    const navR = r === "analytics" && arg === "staff" ? "staff" : ({ revenue: "analytics", debts: "analytics", channels: "connections", integrations: "settings", commands: "settings", fields: "settings", pipelines: "settings", users: "settings" })[r] || r;
+    const navR = ({ revenue: "analytics", debts: "analytics", staff: "analytics", auto: "settings", connections: "settings", channels: "settings", integrations: "settings", commands: "settings", fields: "settings", pipelines: "settings", users: "settings" })[r] || r;
     document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === navR));
     document.querySelectorAll("#tabbar a").forEach((a) => a.classList.toggle("is-on", a.dataset.r === (TAB4.includes(r) ? r : "more")));
     $("side").classList.remove("open");
@@ -287,7 +287,7 @@
 
   // ---- home -----------------------------------------------------------------
   const minsW = (v) => v == null ? "—" : v < 1 ? "до 1 мин" : v < 60 ? `${Math.round(v)} мин` : (() => { const h = Math.floor(Math.round(v) / 60), m = Math.round(v) % 60; return h >= 10 || !m ? `${h} ч` : `${h} ч ${m} мин`; })();
-  const speedCls = (v) => v == null ? "" : v > 30 ? "bad" : v > 10 ? "warn" : "ok";
+  const speedCls = (v) => v == null ? "" : v > 15 ? "bad" : v > 5 ? "warn" : "ok";
   const SPEED = [["all", "Средний ответ"], ["new", "Новый клиент"], ["return", "После тишины"]];
   // how the team talks to guests (admin): real waiting times + the last AI review in short
   function reviewCard(v, sp, admin) {
@@ -296,7 +296,7 @@
     const run = !admin ? "" : `<button class="btn sm" id="hr-run" ${v.running ? "disabled" : ""}>${v.running ? "ИИ читает переписки…" : r ? "Разобрать заново" : "Разобрать за 7 дней"}</button>`;
     const err = v.error && !v.running ? `<div class="hr-err">Последний разбор не получился: ${esc(v.error)}</div>` : "";
     const head = `<div class="ch"><h3>Качество общения</h3><a href="#analytics/review">Подробнее</a></div>`;
-    const speed = sp ? `<div class="muted small">Как быстро отвечаем · 7 дней</div><div class="hr-sc c3">${SPEED.map(([k, n]) => `<div><b class="${speedCls(sp[k].avg)}">${minsW(sp[k].avg)}</b><small>${n.toLowerCase()}</small></div>`).join("")}</div>` : "";
+    const speed = sp ? `<div class="muted small">Как быстро отвечаем · 7 дней · норма до ${NORM} мин</div><div class="hr-sc c3">${SPEED.map(([k, n]) => `<div><b class="${speedCls(sp[k].avg)}">${minsW(sp[k].avg)}</b><small>${n.toLowerCase()}</small></div>`).join("")}</div>` : "";
     if (!r && !admin) return `<div class="card">${head}${speed}</div>`;
     if (!r) return `<div class="card">${head}${err}${speed}<div class="muted small">ИИ прочитает чаты за неделю: оценит вежливость, чистоту речи и продажи, покажет, что исправить и каких гостей вернуть. Оплата со счёта ИИ.</div><div class="hr-b">${run}</div></div>`;
     const s = r.scores || {}, t = (k, n) => `<div><b class="${sc(s[k])}">${s[k] == null ? "—" : s[k]}</b><small>${n}</small></div>`;
@@ -590,7 +590,7 @@
     if (stale(seq)) return;
     S.cache.clients = list;
     $("main").innerHTML = `
-      <div class="page-head"><h1>Клиенты</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="${API}/clients/export.xlsx" download>⬇ Excel</a>${S.me.role === "admin" ? `<a class="btn" href="${API}/backup/guests.xlsx" download title="Все гости и все брони, которые CRM получала из шахматки RealtyCalendar, включая пропавшие из календаря">🛟 Резервная копия гостей</a>` : ""}<button class="btn" id="c-import" title="Создать карточки для всех, кто есть в бронях и чатах">Подтянуть из броней и чатов</button><button class="btn primary" id="c-add">Добавить</button></div></div>
+      <div class="page-head"><h1>Клиенты</h1><div style="display:flex;gap:8px;flex-wrap:wrap">${S.me.role === "admin" ? `<a class="btn" href="${API}/clients/export.xlsx" download>⬇ Excel</a>` : ""}${S.me.role === "admin" ? `<a class="btn" href="${API}/backup/guests.xlsx" download title="Все гости и все брони, которые CRM получала из шахматки RealtyCalendar, включая пропавшие из календаря">🛟 Резервная копия гостей</a>` : ""}<button class="btn" id="c-import" title="Создать карточки для всех, кто есть в бронях и чатах">Подтянуть из броней и чатов</button><button class="btn primary" id="c-add">Добавить</button></div></div>
       <div class="toolbar"><input class="field grow" id="c-q" placeholder="Поиск: имя, телефон, email, комментарий" value="${esc(q)}" /><span class="muted small">${plural(list.length, "клиент", "клиента", "клиентов")}</span></div>
       <div class="chips"><button class="chip ${stf === null ? "is-on" : ""}" data-st="*">Все</button>${S.statuses.map((s) => `<button class="chip ${stf === s.name ? "is-on" : ""}" data-st="${esc(s.name)}" style="--c:${s.color}"><i></i>${esc(s.name)}</button>`).join("")}<button class="chip ${stf === "" ? "is-on" : ""}" data-st="">Без статуса</button>${S.me.role === "admin" ? `<a class="chip link" href="#fields">настроить</a>` : ""}</div>
       ${list.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Имя</th><th>Статус</th><th>Телефон</th><th>Визитов</th><th>Сумма</th><th>Последний выезд</th><th>Источник</th><th>Комментарий</th></tr></thead><tbody>
@@ -2080,7 +2080,7 @@
     $("modal-card").onclick = (e) => { if (e.target.closest("[data-close]")) closeModal(); };
   }
 
-  ROUTES.staff = () => { location.replace("#analytics/staff"); };  // the menu item «Уборки и приходы»
+  ROUTES.staff = () => { location.replace("#analytics/staff"); };  // old links and bookmarks
   ROUTES.analytics = async (tab) => {
     const admin = S.me.role === "admin";
     const open = admin || S.features.review_public !== false;  // «Общение» is open to the whole team
@@ -2256,6 +2256,20 @@
   // ---- «Общение» (v153): who answers how, as a game — points, levels, rings, goals; the AI review behind taps
   const BADGE = { fast: ["bolt", "Быстрее всех"], most: ["chat", "Больше всех ответов"], night: ["moon", "Ночная смена"], polite: ["heart", "Вежливее всех"], sales: ["bag", "Лучшие продажи"] };
   const CRIT = [["politeness", "Вежливость", "heart", "gr"], ["clean", "Чистота речи", "spark", "sky"], ["sales", "Продажи", "bag", "or"], ["clarity", "Ясность", "eye", ""]];
+  // v156: what a number is worth. Sources (checked 25.12.2026, quoted in «Откуда цифры»): Zendesk's story of Minor Hotels,
+  // the LQA checklist of luxury hotel inspections, Guesty (1000 conversations per channel), MIT / InsideSales study of 2007.
+  const NORM = 5;
+  const grade = (m) => m == null ? null : m <= NORM ? ["Отлично", "up"] : m <= 15 ? ["Нормально", "mid"] : m <= 60 ? ["Долго", "dn"] : ["Очень долго", "dn"];
+  const mark10 = (v) => v == null ? null : v >= 9 ? ["Отлично", "up"] : v >= 7 ? ["Хорошо", "up"] : v >= 5 ? ["Слабо", "mid"] : ["Плохо", "dn"];
+  const gword = (g) => g ? `<span class="gx-chip ${g[1]}">${g[0]}</span>` : "";
+  const PEERS = [[8, "8 мин", "Аренда квартир", "WhatsApp и SMS"], [3, "3 мин", "Отели люкс", "норма проверки LQA"], [50 / 60, "50 сек", "Anantara, Avani", "чат сети Minor Hotels"]];
+  const WAIT = [["5 мин", 100, ""], ["10 мин", 25, "в 4 раза ниже"], ["30 мин", 4.8, "в 21 раз ниже"]];
+  const HOWTO = {
+    politeness: ["Обратиться по имени хотя бы раз. Тон вежливый, без сухих ответов.", "60$", "Добрый день, Анна! Студия на эти даты стоит 60 $ за ночь. Забронировать для вас?"],
+    clean: ["Писать целыми словами: без сокращений, жаргона и сленга.", "здр, щас гляну скок стоит", "Здравствуйте! Сейчас проверю цену и отвечу через минуту."],
+    sales: ["Назвать минимум два варианта с ценой. Если даты заняты, сразу предложить замену.", "На эти даты занято.", "С 12 по 15 января студия занята. Есть квартира просторнее за 75 $ или такая же студия с 13 января. Что вам удобнее?"],
+    clarity: ["Повторить гостю детали брони, чтобы не осталось вопросов.", "Да, всё ок", "Подтверждаю: студия, 12–15 января, 2 гостя, 180 $. Заезд с 14:00, адрес пришлю утром."],
+  };
   const LV = { "Платина": "pl", "Золото": "go", "Серебро": "si", "Бронза": "br" };
   const lvl = (l) => l ? `<span class="gx-lv ${LV[l.name]}">${l.name}</span>` : `<span class="gx-lv">мало ответов</span>`;
   async function talkTab(tabs) {
@@ -2278,7 +2292,7 @@
     const TO = { "Серебро": ["Серебра", "Серебро"], "Золото": ["Золота", "Золото"], "Платина": ["Платины", "Платину"] }[Q.name] || ["", ""];
     const half = (ic, c, t, v) => `<div><span class="gx-ic ${c}">${gi(ic)}</span><p><b>${v == null ? "—" : v}</b><small>${t}</small></p><span class="gx-line"><i style="width:${clamp(v)}%"></i></span></div>`;
     const DUR = (v) => minsW(v).replace(/(\d) ч (\d+) мин/, "$1 ч $2 м");
-    const sp = (k, ic, c, t) => gtile({ k: "sp:" + k, ic, c, t, v: DUR(R[k].avg), chip: R[k].avg != null && R.prev[k] != null ? gchip(Math.round(R[k].avg - R.prev[k]), " мин", "down") : "" });
+    const sp = (k, ic, c, t) => gtile({ k: "sp:" + k, ic, c, t, v: DUR(R[k].avg), chip: gword(grade(R[k].avg)), extra: `<em class="gx-was">норма ${NORM} мин${R[k].avg != null && R.prev[k] != null ? `<br>было ${DUR(R.prev[k])}` : ""}</em>` });
     const miss = (R.new.missed || 0) + (R.return.missed || 0);
     const trend = (R.trend || []).map((x) => ({ v: x.fast, label: R.trend.length > 16 ? (parseInt(x.from.slice(8), 10) % 5 === 0 ? String(parseInt(x.from.slice(8), 10)) : "") : days === 7 ? C.WD[new Date(x.from + "T00:00").getDay()] : `${parseInt(x.from.slice(8), 10)}.${x.from.slice(5, 7)}`, big: x.fast == null ? "—" : x.fast + "%", small: `${x.from === x.to ? dShort(x.from) : dShort(x.from) + " – " + dShort(x.to)} · ${plural(x.n, "вопрос", "вопроса", "вопросов")}` }));
     const B = A && A.leads ? A.leads.bands.filter((b) => b.band !== "нет ответа") : [], bk = B.some((b) => b.booked) ? "booked" : "continued";
@@ -2296,20 +2310,26 @@
           ${league.length ? `<div class="gx-lg rk">${RING.map(([, t, c]) => `<i style="background:${c}"></i>${t} `).join("")}</div>` : ""}</div>
       </div>
       <div class="gx-t"><h2>Скорость ответов</h2>${daysSeg(days)}</div>
-      <div class="gx-tiles">${sp("all", "clock", "", "Средний ответ")}${sp("new", "hello", "gr", "Новому гостю")}${sp("return", "back", "sky", "После тишины")}${gtile({ k: "miss", ic: "miss", c: "or", t: "Без ответа", v: miss })}</div>
+      <div class="gx-tiles">${sp("all", "clock", "", "Средний ответ")}${sp("new", "hello", "gr", "Новому гостю")}${sp("return", "back", "sky", "После тишины")}${gtile({ k: "miss", ic: "miss", c: "or", t: "Без ответа", v: miss, chip: gword(miss ? ["Потеряли", "dn"] : ["Отлично", "up"]), extra: `<em class="gx-was">норма 0</em>` })}</div>
+      ${R.all.avg == null ? "" : `<div class="gx-2 eq">
+        <div class="card"><div class="ch"><h3>Сколько ждёт гость</h3></div><div class="gx-peers">${[[R.all.avg, DUR(R.all.avg), "Nova Home", "сейчас", 1], ...PEERS].map(([v, t, n, s, me]) => `<div class="${me ? "me " + grade(v)[1] : ""}"><p><b>${n}</b><small>${s}</small><em>${t}</em></p><span><i style="width:${Math.max(1.5, 100 * v / Math.max(R.all.avg, 8)).toFixed(1)}%"></i></span></div>`).join("")}</div></div>
+        <div class="card"><div class="ch"><h3>Гость не ждёт</h3></div><p class="gx-p">Пока мы молчим, он пишет другому отелю.</p><div class="gx-wait">${WAIT.map(([t, h, s], i) => `<div><em class="${i ? "bad" : ""}">${s || "лучший шанс"}</em><i style="height:${h}%" class="${i ? "bad" : ""}"></i><b>${t}</b></div>`).join("")}</div><small class="gx-was">шанс договориться с гостем, если ответить через…</small></div>
+      </div>
+      <button class="gx-how" data-info="src">${gi("q")}Откуда цифры</button>`}
       <div class="${conv.some((x) => x.v != null) ? "gx-2 eq" : ""}">
         <div class="card"><div class="ch"><h3>Ответы за 15 минут</h3></div>${bars("sp-tr", trend, { max: 100, goal: 80, goalText: "цель 80%" })}</div>
         ${conv.some((x) => x.v != null) ? `<div class="card"><div class="ch"><h3>${bk === "booked" ? "Быстрее ответ — больше броней" : "Быстрее ответ — чаще пишут дальше"}</h3></div>${bars("sp-cv", conv, {})}</div>` : ""}
       </div>
       <div class="gx-t"><h2>Оценка ИИ</h2>${hist.length > 1 ? `<select class="gx-sel" id="rv-pick" aria-label="Период разбора">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}</option>`).join("")}</select>` : r && rep ? `<span class="gx-lg">${esc(per(r))}</span>` : ""}${admin ? `<button class="gx-pill ic" data-info="set" aria-label="Настройки разбора">${gi("gear")}</button>` : ""}</div>
       ${running ? `<div class="card gx-run"><i></i>ИИ читает переписки, 1–3 минуты</div>` : L.last_error ? `<div class="card note bad">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>` : ""}
-      ${rep ? `<div class="gx-tiles q">${CRIT.map(([k, t, ic, c]) => gtile({ k: "cr:" + k, ic, c, t, v: `${s[k] == null ? "—" : s[k]}<small>/10</small>`, extra: seg10(s[k]) })).join("")}</div>
-        <div class="gx-links">${sheets.map(([k, ic, c, t, n]) => `<button data-info="${k}"><span class="gx-ic ${c}">${gi(ic)}</span><b>${t}</b><em>${n}</em></button>`).join("")}</div>` : running ? "" : `<div class="card gx-none"><span class="gx-ic">${gi("spark")}</span><b>Разбора ещё нет</b>${admin ? `<button class="btn primary" data-info="set">Настроить</button>` : ""}</div>`}
+      <div class="gx-tiles q">${CRIT.map(([k, t, ic, c]) => gtile({ k: "cr:" + k, ic, c, t, v: rep ? `${s[k] == null ? "—" : s[k]}<small>/10</small>` : "Как надо", chip: gword(mark10(s[k])), extra: rep ? seg10(s[k]) : "" })).join("")}</div>
+      ${rep ? `<div class="gx-links">${sheets.map(([k, ic, c, t, n]) => `<button data-info="${k}"><span class="gx-ic ${c}">${gi(ic)}</span><b>${t}</b><em>${n}</em></button>`).join("")}</div>` : running ? "" : `<div class="card gx-none"><span class="gx-ic">${gi("spark")}</span><b>Разбора ещё нет</b>${admin ? `<button class="btn primary" data-info="set">Настроить</button>` : ""}</div>`}
       ${how}</div>`;
     wireBars("sp-tr", trend, trend.reduce((a, x, i) => x.v != null ? i : a, trend.length - 1)); wireBars("sp-cv", conv, conv.findIndex((x) => x.v != null));
 
-    const crit = (k) => { const [, t] = CRIT.find((x) => x[0] === k), list = (rep.remarks || []).filter((x) => x.criterion === k), cn = (rep.counts || {})[k];
-      info(t, `<div class="gx-big">${s[k] == null ? "—" : s[k]}<small>/10</small></div>${seg10(s[k])}${cn ? `<p class="gx-p">${cn.n < 3 ? "Мало чатов, поэтому без оценки." : cn.bad ? `Замечания в ${cn.bad} из ${plural(cn.n, "чата", "чатов", "чатов")}.` : `Без замечаний, ${plural(cn.n, "чат", "чата", "чатов")}.`}</p>` : ""}${list.map((x) => `<div class="gx-note"><p>${esc(x.note)}</p><div>${chat(x.chat)}${x.manager ? `<span>${esc(who(x.manager))}</span>` : ""}</div></div>`).join("")}`); };
+    const crit = (k) => { const [, t] = CRIT.find((x) => x[0] === k), [std, no, yes] = HOWTO[k], list = ((rep || {}).remarks || []).filter((x) => x.criterion === k), cn = ((rep || {}).counts || {})[k];
+      info(t, `${rep ? `<div class="gx-big">${s[k] == null ? "—" : s[k]}<small>/10</small>${gword(mark10(s[k]))}</div>${seg10(s[k])}` : ""}
+        <h3 class="gx-h3">Как в хорошем отеле</h3><p class="gx-p">${std}</p><div class="gx-pair"><div class="no"><small>Так не надо</small><p>${no}</p></div><div class="yes"><small>Так надо</small><p>${yes}</p></div></div>${list.length || cn ? `<h3 class="gx-h3">У нас</h3>` : ""}${cn ? `<p class="gx-p">${cn.n < 3 ? "Мало чатов, поэтому без оценки." : cn.bad ? `Замечания в ${cn.bad} из ${plural(cn.n, "чата", "чатов", "чатов")}.` : `Без замечаний, ${plural(cn.n, "чат", "чата", "чатов")}.`}</p>` : ""}${list.map((x) => `<div class="gx-note"><p>${esc(x.note)}</p><div>${chat(x.chat)}${x.manager ? `<span>${esc(who(x.manager))}</span>` : ""}</div></div>`).join("")}`); };
     const person = (n) => {
       const x = league.find((y) => y.name === n), p = R.people.find((y) => y.name === n) || {}, m = A && A.managers.find((y) => y.name === n), v = rep && (rep.managers || []).find((y) => y.name === n);
       const hrs = m ? m.hours.map((q, h) => ({ v: q, label: h % 6 === 0 ? String(h) : "", big: plural(q, "ответ", "ответа", "ответов"), small: `${h}:00–${h + 1}:00` })) : null;
@@ -2322,11 +2342,12 @@
         ${hrs ? `<h3 class="gx-h3">Когда отвечает</h3>${bars("wh-h", hrs)}` : ""}`);
       if (hrs) wireBars("wh-h", hrs, m.hours.indexOf(Math.max(...m.hours)));
     };
-    const who2 = (k) => { const l = R.people.filter((p) => p[k].avg != null).sort((a, b) => a[k].avg - b[k].avg); return l.length ? `<h3 class="gx-h3">Кто как отвечает</h3>${kv(l.map((p) => [esc(p.label), DUR(p[k].avg)]))}` : ""; };
+    const who2 = (k) => { const l = R.people.filter((p) => p[k].avg != null).sort((a, b) => a[k].avg - b[k].avg); return l.length ? `<h3 class="gx-h3">Кто как отвечает</h3>${kv(l.map((p) => [esc(p.label), DUR(p[k].avg), grade(p[k].avg)[1] === "dn" ? "bad" : ""]))}` : ""; };
     const CHN = { wa: "WhatsApp", wz: "WhatsApp", wac: "WhatsApp", tg: "Telegram", tgbot: "Telegram", ig: "Instagram", fb: "Facebook", bk: "Booking" };
     const SHOW = {
       how: () => info("Как считаем", `<ul class="gx-ul"><li><b>Оценка</b> от 0 до 100: половина — скорость, половина — качество. Пока разбора переписок нет, считается только скорость.</li><li><b>Скорость</b>: доля вопросов с 9 до 22, на которые ответили за 15 минут. Ночные не считаются.</li><li><b>Качество</b>: средний балл разбора переписок за вежливость, чистоту речи, продажи и ясность.</li><li><b>Неделя</b> начинается в понедельник с нуля. Победитель — у кого оценка выше.</li><li><b>Цель</b>: уровень выше, чем был у команды на прошлой неделе.</li><li><b>Чужое ожидание</b>: если вопрос пришёл до начала смены и сотрудник ответил сразу, как вышел, это снижает только оценку команды. Начало смены — первое сообщение после 3 часов тишины.</li><li><b>Уровни</b>: Серебро с 50, Золото с 70, Платина с 85.</li><li><b>Огонёк</b>: дни подряд, когда 80% ответов были быстрыми.</li><li><b>Оценка ИИ</b>: чем меньше чатов с замечаниями, тем выше балл. Правила каждую неделю одни.</li><li><b>После тишины</b>: гость молчал больше суток и написал снова.</li><li>Автоответ не считается. ИИ-ассистент и ответы с телефона в рейтинг не входят.</li></ul>`),
       miss: () => { const l = A && A.leads ? A.leads.lost : []; info("Без ответа", `<div class="gx-big">${miss}</div><p class="gx-p">Новые и вернувшиеся гости, которым не ответили за сутки.</p>${l.length ? `<h3 class="gx-h3">Пропали или ждут</h3><div class="gx-list">${l.map((x) => `<a href="#messages/${x.chat_id}"><span><b>${esc(x.name)}</b><small>${esc(CHN[x.channel] || "")} · ${esc(dtShort(x.at))}</small></span><em class="${x.waiting ? "bad" : ""}">${x.waiting ? "ждёт" : x.minutes == null ? "без ответа" : DUR(x.minutes)}</em></a>`).join("")}</div>` : ""}`); },
+      src: () => info("Откуда цифры", `<div class="gx-list">${[["Minor Hotels: 50 секунд", "Сеть Anantara, Avani, NH. Среднее время ответа в чате на сайте, по рассказу Zendesk.", "https://www.zendesk.com/customer/minor-hotels/"], ["Отели люкс: 3 минуты", "Чек-лист LQA, по которому тайные гости проверяют отели люкс: ответить на сообщение за 3 минуты.", "https://public-library.safetyculture.io/products/lqa-brand-standards-2023-unniumqmxrnojsxi"], ["Аренда квартир: 8 минут", "Среднее по WhatsApp, SMS и iMessage, по 1000 переписок на канал. Данные Guesty.", "https://www.guesty.com/blog/importance-of-response-times-in-short-term-rentals/"], ["Шанс ниже в 4 и в 21 раз", "Исследование MIT и InsideSales 2007 года: 15 000 заявок с сайтов, звонки в шести компаниях. Это не отели и не чаты, поэтому смотрите на порядок, а не на точную цифру.", "https://www.mortech.com/hubfs/docs/mit_study.pdf"]].map(([h, d, u]) => `<a href="${u}" target="_blank" rel="noopener"><span><b>${h}</b><small>${d}</small></span></a>`).join("")}</div><p class="gx-p">Цифр Hilton, Marriott и Radisson в открытом доступе мы не нашли. Норму 5 минут поставили сами по этим данным.</p>`),
       tips: () => info("Советы", `<p class="gx-lead">${esc(rep.summary || "")}</p><ol class="gx-ol">${(rep.recommendations || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>${(rep.strengths || []).length ? `<h3 class="gx-h3">Уже хорошо</h3>${rep.strengths.map((x) => `<div class="gx-note ok"><p>${esc(x)}</p></div>`).join("")}` : ""}`),
       problems: () => info("Примеры", (rep.problems || []).map((p) => `<div class="gx-ex2"><div><b>${esc(p.title)}</b>${chat(p.chat)}</div><p class="q">${esc(p.quote)}</p><p class="a">${esc(p.better)}</p><small>${esc(p.why)}</small></div>`).join("") || `<div class="empty-s">Примеров нет</div>`),
       lost: () => info("Вернуть гостей", (rep.lost || []).map((x) => `<div class="gx-note"><p><b>${esc(x.what)}</b></p><p>${esc(x.do)}</p><div>${chat(x.chat)}</div></div>`).join("") || `<div class="empty-s">Возвращать некого</div>`),
@@ -2360,7 +2381,7 @@
       else if (k.startsWith("who:")) person(k.slice(4));
       else if (k.startsWith("cr:")) crit(k.slice(3));
       else if (k.startsWith("sp:")) { const x = R[k.slice(3)], t = { all: "Средний ответ", new: "Новому гостю", return: "После тишины" }[k.slice(3)];
-        info(t, `<div class="gx-big">${DUR(x.avg)}</div>${kv([R.prev[k.slice(3)] != null && ["Было раньше", DUR(R.prev[k.slice(3)])], ["Половина быстрее", DUR(x.median)], ["Днём, 9–22", DUR(x.day)], ["Ночью", DUR(x.night)], ["Вопросов", x.n], k !== "sp:all" && ["Без ответа за сутки", x.missed, x.missed ? "bad" : ""]])}${who2(k.slice(3))}`); }
+        info(t, `<div class="gx-big">${DUR(x.avg)}${gword(grade(x.avg))}</div>${kv([["Норма", `до ${NORM} мин`], R.prev[k.slice(3)] != null && ["Было раньше", DUR(R.prev[k.slice(3)])], ["Половина быстрее", DUR(x.median)], ["Днём, 9–22", DUR(x.day)], ["Ночью", DUR(x.night)], ["Вопросов", x.n], k !== "sp:all" && ["Без ответа за сутки", x.missed, x.missed ? "bad" : ""]])}${who2(k.slice(3))}`); }
     });
     const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });
     if (S.cache.rvLost) { S.cache.rvLost = false; if (rep) SHOW.lost(); }

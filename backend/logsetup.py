@@ -5,6 +5,7 @@ bot and the server print is also written to logs/<name>.log. Send those files
 when something breaks.
 """
 import logging
+import re
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -14,6 +15,9 @@ LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
 
 def setup(name: str) -> Path:
     """Attach a rotating UTF-8 file handler to the root logger. Returns the path."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _NoKeysFilter) for f in access.filters):
+        access.addFilter(_NoKeysFilter())
     try:
         LOG_DIR.mkdir(exist_ok=True)
     except Exception:  # noqa: BLE001 — read-only folder: keep the console only
@@ -36,6 +40,16 @@ def setup(name: str) -> Path:
     if root.level > logging.INFO or root.level == logging.NOTSET:
         root.setLevel(logging.INFO)
     return path
+
+
+class _NoKeysFilter(logging.Filter):
+    """The request log without the personal keys and guest tokens that travel in addresses."""
+    KEYS = re.compile(r"((?:[?&](?:k|okey|token|key|sig|s)=)|/g/|/checkin/)[^&\s/?]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self.KEYS.sub(r"\1…", a) if isinstance(a, str) else a for a in record.args)
+        return True
 
 
 class _RedactFilter(logging.Filter):

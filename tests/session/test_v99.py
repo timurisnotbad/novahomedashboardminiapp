@@ -4,9 +4,9 @@ database.init_db(); inbox.init_db(); crm.init_db(); crm_ext.init_db()
 SENT = []
 inbox.send = lambda chat_id, author, text, *a, **k: SENT.append((chat_id, author, text)) or {"id": 1}
 assert inbox.guest_language({"id": 0, "phone": "998901234567"}) == "ru"
-assert inbox.guest_language({"id": 0, "phone": "971524507923"}) == "en"
+assert inbox.guest_language({"id": 0, "phone": "971500000923"}) == "en"
 assert inbox.guest_language({"id": 0, "phone": "79161234567"}) == "ru"
-r = inbox.on_missed_call("971524507923@s.whatsapp.net", "CALL1", "timeout")
+r = inbox.on_missed_call("971500000923@s.whatsapp.net", "CALL1", "timeout")
 assert r["replied"] and r["lang"] == "en" and SENT[-1][1] == "Автоответ" and SENT[-1][2].startswith("Hello! We missed your call"), (r, SENT)
 cid = r["chat_id"]
 c = inbox.get_chat(cid); assert c["unread"] == 1 and c["last_text"].startswith("📞") and c["last_dir"] == "in", c
@@ -14,8 +14,8 @@ with database.get_conn() as conn:
     assert conn.execute("SELECT kind, text FROM inbox_messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (cid,)).fetchone()["kind"] == "call"
     # the fake send() stored nothing: emulate the auto-reply row for the cooldown check
     conn.execute("INSERT INTO inbox_messages (chat_id, wa_id, direction, author, kind, text, status, at, rev) VALUES (?, 'x1', 'out', 'Автоответ', 'text', 'hi', 'sent', ?, 1)", (cid, inbox._now()))
-assert inbox.on_missed_call("971524507923@s.whatsapp.net", "CALL1", "timeout").get("dup")  # same call twice
-n = len(SENT); r = inbox.on_missed_call("971524507923@s.whatsapp.net", "CALL2", "reject"); assert not r["replied"] and len(SENT) == n  # cooldown 2 h
+assert inbox.on_missed_call("971500000923@s.whatsapp.net", "CALL1", "timeout").get("dup")  # same call twice
+n = len(SENT); r = inbox.on_missed_call("971500000923@s.whatsapp.net", "CALL2", "reject"); assert not r["replied"] and len(SENT) == n  # cooldown 2 h
 # russian number, custom text, switch off
 crm.set_setting("missed_call_ru", "Перезвоним!")
 r = inbox.on_missed_call("998901234567@s.whatsapp.net", "CALL3", "timeout"); assert r["lang"] == "ru" and SENT[-1][2] == "Перезвоним!", (r, SENT[-1])

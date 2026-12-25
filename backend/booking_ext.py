@@ -191,6 +191,12 @@ def status() -> dict:
             "hook_url": f"{(config.WEBAPP_URL or '').split('?')[0].rstrip('/')}{config.API_PREFIX}/inbox/ext"}
 
 
+def _extranet(url) -> str:
+    """Only a link to the extranet itself: it becomes «Открыть в экстранете» in the chat."""
+    u = str(url or "")[:300]
+    return u if u.startswith("https://admin.booking.com/") else ""
+
+
 def _jid(reservation: str, guest: str) -> str:
     key = re.sub(r"\D", "", reservation or "") or hashlib.sha1((guest or "").strip().lower().encode()).hexdigest()[:12]
     return f"bk:{key}"
@@ -240,7 +246,7 @@ def ingest(payload: dict, imported: bool = False, unread_item: bool = False) -> 
                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          (c["id"], reservation, guest, payload.get("checkin"), payload.get("checkout"), payload.get("room"),
                           datetime.now().isoformat(timespec="seconds"), payload.get("guests"), payload.get("total"), payload.get("lang"),
-                          (payload.get("raw") or "")[:6000], (payload.get("url") or "")[:300]))
+                          (payload.get("raw") or "")[:6000], _extranet(payload.get("url"))))
             inbox._ext_meta_cache["at"] = 0.0  # noqa: SLF001 — the chat list shows the new stay at once
     linked = None
     if c:

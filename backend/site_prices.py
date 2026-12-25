@@ -132,6 +132,8 @@ def feed(start: str = "", days: int = 60, apartment: str = "", preview: bool = F
     data = {"enabled": True, "currency": "USD", "symbol": "$", "book_url": st["book_url"], "from": d0.isoformat(),
             "days": days, "updated": updated, "apartments": out,
             "generated": datetime.now().isoformat(timespec="seconds")}
+    if len(_cache) > 60:  # the question is free text from anybody
+        _cache.clear()
     _cache[key] = (time.time(), data)
     return data
 

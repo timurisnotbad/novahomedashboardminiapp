@@ -27,17 +27,17 @@ def fake(method, url, timeout=20, headers=None, json=None):
 wazzup.requests.request = fake
 
 with database.get_conn() as conn:
-    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wz', '77057788366@c.us', '77057788366', 'A', '2026-12-10T10:00:00')")
-    cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = '77057788366@c.us'").fetchone()[0]
-    conn.execute("INSERT OR REPLACE INTO wazzup_chats (chat_id, channel_id, chat_type, ext_chat_id) VALUES (?, 'ch1', 'whatsapp', '77057788366')", (cid,))
+    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wz', '77000000366@c.us', '77000000366', 'A', '2026-12-10T10:00:00')")
+    cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = '77000000366@c.us'").fetchone()[0]
+    conn.execute("INSERT OR REPLACE INTO wazzup_chats (chat_id, channel_id, chat_type, ext_chat_id) VALUES (?, 'ch1', 'whatsapp', '77000000366')", (cid,))
 try:
-    wazzup.send({"jid": "77057788366@c.us", "text": "Здравствуйте"}); raise SystemExit("must fail")
+    wazzup.send({"jid": "77000000366@c.us", "text": "Здравствуйте"}); raise SystemExit("must fail")
 except inbox.BridgeError as e:
     t = str(e)
     assert t.startswith("Wazzup: POST_MESSAGE_ERROR · Message was not sent — канал 998901112233 в Wazzup: телефон"), t
 STATE["st"] = "active"
 try:
-    wazzup.send({"jid": "77057788366@c.us", "text": "Здравствуйте"}); raise SystemExit("must fail")
+    wazzup.send({"jid": "77000000366@c.us", "text": "Здравствуйте"}); raise SystemExit("must fail")
 except inbox.BridgeError as e:
     assert str(e) == "Wazzup: POST_MESSAGE_ERROR · Message was not sent", str(e)
 assert wazzup._state["send_error"]["text"].startswith("Wazzup: POST_MESSAGE_ERROR"), wazzup._state

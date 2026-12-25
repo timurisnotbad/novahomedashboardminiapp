@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nova CRM</string>
+    <string name="s_chats">Чаты</string>
+    <string name="s_grid">Шахматка</string>
+    <string name="s_cash">Оплаты</string>
+    <color name="ink">#16162A</color>
+    <color name="bar">#FFFFFF</color>
+    <color name="ground">#F6F7FB</color>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@color/bar</item>
+        <item name="android:navigationBarColor">@color/ground</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="App.Launch" parent="App">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

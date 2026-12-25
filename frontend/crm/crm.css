@@ -1263,3 +1263,12 @@ button.gx-tile, .gx-links button, .gx-league button, .gx-rank button { transitio
 }
 @media (prefers-reduced-motion:no-preference) { .gx-rings .v { animation:gxring .8s cubic-bezier(.2,.8,.2,1); } .gx-plot i.v { animation:gxbar .5s cubic-bezier(.2,.8,.2,1); transform-origin:bottom; } }
 @keyframes gxring { from { stroke-dashoffset:0; stroke-dasharray:0 1000; } } @keyframes gxbar { from { clip-path:inset(100% 0 0 0); } to { clip-path:inset(0); } }
+/* v156: what a number is worth */
+.gx-chip.mid { background:#FEF0DC; color:#9A5700; }
+.gx-was { font-style:normal; font-size:12.5px; color:var(--label-2); margin-top:6px; line-height:1.35; } .gx-tile > .gx-was { min-height:1.35em; }
+.gx-peers { display:flex; flex-direction:column; gap:15px; } .gx-peers p { display:flex; align-items:baseline; gap:8px; margin:0 0 7px; } .gx-peers small { color:var(--label-2); font-size:13px; } .gx-peers em { margin-left:auto; font-style:normal; font-weight:700; font-size:17px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.gx-peers span { display:block; height:10px; border-radius:99px; background:#F0EFF8; } .gx-peers i { display:block; height:100%; border-radius:99px; background:#0FA37F; } .gx-peers .dn i { background:#D9443B; } .gx-peers .mid i { background:#F08A24; } .gx-peers .dn em { color:#C0322A; font-size:22px; }
+.gx-wait { display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; height:190px; margin-top:12px; } .gx-wait > div { display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:7px; min-height:0; text-align:center; }
+.gx-wait i { width:min(74px, 80%); border-radius:12px 12px 4px 4px; background:#0FA37F; flex:0 1 auto; min-height:7px; } .gx-wait i.bad { background:#D9443B; } .gx-wait em { font-style:normal; font-size:13px; font-weight:700; color:#15794B; } .gx-wait em.bad { color:#C0322A; } .gx-wait b { font-size:15px; }
+.gx-wait + .gx-was { display:block; text-align:center; }
+.gx-pair { display:flex; flex-direction:column; gap:10px; } .gx-pair > div { border-radius:16px; padding:11px 14px; } .gx-pair small { font-weight:700; font-size:12.5px; } .gx-pair p { margin:3px 0 0; line-height:1.42; } .gx-pair .no { background:var(--red-soft); } .gx-pair .no small { color:#C0322A; } .gx-pair .yes { background:#E9F7F2; } .gx-pair .yes small { color:#15794B; }

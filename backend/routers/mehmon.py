@@ -1,5 +1,4 @@
 """E-mehmon registration (v145): the guest's page (personal link), the CRM page, the Chrome extension."""
-import hmac
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -84,7 +83,7 @@ def setup(payload: dict, user: dict = Depends(admin_user)):  # noqa: B008
 
 @crm.get("/extension.zip")
 def extension(user: dict = Depends(current_user)):  # noqa: B008
-    return Response(mehmon.extension_zip(), media_type="application/zip",
+    return Response(mehmon.extension_zip(user["id"]), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="nova-emehmon.zip"', "Cache-Control": "no-store"})
 
 
@@ -160,7 +159,7 @@ def staff_add(bid: int, payload: dict, user: dict = Depends(current_user)):  # n
 
 # ---- extension ------------------------------------------------------------------
 def _ext(response: Response, x_mehmon_token: str = Header(default="")):  # noqa: B008
-    if not hmac.compare_digest((x_mehmon_token or "").encode(), mehmon.token().encode()):
+    if not mehmon.token_ok(x_mehmon_token):
         raise HTTPException(status_code=403, detail="Ключ расширения не подходит — скачайте расширение из CRM заново")
     response.headers["Cache-Control"] = "no-store"
 

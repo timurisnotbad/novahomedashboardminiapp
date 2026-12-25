@@ -445,8 +445,8 @@ def create_user(name: str, email: str, password: str, role: str = "manager") -> 
     email = email.strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise ValueError("Некорректный email")
-    if len(password) < 6:
-        raise ValueError("Пароль — не короче 6 символов")
+    if len(password) < 8:
+        raise ValueError("Пароль — не короче 8 символов")
     with database.get_conn() as conn:
         if conn.execute("SELECT 1 FROM crm_users WHERE email = ?", (email,)).fetchone():
             raise ValueError("Пользователь с таким email уже есть")
@@ -473,8 +473,8 @@ def update_user(uid: int, name=None, email=None, password=None, role=None, activ
                 raise ValueError("Этот email уже занят")
             sets.append("email = ?"); args.append(email)
         if password:
-            if len(password) < 6:
-                raise ValueError("Пароль — не короче 6 символов")
+            if len(password) < 8:
+                raise ValueError("Пароль — не короче 8 символов")
             sets.append("pass_hash = ?"); args.append(hash_password(password))
             sets.append("tver = tver + 1")
         if role is not None:
@@ -494,10 +494,14 @@ def bump_tver(uid: int) -> None:
         conn.execute("UPDATE crm_users SET tver = tver + 1 WHERE id = ?", (uid,))
 
 
+_NOBODY = hash_password(os.urandom(8).hex())
+
+
 def login(email: str, password: str) -> dict | None:
     with database.get_conn() as conn:
         r = conn.execute("SELECT * FROM crm_users WHERE email = ?", (email.strip().lower(),)).fetchone()
-        if not r or not r["active"] or not check_password(password, r["pass_hash"]):
+        ok = check_password(password, r["pass_hash"] if r else _NOBODY)  # the same time for an unknown e-mail
+        if not r or not r["active"] or not ok:
             return None
         conn.execute("UPDATE crm_users SET last_login = ? WHERE id = ?", (_now(), r["id"]))
     return _user_out(r)

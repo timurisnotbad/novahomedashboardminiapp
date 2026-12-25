@@ -13,3 +13,6 @@ nova-transfer.zip.*
 deploy/.env
 deploy/.branch
 deploy/.update-skip
+
+*.jks
+*.keystore

@@ -89,7 +89,7 @@ with TestClient(app) as c:
     assert raw_file[:2] != b"\xff\xd8" and c.get(f"/api/crm/mehmon/guests/{p['id']}/photo").content[:2] == b"\xff\xd8", "photo is encrypted on disk"
 
     # what a guest sends waits for an employee: not in the extension, cannot be closed; after the check the link cannot touch it
-    H = {"X-Mehmon-Token": mehmon.token()}
+    H = {"X-Mehmon-Token": mehmon.token(1)}
     assert item(90001)["stage"] == "check" and not c.get("/api/mehmon-ext/queue", headers=H).json()["guests"]
     assert c.post(f"/api/crm/mehmon/guests/{p['id']}/done", json={}).status_code == 400
     assert c.put(f"/api/crm/mehmon/guests/{p['id']}", json=p["fields"]).json()["status"] == "ready"
@@ -154,7 +154,7 @@ with TestClient(app) as c:
 
     # extension
     assert c.get("/api/mehmon-ext/queue").status_code == 403
-    H = {"X-Mehmon-Token": mehmon.token()}
+    H = {"X-Mehmon-Token": mehmon.token(1)}
     q = c.get("/api/mehmon-ext/queue", headers=H).json()
     rows = {r["id"]: r for r in q["guests"]}
     assert rows[g["id"]]["owner"] == o2 and rows[g["id"]]["cadastre"] == "10:09:B" and rows[g["id"]]["days"] == 3 and rows[g["id"]]["iso2"] == "KZ"
@@ -211,5 +211,5 @@ with TestClient(app) as c:
     config.WEBAPP_URL = "https://crm.example.com"
     z = zipfile.ZipFile(io.BytesIO(c.get("/api/crm/mehmon/extension.zip").content))
     man = _j.loads(z.read("nova-emehmon/manifest.json"))
-    assert man["host_permissions"] == ["https://reg.emehmon.uz/*", "https://crm.example.com/*"] and _j.loads(z.read("nova-emehmon/config.json"))["token"] == mehmon.token()
+    assert man["host_permissions"] == ["https://reg.emehmon.uz/*", "https://crm.example.com/*"] and _j.loads(z.read("nova-emehmon/config.json"))["token"] == mehmon.token(1)
 print("OK v145 mehmon")

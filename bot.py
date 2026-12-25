@@ -1676,6 +1676,24 @@ def _auto_fine_noshow(staff_name: str, day: datetime.date) -> bool:
     return True
 
 
+_channel_ok: dict[int, bool] = {}
+
+
+async def _owners_channel(bot, chat_id: int) -> bool:
+    """PAY_CHANNEL_IDS is not set: only a channel an owner runs counts. Anybody can add the bot to a channel of
+    their own and write «payments» there."""
+    if chat_id not in _channel_ok:
+        try:
+            admins = await bot.get_chat_administrators(chat_id)
+        except Exception:  # noqa: BLE001 — asked again with the next post
+            logger.exception("channel admins of %s", chat_id)
+            return False
+        _channel_ok[chat_id] = any(a.user.id in config.OWNER_TELEGRAM_IDS for a in admins)
+        if not _channel_ok[chat_id]:
+            logger.warning("payments: channel %s is not the owner's, ignored", chat_id)
+    return _channel_ok[chat_id]
+
+
 async def on_channel_payment(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Read the payments channel (bot must be an admin there): parse each post,
     try to match it to a PMS booking, and store the result for reconciliation.
@@ -1683,7 +1701,10 @@ async def on_channel_payment(update: Update, context: ContextTypes.DEFAULT_TYPE)
     msg = update.channel_post or update.edited_channel_post
     if not msg:
         return
-    if config.PAY_CHANNEL_IDS and msg.chat_id not in config.PAY_CHANNEL_IDS:
+    if config.PAY_CHANNEL_IDS:
+        if msg.chat_id not in config.PAY_CHANNEL_IDS:
+            return
+    elif not await _owners_channel(context.bot, msg.chat_id):
         return
     text = (msg.caption or msg.text or "").strip()
     if not text:

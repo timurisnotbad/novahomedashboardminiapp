@@ -31,6 +31,7 @@ Passport photos are encrypted on disk and deleted PHOTO_DAYS after check-out.
 """
 import base64
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -848,8 +849,18 @@ def public_owns(b: dict, gid: int) -> bool:
 # ---------------------------------------------------------------------------
 # Chrome extension
 # ---------------------------------------------------------------------------
-def token() -> str:
-    return hashlib.sha256(("mehmon:" + config.INBOX_SECRET).encode()).hexdigest()[:40]
+def token(uid: int) -> str:
+    """The employee's own key inside the extension: it opens passports waiting for registration, so it stops working
+    the moment the employee is blocked in the CRM or gets a new password."""
+    with database.get_conn() as conn:
+        r = conn.execute("SELECT pass_hash FROM crm_users WHERE id = ? AND active = 1", (uid,)).fetchone()
+    return f"{uid}.{hmac.new(config.INBOX_SECRET.encode(), f'mehmon:{uid}:{r[0]}'.encode(), hashlib.sha256).hexdigest()[:40]}" if r else ""
+
+
+def token_ok(key: str) -> bool:
+    uid = (key or "").partition(".")[0]
+    good = token(int(uid)) if uid.isascii() and uid.isdigit() and len(uid) < 10 else ""
+    return bool(good) and hmac.compare_digest(good.encode(), key.encode())
 
 
 def queue() -> dict:
@@ -872,7 +883,7 @@ def queue() -> dict:
     return {"guests": out, "owners": setup()["owners"], "form": FORM, "version": config.APP_VERSION}
 
 
-def extension_zip() -> bytes:
+def extension_zip(uid: int) -> bytes:
     """The extension folder with the CRM address and key already inside: nothing to type after installing."""
     root = Path(config.BASE_DIR) / "mehmon-ext"
     base = base_url()
@@ -885,7 +896,7 @@ def extension_zip() -> bytes:
                 z.writestr("nova-emehmon/manifest.json", json.dumps(m, ensure_ascii=False, indent=2))
             elif p.is_file() and p.name != "config.json":
                 z.write(p, f"nova-emehmon/{p.name}")
-        z.writestr("nova-emehmon/config.json", json.dumps({"crm": base, "token": token()}))
+        z.writestr("nova-emehmon/config.json", json.dumps({"crm": base, "token": token(uid)}))
     return buf.getvalue()
 
 

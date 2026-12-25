@@ -4,33 +4,33 @@ from backend import database, crm, crm_ext, inbox, rc_sync, config
 database.init_db(); inbox.init_db(); crm.init_db(); crm_ext.init_db()
 d = lambda n: (date.today() + timedelta(days=n)).isoformat()
 # --- name keys
-assert inbox.name_key("Nabeel  Arshad") == inbox.name_key("arshad nabeel") == "arshad nabeel"
-assert inbox.name_key("Гость") == "" and inbox.name_key("Nabeel") == "" and inbox.name_key("Svetlana Rohrich (2 чел)") == "rohrich svetlana"
+assert inbox.name_key("Example  Visitor") == inbox.name_key("visitor example") == "example visitor"
+assert inbox.name_key("Гость") == "" and inbox.name_key("Example") == "" and inbox.name_key("Anna Sample (2 чел)") == "anna sample"
 # --- booking without phone, chat with the same name
 with database.get_conn() as conn:
     cols = [r[1] for r in conn.execute("PRAGMA table_info(bookings)").fetchall()]
-    row = {"id": 198253547, "apartment_id": 278, "apartment_name": "A-278", "begin_date": d(-1), "end_date": d(0), "client_name": "Nabeel Arshad", "client_phone": None,
+    row = {"id": 990000001, "apartment_id": 278, "apartment_name": "A-278", "begin_date": d(-1), "end_date": d(0), "client_name": "Example Visitor", "client_phone": None,
            "status": "paid", "is_delete": 0, "amount": 125, "days_count": 1}
     conn.execute(f"INSERT OR REPLACE INTO bookings ({','.join(row)}) VALUES ({','.join('?'*len(row))})", list(row.values()))
-    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, push_name, last_at) VALUES ('wa', 'nabeel@c.us', '447878149604', 'Nabeel Arshad', 'Nabeel', ?)", (d(0) + "T10:00:00",))
-    cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = 'nabeel@c.us'").fetchone()[0]
+    conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, push_name, last_at) VALUES ('wa', 'example@c.us', '447700900123', 'Example Visitor', 'Example', ?)", (d(0) + "T10:00:00",))
+    cid = conn.execute("SELECT id FROM inbox_chats WHERE jid = 'example@c.us'").fetchone()[0]
 inbox._phone_cache.update(at=0); inbox._name_cache.update(at=0); inbox._pin_cache.update(at=0)
 c = inbox.get_chat(cid)
-assert c["booking"] and c["booking"]["id"] == 198253547 and c["booking"]["by"] == "name" and c["booking"]["when"] == "now" and not c["booking"]["pinned"], c["booking"]
-assert [x["id"] for x in c["stays"]] == [198253547]
+assert c["booking"] and c["booking"]["id"] == 990000001 and c["booking"]["by"] == "name" and c["booking"]["when"] == "now" and not c["booking"]["pinned"], c["booking"]
+assert [x["id"] for x in c["stays"]] == [990000001]
 # a phone match still wins over the name
 with database.get_conn() as conn:
-    row.update(id=198253548, apartment_name="B-005", client_phone="+447878149604", begin_date=d(3), end_date=d(5))
+    row.update(id=990000002, apartment_name="B-005", client_phone="+447700900123", begin_date=d(3), end_date=d(5))
     conn.execute(f"INSERT OR REPLACE INTO bookings ({','.join(row)}) VALUES ({','.join('?'*len(row))})", list(row.values()))
 inbox._phone_cache.update(at=0); inbox._name_cache.update(at=0)
-c = inbox.get_chat(cid); assert c["booking"]["id"] == 198253548 and c["booking"]["by"] == "phone", c["booking"]
-assert sorted(x["id"] for x in c["stays"]) == [198253548]  # by phone: only phone matches are listed
+c = inbox.get_chat(cid); assert c["booking"]["id"] == 990000002 and c["booking"]["by"] == "phone", c["booking"]
+assert sorted(x["id"] for x in c["stays"]) == [990000002]  # by phone: only phone matches are listed
 # booking card lists the chat by name when the booking has no phone
-card = crm_ext.booking_card(198253547)
+card = crm_ext.booking_card(990000001)
 assert any(ch["id"] == cid and ch.get("by") == "name" for ch in card["chats"]), card["chats"]
 # generic names never match
 with database.get_conn() as conn:
-    conn.execute("UPDATE bookings SET client_name = 'Гость' WHERE id = 198253547")
+    conn.execute("UPDATE bookings SET client_name = 'Гость' WHERE id = 990000001")
     conn.execute("INSERT INTO inbox_chats (channel, jid, phone, name, last_at) VALUES ('wa', 'g@c.us', '971500000009', 'Гость', ?)", (d(0) + "T10:00:00",))
 inbox._name_cache.update(at=0)
 with database.get_conn() as conn:

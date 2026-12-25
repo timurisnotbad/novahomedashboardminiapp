@@ -12,7 +12,7 @@
   function checkinCard(b) {
     const time = b.arrival_time ? esc(b.arrival_time) : "—";
     return `
-      <div class="li li--tap tappable" data-guest='${encodeURIComponent(JSON.stringify(b))}'>
+      <div class="li li--tap tappable" data-guest="${encodeURIComponent(JSON.stringify(b))}">
         <span class="aptbadge${NH.ui.badgeCls(b.apartment)}">${esc(b.apartment)}</span>
         <div class="li__main">
           <div class="li__t">${esc(b.client_name || "—")}</div>

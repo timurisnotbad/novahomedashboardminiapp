@@ -2,6 +2,7 @@
 for users, pipelines, fields and integrations."""
 import asyncio
 import hmac
+import os
 import re
 import logging
 
@@ -40,7 +41,11 @@ def _set_cookie(resp: Response, user: dict, request: Request | None = None) -> N
 
 
 def client_ip(request: Request) -> str:
-    """The visitor's address even behind Cloudflare / Caddy / the tunnel."""
+    """The visitor's address even behind Cloudflare / Caddy / the tunnel. On the server Caddy is the only door and adds the
+    real address itself: anything else in these headers was written by the visitor (to get round the limit of attempts)."""
+    if os.environ.get("NOVA_DOCKER") == "1":
+        v = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        return v[:64] or (request.client.host if request.client else "?")
     for h in ("cf-connecting-ip", "x-real-ip", "x-forwarded-for"):
         v = request.headers.get(h)
         if v:
@@ -121,7 +126,7 @@ def login(payload: LoginIn, request: Request, response: Response):
         _fails.pop(k, None)
     keys = (f"ip:{client_ip(request)}", f"email:{(payload.email or '').strip().lower()[:120]}")
     for k in keys:
-        if len([t for t in _fails.get(k, []) if now - t < 600]) >= 10:
+        if len([t for t in _fails.get(k, []) if now - t < 600]) >= (10 if k.startswith("ip:") else 200):  # by e-mail much later: a stranger must not lock the owner out
             raise HTTPException(status_code=429, detail="Слишком много попыток — подождите 10 минут")
     u = crm.login(payload.email, payload.password)
     if not u:
@@ -568,7 +573,7 @@ def set_client_status(cid: int, payload: dict, user: dict = Depends(current_user
 
 
 @router.get("/clients/export.xlsx")
-def export_clients(user: dict = Depends(current_user)):  # noqa: B008
+def export_clients(user: dict = Depends(admin_user)):  # noqa: B008
     from fastapi.responses import Response as RawResponse
     data = crm_ext.export_clients_xlsx()
     name = f"nova-clients-{crm._now()[:10]}.xlsx"
@@ -1159,7 +1164,7 @@ def debts(past: int = 0, user: dict = Depends(current_user)):  # noqa: B008
 
 
 @router.get("/revenue")
-def revenue(month: str = "", user: dict = Depends(current_user)):  # noqa: B008
+def revenue(month: str = "", user: dict = Depends(admin_user)):  # noqa: B008
     from datetime import date as _d
     m = (month or "").strip()[:7]
     if m and not re.match(r"^\d{4}-\d{2}$", m):

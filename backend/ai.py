@@ -696,6 +696,9 @@ def _context(chat_id: int) -> dict | None:
             "examples": find_examples(last_in) if last_in else []}
 
 
+ACCESS_DAYS = 2  # door code and Wi‑Fi: from two days before the arrival, to the guest of that very apartment
+
+
 def _system(ctx: dict) -> list[dict]:
     """Stable part first (cached across chats), then the per-chat facts."""
     from . import crm, docs
@@ -707,8 +710,8 @@ def _system(ctx: dict) -> list[dict]:
     co = docs.company()
     apt_rows = crm.apartment_info()
     apt_lines = [f"- {r['apartment'] if r['kind'] == 'apt' else ('блок ' + r['apartment'] if r['kind'] == 'block' else 'все квартиры')}: "
-                 + "; ".join(f"{k}: {r[f]}" for k, f in (("описание", "descr"), ("домофон", "door_code"), ("ключи", "keys_in"), ("ключи при выезде", "keys_out"), ("Wi‑Fi", "wifi"), ("заметка", "note")) if r.get(f))
-                 for r in apt_rows if any(r.get(f) for f in crm.APT_FIELDS)]
+                 + "; ".join(f"{k}: {r[f]}" for k, f in (("описание", "descr"),) if r.get(f))
+                 for r in apt_rows if r.get("descr")]
     ci, co_t = crm.default_times()
     stable = (f"{rules}\n\n## Методика продаж\n{playbook_text()}\n\n## Компания\n{co.get('name') or 'Nova Home'} · адрес: {co.get('address') or '—'} · телефон: {co.get('phone') or '—'} · "
               f"заезд с {ci}, выезд до {co_t}.\n\n## База знаний (правда только то, что здесь и в данных CRM)\n{knowledge}\n\n"
@@ -717,7 +720,9 @@ def _system(ctx: dict) -> list[dict]:
               + (f"\n\n## Из прошлых переписок команды (что команда реально отвечала; если противоречит базе знаний — база знаний главнее)\n{facts}" if facts else "")
               + (f"\n\n## Опыт: уроки из прошлых переписок (соблюдай)\n{lessons}" if lessons else ""))
     chat, client, stays = ctx["chat"], ctx["client"], ctx["stays"]
-    b = chat.get("booking")
+    b, maybe = chat.get("booking"), None
+    if b and b.get("by") == "name" and not b.get("pinned"):  # only the name looks alike: anybody can sign up under a guest's name
+        b, maybe = None, b
     td = date.today()
     facts = [f"Сегодня {_WD[td.weekday()]}, {td.day} {util.RU_MONTHS_GEN[td.month - 1]} {td.year} г., {datetime.now().strftime('%H:%M')} (в ответах гостю год не пиши). "
              f"Цены в календаре в долларах; курс 1 $ = {setting('usd_rate') or '—'} сум.",
@@ -732,6 +737,15 @@ def _system(ctx: dict) -> list[dict]:
     if b:
         facts.append(f"Текущая бронь: {b.get('apartment')}, {b.get('begin')} → {b.get('end')}, {b.get('when')}; "
                      f"время заезда {b.get('arrival_time') or 'не указано'}, приедет в: {b.get('eta') or 'не уточнено'}.")
+        if str(b.get("begin") or "")[:10] <= (td + timedelta(days=ACCESS_DAYS)).isoformat() and str(b.get("end") or "")[:10] >= td.isoformat():
+            v = crm.apartment_vars(b.get("apartment"))
+            own = "; ".join(f"{k}: {v[k]}" for k in crm.APT_VARS if v.get(k))
+            if own:
+                facts.append(f"Доступ в квартиру {b.get('apartment')} (только этому гостю): {own}.")
+        else:
+            facts.append("Код домофона, ключи и Wi‑Fi пришлём ближе к заезду; сейчас у тебя их нет.")
+    elif maybe:
+        facts.append("В календаре есть бронь на похожее имя, но она не подтверждена. Не называй квартиру, даты и коды; спроси номер телефона из брони и передай менеджеру.")
     else:
         facts.append("Брони в календаре у этого гостя сейчас нет.")
     if stays:

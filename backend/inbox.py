@@ -376,7 +376,7 @@ _name_cache: dict = {"at": 0.0, "map": {}}
 
 
 def name_key(name: str) -> str:
-    """«Nabeel  Arshad» / «arshad nabeel» / «Nabeel Arshad (2 чел)» → «arshad nabeel»: the first two real words,
+    """«Anna  Sample» / «sample anna» / «Anna Sample (2 чел)» → «anna sample»: the first two real words,
     letters only, sorted; '' for generic or one-word names."""
     words = [w for w in re.findall(r"[^\W\d_]+", (name or "").lower()) if len(w) > 1 and w not in GENERIC_NAMES and w != "чел"]
     if len(words) < 2:
