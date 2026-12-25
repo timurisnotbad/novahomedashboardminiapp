@@ -152,6 +152,8 @@ def check_booking_changes() -> None:
         bid = b.get("id")
         old = snaps.get(bid)
         if old is None:
+            if not database.claim_new_booking(b):
+                continue
             from . import alerts
             alerts.broadcast("bookings", _new_booking_msg(b), base=owners)
             if target and _touches(target, b):

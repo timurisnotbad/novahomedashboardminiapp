@@ -8,8 +8,10 @@ Requires BOT_TOKEN and WEBAPP_URL in the environment (see .env.example).
 import asyncio
 import datetime
 import logging
+import os
 import re
 import sys
+import time
 from pathlib import Path
 
 # Run from any working directory (double-click, shortcut, scheduled task):
@@ -29,7 +31,7 @@ try:
     from telegram.ext import (Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
                               ContextTypes, MessageHandler, filters)
 
-    from backend import (attendance, booking_prices, cash, config, database, inbox, issues, logsetup,
+    from backend import (attendance, booking_prices, cash, config, database, inbox, issues, logsetup, standby,
                          notify, pay_parse, rc_sync, services, supplies)
 except BaseException as _import_exc:  # noqa: BLE001 — a missing library must not close the window
     import traceback
@@ -1915,6 +1917,10 @@ async def heartbeat(context: ContextTypes.DEFAULT_TYPE) -> None:
     polling task is still running. PTB retries network errors forever, but if
     the poller ever stops for good the process would sit there looking alive
     while receiving nothing — better to exit and let the .bat start it again."""
+    _beats[0] += 1
+    if await asyncio.to_thread(standby.check if _beats[0] % 5 == 0 else standby.is_on):
+        logger.warning("Nova works on the cloud server — this bot stops")
+        os._exit(EXIT_RESTART)  # starts again and waits in main()
     updater = context.application.updater
     polling = bool(updater and updater.running)
     try:
@@ -1931,7 +1937,6 @@ async def heartbeat(context: ContextTypes.DEFAULT_TYPE) -> None:
     if _dead_polls[0] >= 2:
         logger.critical("Telegram polling stopped — exiting so start_bot.bat restarts the bot")
         print("\n❌ Опрос Telegram остановился. Перезапускаюсь…\n", flush=True)
-        import os
         os._exit(EXIT_RESTART)
     # outside watcher (healthchecks.io): "I'm alive" ping
     if config.HEARTBEAT_URL_BOT:
@@ -1942,6 +1947,31 @@ async def heartbeat(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 _dead_polls = [0]
+_beats = [0]
+_conflict = {"since": None, "last": None, "told": None}
+_CONFLICT_MIN = 5
+
+
+async def on_error(update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Conflict = another process reads the same bot: it takes a part of the reports. Lasting for minutes, it is not
+    a restart, and the owner hears about it once a day."""
+    if type(context.error).__name__ != "Conflict":
+        logger.error("handler failed", exc_info=context.error)
+        return
+    now, st = datetime.datetime.now(), _conflict
+    if not st["last"] or (now - st["last"]).total_seconds() > 180:
+        st["since"] = now
+    st["last"] = now
+    if (now - st["since"]).total_seconds() < _CONFLICT_MIN * 60 or (st["told"] and (now - st["told"]).total_seconds() < 86400):
+        return
+    st["told"] = now
+    text = ("⚠️ Бот запущен в двух местах сразу. Вторая копия забирает часть отчётов и дублирует сообщения.\n"
+            "Скорее всего, это старый компьютер: закройте на нём окна «Nova…».")
+    for uid in config.OWNER_TELEGRAM_IDS:
+        try:
+            await context.bot.send_message(chat_id=uid, text=text)
+        except Exception:  # noqa: BLE001
+            pass
 _server_state = {"fails": 0, "alerted": False, "since": None}
 _SERVER_DOWN_AFTER = 3  # consecutive failed minutes
 
@@ -2093,8 +2123,13 @@ def main() -> None:
             "от @BotFather: BOT_TOKEN=123456:AA...  (образец — .env.example)"
         )
 
+    if standby.check():
+        print("\n  Nova работает на облачном сервере. Этот бот ждёт и ничего не делает, окно можно закрыть.\n", flush=True)
+        while standby.check():
+            time.sleep(standby.CHECK_S)
     database.init_db()
     app = Application.builder().token(config.BOT_TOKEN).post_init(_set_commands).build()
+    app.add_error_handler(on_error)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("today", today_cmd))
     app.add_handler(CommandHandler("sync", sync_cmd))

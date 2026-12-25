@@ -646,6 +646,15 @@ server.on("error", (e) => {
 
 server.listen(PORT, "127.0.0.1", () => {
   log(`Nova WhatsApp bridge on http://127.0.0.1:${PORT} → ${BACKEND}`);
+  if (!asleep()) return connectAll();
+  log("Nova works on the cloud server: this bridge waits (backend/standby.py)");
+  const t = setInterval(() => { if (!asleep()) { clearInterval(t); connectAll(); } }, 60000);
+});
+
+// a copy that stepped aside for the cloud server keeps its hands off WhatsApp too
+function asleep() { return ENV.NOVA_DOCKER !== "1" && ENV.NOVA_STANDBY !== "0" && fs.existsSync(path.join(ROOT, "data", "standby.json")); }
+
+function connectAll() {
   start(newAccount("main", AUTH_DIR));
   // the added numbers: one folder each
   let extra = [];
@@ -658,6 +667,6 @@ server.listen(PORT, "127.0.0.1", () => {
     start(newAccount(id, path.join(EXTRA_DIR, id)));
   }
   if (extra.length) log("accounts:", [...accounts.keys()].join(", "));
-});
+}
 
 process.on("unhandledRejection", (e) => log("unhandled:", e && e.message ? e.message : e));

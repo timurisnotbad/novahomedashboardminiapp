@@ -1361,6 +1361,19 @@ def upsert_booking_snapshots(bookings) -> None:
         )
 
 
+def claim_new_booking(b: dict) -> bool:
+    """Remember a booking before it is announced. False = already known, or RealtyCalendar has re-created the same
+    booking (apartment, dates, guest) under a new number: nothing to announce."""
+    vals = (b.get("id"), b.get("apartment_name"), b.get("begin_date"), b.get("end_date"),
+            _num(b.get("amount")), b.get("status"), b.get("client_name"), b.get("client_phone"))
+    with get_conn() as conn:
+        twin = conn.execute("SELECT 1 FROM booking_snapshots WHERE apartment_name IS ? AND begin_date IS ? AND end_date IS ? AND client_name IS ? "
+                            "AND booking_id != ? AND COALESCE(client_name, '') != ''", (vals[1], vals[2], vals[3], vals[6], vals[0])).fetchone()
+        new = conn.execute("INSERT OR IGNORE INTO booking_snapshots (booking_id, apartment_name, begin_date, end_date, amount, status, client_name, client_phone) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", vals).rowcount > 0
+    return new and not twin
+
+
 def list_tasks() -> list[dict]:
     with get_conn() as conn:
         cur = conn.execute(

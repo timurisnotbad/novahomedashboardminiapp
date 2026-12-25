@@ -7,9 +7,10 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, auth, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
+from . import ai, auth, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, standby, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
 from .routers import (bookings, cleaning, control, dashboard, finance, occupancy, payments,
                       payrecon, payroll, penalties, prices, sync, tasks)
 from .routers import crm as crm_router
@@ -64,6 +65,12 @@ async def _initial_sync() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.standby = await asyncio.to_thread(standby.check)
+    standby.watch(app.state.standby)
+    if app.state.standby:  # the cloud server does the work: no bots, no scheduler, no messages from here
+        logger.warning("standby: Nova works on %s, this copy does nothing", standby.address())
+        yield
+        return
     database.init_db()
     inbox.init_db()
     crm.init_db()
@@ -143,6 +150,14 @@ app.include_router(cash_router.router, prefix=config.API_PREFIX)
 
 
 @app.middleware("http")
+async def standby_gate(request, call_next):
+    """A copy that stepped aside for the cloud server answers with the link only (its data is old)."""
+    if getattr(app.state, "standby", False) and request.url.path != f"{config.API_PREFIX}/health":
+        return HTMLResponse(standby.page(), status_code=503)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def cache_frontend(request, call_next):
     """The app shell (HTML) is always revalidated so updates load without a hard
     refresh; scripts and styles carry ?v=<version> in the shell, so a versioned
@@ -162,7 +177,9 @@ async def cache_frontend(request, call_next):
 
 @app.get(f"{config.API_PREFIX}/health")
 def health():
-    return {"status": "ok", "version": config.APP_VERSION, "demo_mode": config.DEMO_MODE,
+    if getattr(app.state, "standby", False):
+        return {"status": "standby", "version": config.APP_VERSION}
+    return {"status": "ok", "version": config.APP_VERSION, "demo_mode": config.DEMO_MODE, "cloud": standby.CLOUD,
             "last_sync": database.last_sync()}
 
 
@@ -199,7 +216,6 @@ def _stamped_html(rel: str) -> str:
 
 
 if FRONTEND_DIR.exists():
-    from fastapi.responses import HTMLResponse
 
     for _path, _rel in _HTML_PAGES.items():
         if (FRONTEND_DIR / _rel).exists():
