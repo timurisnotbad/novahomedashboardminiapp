@@ -8,12 +8,12 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Nova CRM" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icon-192.png" />
-  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-mask-512.png?v=159" />
+  <link rel="icon" href="icon.svg?v=159" type="image/svg+xml" />
   <title>Nova Home CRM</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
-  <link rel="stylesheet" href="crm.css?v=158" onerror="var l=this;l._n=(l._n||0)+1;if(l._n<40)setTimeout(function(){l.href=l.href.replace(/&r=\d+/,'')+'&r='+Date.now()},3000)" />
+  <link rel="stylesheet" href="crm.css?v=159" onerror="var l=this;l._n=(l._n||0)+1;if(l._n<40)setTimeout(function(){l.href=l.href.replace(/&r=\d+/,'')+'&r='+Date.now()},3000)" />
 </head>
 <body>
   <!-- icons (one sprite, used by the menu, the tab bar and the pages) -->
@@ -43,7 +43,7 @@
   <!-- login / first-run setup -->
   <div id="auth" class="auth hidden">
     <form class="auth__card" id="auth-form" autocomplete="on">
-      <div class="logo-row"><i class="logo">N</i><h1>Nova Home CRM</h1></div>
+      <div class="logo-row"><i class="logo"></i><h1>Nova Home CRM</h1></div>
       <p id="auth-sub">Войдите, чтобы продолжить</p>
       <div id="auth-name-row" class="hidden">
         <label>Имя</label>
@@ -65,7 +65,7 @@
   <div id="app" class="app hidden">
     <!-- desktop: the left menu; phones: the «Ещё» sheet over the tab bar -->
     <aside class="side" id="side">
-      <div class="side__brand"><i class="logo">N</i><div><b>Nova Home</b><small id="brand-sub">CRM</small></div></div>
+      <div class="side__brand"><i class="logo"></i><div><b>Nova Home</b><small id="brand-sub">CRM</small></div></div>
       <nav class="side__nav" id="nav">
         <a href="#home" data-r="home"><svg><use href="#i-home"/></svg><span>Главная</span></a>
         <a href="#messages" data-r="messages"><svg><use href="#i-chat"/></svg><span>Сообщения</span><b class="pill hidden" id="nav-unread"></b></a>
@@ -88,7 +88,7 @@
     <div class="side-back" id="side-back"></div>
     <div class="col" id="col">
       <header class="topbar" id="topbar">
-        <a class="topbar__brand" href="#home"><i class="logo">N</i><span id="top-title">Nova Home</span></a>
+        <a class="topbar__brand" href="#home"><i class="logo"></i><span id="top-title">Nova Home</span></a>
         <div class="search" id="search"><svg><use href="#i-search"/></svg><input id="search-q" type="search" autocomplete="off" placeholder="Поиск: гость, телефон, квартира, № брони" /><div class="search__res hidden" id="search-res"></div></div>
         <span class="topbar__grow"></span>
         <button class="ib" id="top-search" aria-label="Поиск"><svg><use href="#i-search"/></svg></button>
@@ -111,11 +111,11 @@
   <div id="toast" class="toast hidden"></div>
   <div id="popup" class="popup hidden"><button class="popup__x" id="popup-x" aria-label="Закрыть">✕</button><b id="popup-title"></b><span id="popup-text"></span><small id="popup-sub"></small></div>
 
-  <script src="/js/common.js?v=158"></script>
-  <script src="/js/photo.js?v=158"></script>
-  <script src="/js/keyboard.js?v=158"></script>
-  <script src="/js/phone.js?v=158"></script>
-  <script src="picker.js?v=158"></script>
-  <script src="crm.js?v=158"></script>
+  <script src="/js/common.js?v=159"></script>
+  <script src="/js/photo.js?v=159"></script>
+  <script src="/js/keyboard.js?v=159"></script>
+  <script src="/js/phone.js?v=159"></script>
+  <script src="picker.js?v=159"></script>
+  <script src="crm.js?v=159"></script>
 </body>
 </html>

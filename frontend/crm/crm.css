@@ -26,7 +26,7 @@ h3 { font-size:15px; font-weight:700; }
 .small { font-size:13px; }
 .mono { font-family:ui-monospace, Menlo, Consolas, monospace; color:var(--blue-text); font-size:13px; }
 .num { font-variant-numeric:tabular-nums; }
-.logo { width:34px; height:34px; border-radius:10px; background:var(--ink); color:#fff; display:grid; place-items:center; font-style:normal; font-weight:800; font-size:17px; flex:none; }
+.logo { width:34px; height:34px; border-radius:10px; background:#5B47E0 url(icon.svg?v=159) center/cover; flex:none; }
 
 /* ---------- auth ---------- */
 .auth { min-height:100vh; display:grid; place-items:center; padding:20px; }
@@ -35,6 +35,7 @@ h3 { font-size:15px; font-weight:700; }
 .auth__card p { color:var(--label-2); margin-bottom:18px; }
 .auth__card label { display:block; font-size:13px; color:var(--label-2); margin:10px 0 4px; }
 .auth__err { color:var(--red); font-size:14px; margin-top:10px; }
+#auth-btn { margin-top:18px; }
 
 /* ---------- shell ---------- */
 .app { display:flex; min-height:100vh; overflow-x:clip; }
@@ -561,7 +562,7 @@ details summary { cursor:pointer; color:var(--blue-text); font-weight:600; }
   .col { display:block; }
   .topbar { position:fixed; top:var(--vvtop, 0px); left:0; right:0; height:52px; z-index:30; padding:0 12px; gap:8px; background:var(--card); border-bottom:1px solid var(--sep); }
   .topbar__brand { display:flex; align-items:center; gap:9px; color:var(--label); font-weight:700; font-size:16.5px; min-width:0; flex:1; }
-  .topbar__brand .logo { width:30px; height:30px; border-radius:9px; font-size:15px; }
+  .topbar__brand .logo { width:30px; height:30px; border-radius:9px; }
   .topbar__brand span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .topbar .search, .topbar__grow { display:none; }
   #top-search { display:grid; }
