@@ -1,0 +1,1 @@
+-keepclassmembers class uz.novahome.crm.** { @android.webkit.JavascriptInterface <methods>; }

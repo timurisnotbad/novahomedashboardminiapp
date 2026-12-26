@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import os
 import re
+import time
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -718,6 +719,28 @@ def push_test(user: dict = Depends(current_user)):  # noqa: B008
     from .. import webpush
     n = webpush.send_to([user["id"]], "Nova Home CRM", "Уведомления на этом устройстве работают", "/crm/#messages", "nh-test")
     return {"sent": n}
+
+
+@router.get("/app/news")
+async def app_news_wait(request: Request, after: int = -1, wait: int = 0, device: str = "", user: dict = Depends(current_user)):  # noqa: B008
+    """The Android app: news newer than `after`, held for up to `wait` seconds while there is none. The first call
+    (after = -1) only says where to begin."""
+    from .. import app_news
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, app_news.touch, user["id"], device)
+    if after < 0 or after > app_news.last:
+        return {"last": app_news.last, "items": []}
+    until, seen = time.monotonic() + max(0, min(wait, 240)), after
+    while True:
+        if app_news.last > seen:
+            seen = app_news.last
+            items = await loop.run_in_executor(None, app_news.fetch, user["id"], after)
+            if items:
+                current_user(request)  # signed out or switched off while waiting: nothing is told
+                return {"last": seen, "items": items}
+        if time.monotonic() >= until or await request.is_disconnected():
+            return {"last": seen, "items": []}
+        await asyncio.sleep(1)
 
 
 class NotifyIn(BaseModel):

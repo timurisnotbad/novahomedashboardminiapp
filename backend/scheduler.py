@@ -139,7 +139,11 @@ def _housekeeping():
     «seen» previews of the Booking.com extension, finished extension outbox,
     stale access attempts) — the DB stops growing without bound."""
     from datetime import datetime as _dt, timedelta as _td
-    from . import database
+    from . import app_news, database
+    try:
+        app_news.clean_up()
+    except Exception:  # noqa: BLE001
+        logger.exception("app news clean-up")
     old30 = (_dt.now() - _td(days=30)).isoformat(timespec="seconds")
     old180 = (_dt.now() - _td(days=180)).isoformat(timespec="seconds")
     stmts = [

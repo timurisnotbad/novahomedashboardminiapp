@@ -4,17 +4,47 @@
     <string name="s_chats">Чаты</string>
     <string name="s_grid">Шахматка</string>
     <string name="s_cash">Оплаты</string>
+    <string name="ch_link">Связь с CRM (без звука)</string>
+    <string name="ch_news">Сообщения гостей</string>
+    <string name="link_on">Уведомления включены</string>
+    <string name="news_hidden">Новое сообщение</string>
+    <string name="login_title">Войдите в CRM снова</string>
+    <string name="login_text">Вход истёк, уведомления не приходят.</string>
+    <string name="off_title">Нет связи</string>
+    <string name="off_text">Проверьте интернет. CRM откроется сама, когда связь появится.</string>
+    <string name="busy_title">CRM обновляется</string>
+    <string name="busy_text">Обычно это минута. Откроется сама.</string>
+    <string name="ssl_title">Не удалось открыть CRM</string>
+    <string name="ssl_text">Проверьте дату и время в настройках телефона.</string>
+    <string name="old_title">Обновите компонент телефона</string>
+    <string name="old_text">CRM нужен свежий «Android System WebView». Обновите его в Google Play и откройте приложение снова.</string>
+    <string name="update">Обновить</string>
+    <string name="again">Повторить</string>
+    <string name="ok">Понятно</string>
+    <string name="yes">Да</string>
+    <string name="no">Отмена</string>
+    <string name="choose">Фото или файл</string>
+    <string name="no_app">На телефоне нет приложения для этого</string>
+    <string name="loading">Скачиваем…</string>
+    <string name="not_loaded">Файл не скачался. Попробуйте ещё раз.</string>
+    <string name="saved">Файл в папке «Загрузки».</string>
+    <string name="open">Открыть</string>
+    <string name="send">Отправить</string>
+    <string name="done">Готово</string>
+    <string name="back_title">Уведомления без задержки</string>
+    <string name="back_text">Разрешите приложению работать в фоне, иначе телефон его усыпит и сообщения гостей придут с опозданием.</string>
+    <string name="allow">Разрешить</string>
+    <string name="later">Не сейчас</string>
     <color name="ink">#16162A</color>
+    <color name="label">#6B6F85</color>
+    <color name="accent">#5B47E0</color>
     <color name="bar">#FFFFFF</color>
     <color name="ground">#F6F7FB</color>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
         <item name="android:windowBackground">@color/ground</item>
         <item name="android:statusBarColor">@color/bar</item>
-        <item name="android:navigationBarColor">@color/ground</item>
+        <item name="android:navigationBarColor">@color/bar</item>
         <item name="android:windowLightStatusBar">true</item>
-    </style>
-    <style name="App.Launch" parent="App">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
     </style>
 </resources>

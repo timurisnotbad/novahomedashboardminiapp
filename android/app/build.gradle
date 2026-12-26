@@ -1,6 +1,6 @@
-// Nova Home CRM for Android: a Trusted Web Activity — the app opens https://app.novahomedashboard.com/crm/ full screen
-// in the phone's browser engine, so every release of the CRM reaches it without a new APK.
-// Signing: NOVA_KEYSTORE + NOVA_KEYSTORE_PASSWORD (the key is the owner's and is NOT in this public repository).
+// Nova Home CRM for Android: the CRM in the app's own window (Android's built-in WebView, no browser needed), with its own
+// notifications. The pages come from the server, so a release of the CRM reaches the app without a new APK.
+// Signing: NOVA_KEYSTORE + NOVA_KEYSTORE_PASSWORD (the key is the owner's and is NOT in this repository).
 plugins { id "com.android.application" }
 
 def host = "app.novahomedashboard.com"
@@ -12,13 +12,10 @@ android {
         applicationId "uz.novahome.crm"
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "2.0"
         manifestPlaceholders = [hostName: host]
-        resValue "string", "host", host
-        resValue "string", "launch_url", "https://${host}/crm/"
-        resValue "string", "asset_statements", "[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://${host}\" } }]".replace("\"", "\\\"")
-        resValue "string", "files_authority", "uz.novahome.crm.files"
+        buildConfigField "String", "BASE", "\"https://${host}\""
     }
     signingConfigs {
         release {
@@ -31,15 +28,16 @@ android {
         }
     }
     buildTypes {
+        debug { buildConfigField "String", "BASE", "\"http://localhost:8000\"" }  // adb reverse tcp:8000 tcp:8000
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro"
             signingConfig signingConfigs.release
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildFeatures { resValues true }
+    buildFeatures { buildConfig true }
 }
 
-dependencies { implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.7.4" }
+dependencies { implementation "androidx.core:core:1.17.0" }

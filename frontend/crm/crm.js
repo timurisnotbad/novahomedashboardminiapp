@@ -3014,6 +3014,7 @@
   async function pushRegistration() { if (!("serviceWorker" in navigator)) return null; try { return await navigator.serviceWorker.register("/crm/sw.js", { scope: "/crm/" }); } catch (e) { return null; } }
   async function pushState() {
     const el = $("notif-state"); if (!el) return;
+    if (window.NovaApp) { el.textContent = window.NovaApp.notifications() === "on" ? "· включены ✓" : "· выключены"; return; }  // the Android app (android/) has its own
     if (!("PushManager" in window) || !("serviceWorker" in navigator)) { el.textContent = isIOS && !standalone ? "· на iPhone: добавьте сайт на экран «Домой»" : "· не поддерживается"; return; }
     const reg = await pushRegistration(); const sub = reg ? await reg.pushManager.getSubscription() : null;
     el.textContent = sub ? "· включены ✓" : (Notification.permission === "denied" ? "· запрещены в браузере" : "");
@@ -3039,6 +3040,7 @@
   }
   $("notif-allow").addEventListener("click", async (e) => {
     e.preventDefault();
+    if (window.NovaApp) { window.NovaApp.setup(); if (window.NovaApp.notifications() === "on") { try { await post("/push/test"); } catch (err) { /* ignore */ } toast("Уведомления включены"); } setTimeout(pushState, 1500); return; }
     try { const reg = await pushRegistration(); const sub = reg ? await reg.pushManager.getSubscription() : null; if (sub && confirm("Выключить уведомления на этом устройстве?")) return disablePush(); await enablePush(); } catch (err) { toast(err.message); }
   });
   window.NHPush = { enable: enablePush, disable: disablePush, state: pushState };

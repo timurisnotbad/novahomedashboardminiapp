@@ -43,6 +43,8 @@ _key = None
 def init_db() -> None:
     with database.get_conn() as conn:
         conn.executescript(SCHEMA)
+    from . import app_news
+    app_news.init_db()
 
 
 def _b64(b: bytes) -> str:
@@ -168,6 +170,11 @@ def send_to(uids: list[int] | None, title: str, body: str, url: str = "/crm/", t
     for s in subs_for(uids):
         if send_one(s, {"title": title, "body": body, "url": url, "tag": tag}):
             n += 1
+    try:
+        from . import app_news
+        n += app_news.add(uids, title, body, url, tag)  # the Android app has no web push
+    except Exception:  # noqa: BLE001
+        logger.exception("app news")
     return n
 
 
