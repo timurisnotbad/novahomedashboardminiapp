@@ -31,6 +31,8 @@
   }
   // a page that awaited before painting must not overwrite the page the user has moved to since
   const stale = (seq) => seq !== S.navSeq;
+  // the eye button: on analytics and in the tiles every figure is hidden, elsewhere money and phones
+  window.NH.eye.start({ full: (el) => !el.closest(".gx-nav,.gx-axis,.side") && !!(S.route === "analytics" ? el.closest("#main,#modal,#sheet") : el.closest(".gx-tile,.n-mk,.n-ah,.gx-gauge,.gx-donut,.gx-read")) });
 
   async function api(path, opts) {
     opts = Object.assign({ credentials: "same-origin" }, opts || {});
@@ -481,7 +483,7 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
     openSheet(esc(d.title), [d.apartment ? esc(d.apartment) : "", d.checkin ? dRange(d.checkin, d.checkout) : "", n ? plural(n, "ночь", "ночи", "ночей") : ""].filter(Boolean).join(" · ") || "Квартира не выбрана", `
       ${d.amount ? `<div class="gx-big">${usd(d.amount)}</div>` : ""}
       <div class="n-stage" aria-hidden="true">${p.stages.filter((s) => s.kind !== "lost").map((s) => `<i class="${p.stages.indexOf(s) <= si && st.kind !== "lost" ? "on" : ""}"></i>`).join("")}</div>
-      <div>${nOp("flag", "", esc(st.name), "этап сделки", `id="d-stage"`, `<span class="n-lnk">Изменить</span>`)}
+      <div>${nOp("flag", "", esc(st.name), d.auto_why ? esc(`само: ${d.auto_why}`) : "этап сделки", `id="d-stage"`, `<span class="n-lnk">Изменить</span>`)}
         ${d.client_id ? nOp("user", "sky", esc(d.client_name || "Карточка гостя"), d.client_phone ? "+" + esc(d.client_phone) : "", `id="d-client"`) : ""}
         ${d.booking_id ? nOp("cal", "gr", "Бронь", "", `data-bopen="${d.booking_id}"`) : ""}
         ${(d.chats || []).map((c) => nOp("chat", "gr", esc(c.channel_name), c.title && c.title !== d.title ? esc(c.title) : "", `data-chat="${c.id}"`)).join("")}
@@ -1394,7 +1396,7 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
     const ro = S.me.role === "admin" ? "" : "disabled";
     $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack("#settings")}<h2 class="n-hideph">Этапы сделок</h2><span class="grow"></span>${nRb("pp-menu", "more", "Ещё")}</div>
       ${S.pipelines.map((p) => nCard(esc(p.name), p.stages.map((s, i) => nRow(`<span class="n-dot" style="background:${esc(s.color || "#9A9FB5")}"></span>`, esc(s.name), (s.actions || []).map((a) => ACT[a.kind] || a.kind).join(", "), `${s.kind === "open" ? "" : nChip(STAGE[s.kind], s.kind === "won" ? "up" : "dn")}${chev}`, `data-stage="${p.id}:${i}"`)).join(""), `<button class="n-rb" data-stage="${p.id}:-1" aria-label="Добавить этап">${uic("plus")}</button>`)).join("")}
-      ${gCard("", nLine("Двигать сделку по брони", "оплата, заезд и выезд меняют этап сами", nSw(S.flow, `id="pp-flow" ${ro}`)) + nLine("Создавать сделку из чата", "первое сообщение гостя", nSw(set.auto_deal, `id="pp-deal" ${ro}`)))}</div>`;
+      ${gCard("", nLine("Раскладывать сделки по этапам", "по броням и перепискам, сама", nSw(S.flow, `id="pp-flow" ${ro}`)) + nLine("Создавать сделку из чата", "первое сообщение гостя", nSw(set.auto_deal, `id="pp-deal" ${ro}`)))}</div>`;
     const sw = (id, key) => $(id).addEventListener("change", async (e) => { const v = e.target.checked; try { await post("/integrations/settings", { [key]: v }); toast("Сохранено"); } catch (err) { e.target.checked = !v; toast(err.message); } });
     sw("pp-flow", "booking_flow"); sw("pp-deal", "auto_deal");
     onMain((e) => {

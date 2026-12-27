@@ -10,7 +10,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, auth, bodylimit, cash, config, crm, crm_bot, crm_amo, crm_ext, database, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, standby, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
+from . import ai, auth, bodylimit, cash, config, crm, crm_bot, crm_amo, crm_ext, database, deal_sort, inbox, logsetup, rc_push, rc_sync, reminders, scheduler, standby, tg_channels, wazzup, docs, webpush, booking_ext, mehmon
 from .routers import (bookings, cleaning, control, dashboard, finance, occupancy, payments,
                       payrecon, payroll, penalties, prices, sync, tasks)
 from .routers import crm as crm_router
@@ -80,6 +80,7 @@ async def lifespan(app: FastAPI):
         logger.warning("client name repair failed: %s", exc)
     crm_ext.init_db()
     crm_amo.init_db()
+    deal_sort.init_db()
     rc_push.init_db()
     from . import site_bookings
     site_bookings.init_db()

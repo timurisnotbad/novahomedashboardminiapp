@@ -305,6 +305,8 @@ def deal_full(did: int) -> dict | None:
         d["client"].pop("tasks", None)
     d["chats"] = deal_chats(did)
     d["timeline"] = timeline(did, d["client_id"], [c["id"] for c in d["chats"]])
+    from . import deal_sort
+    d["auto_why"] = deal_sort.why(did)
     if d.get("booking_id"):
         with database.get_conn() as conn:
             b = conn.execute("SELECT * FROM bookings WHERE id = ?", (d["booking_id"],)).fetchone()

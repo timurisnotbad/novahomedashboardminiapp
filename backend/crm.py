@@ -1208,7 +1208,7 @@ def get_deal(did: int) -> dict | None:
     return d
 
 
-def save_deal(did: int | None, data: dict, uid: int) -> dict:
+def save_deal(did: int | None, data: dict, uid: int, quiet: bool = False) -> dict:
     title = (data.get("title") or "").strip()
     with database.get_conn() as conn:
         if did:
@@ -1257,7 +1257,7 @@ def save_deal(did: int | None, data: dict, uid: int) -> dict:
                 "INSERT INTO crm_deals (title, client_id, pipeline_id, stage_id, amount, apartment, checkin, checkout, "
                 "guests, booking_id, owner_uid, notes, fields, created_at, updated_at, closed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (*vals.values(), _now(), _now(), closed)).lastrowid
-    if stage_changed:
+    if stage_changed and not quiet:
         # «digital pipeline»: the stage's actions run after the deal is saved
         try:
             from . import crm_ext

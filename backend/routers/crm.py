@@ -465,7 +465,9 @@ async def deals_backfill(user: dict = Depends(admin_user)):  # noqa: B008
     loop = asyncio.get_event_loop()
     n = await loop.run_in_executor(None, crm_amo.backfill_deals)
     await loop.run_in_executor(None, crm_ext.ensure_flow_stages)
-    m = await loop.run_in_executor(None, crm_ext.booking_flow)
+    from .. import deal_sort
+    m = await loop.run_in_executor(None, deal_sort.run)
+    m += await loop.run_in_executor(None, crm_ext.booking_flow)
     return {"created": n, "moved": m}
 
 

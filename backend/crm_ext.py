@@ -543,6 +543,11 @@ def booking_flow() -> int:
         stages = {}
         for r in conn.execute("SELECT id, pipeline_id, name FROM crm_stages").fetchall():
             stages.setdefault(r["pipeline_id"], {})[r["name"]] = r["id"]
+        # a booking found by deal_sort (nobody confirmed the match): such a deal moves without its stage messages
+        try:
+            found = {r[0] for r in conn.execute("SELECT deal_id FROM crm_deal_auto WHERE linked = 1").fetchall()}
+        except Exception:  # noqa: BLE001 — table not there yet
+            found = set()
     cancelled_clients: set = set()
     cancelled_notes: list[str] = []
 
@@ -566,7 +571,7 @@ def booking_flow() -> int:
                 try:
                     note = (d["notes"] or "").rstrip()
                     note = (note + "\n" if note else "") + f"Бронь {d['d_apartment'] or ''} {d['d_checkin'] or ''}–{d['d_checkout'] or ''} отменена в календаре {today}"
-                    crm.save_deal(d["id"], {"stage_id": target, "notes": note}, uid)
+                    crm.save_deal(d["id"], {"stage_id": target, "notes": note}, uid, quiet=d["id"] in found)
                     set_key(d["id"], "cancelled")
                     moved += 1
                     if d["client_id"]:
@@ -600,7 +605,7 @@ def booking_flow() -> int:
             data = {"stage_id": target}
             if d["kind"] == "lost":
                 data["notes"] = ((d["notes"] or "").rstrip() + f"\nБронь снова в календаре {today}").strip()
-            crm.save_deal(d["id"], data, uid)
+            crm.save_deal(d["id"], data, uid, quiet=d["id"] in found)
             set_key(d["id"], key)
             moved += 1
             if key == "out" and d["client_id"]:  # a returning guest becomes «Постоянник»

@@ -65,7 +65,7 @@
   <div id="app" class="app hidden">
     <!-- desktop: the left menu; phones: the «Ещё» sheet over the tab bar -->
     <aside class="side" id="side">
-      <div class="side__brand"><i class="logo"></i><div><b>Nova Home</b><small id="brand-sub">CRM</small></div></div>
+      <div class="side__brand"><i class="logo"></i><div><b>Nova Home</b><small id="brand-sub">CRM</small></div><button class="ib" id="side-eye" data-eye aria-label="Скрыть цифры"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>
       <nav class="side__nav" id="nav">
         <a href="#home" data-r="home"><svg><use href="#i-home"/></svg><span>Главная</span></a>
         <a href="#messages" data-r="messages"><svg><use href="#i-chat"/></svg><span>Сообщения</span><b class="pill hidden" id="nav-unread"></b></a>
@@ -92,6 +92,7 @@
         <div class="search" id="search"><svg><use href="#i-search"/></svg><input id="search-q" type="search" autocomplete="off" placeholder="Поиск: гость, телефон, квартира, № брони" /><div class="search__res hidden" id="search-res"></div></div>
         <span class="topbar__grow"></span>
         <button class="ib" id="top-search" aria-label="Поиск"><svg><use href="#i-search"/></svg></button>
+        <button class="ib" id="top-eye" data-eye aria-label="Скрыть цифры"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button>
         <a class="ib" href="#messages" id="top-chats" aria-label="Сообщения"><svg><use href="#i-msg"/></svg><i class="dot hidden" id="top-dot"></i></a>
       </header>
       <main class="main" id="main"></main>
@@ -112,6 +113,7 @@
   <div id="popup" class="popup hidden"><button class="popup__x" id="popup-x" aria-label="Закрыть">✕</button><b id="popup-title"></b><span id="popup-text"></span><small id="popup-sub"></small></div>
 
   <script src="/js/common.js?v=159"></script>
+  <script src="/js/eye.js?v=159"></script>
   <script src="/js/photo.js?v=159"></script>
   <script src="/js/keyboard.js?v=159"></script>
   <script src="/js/phone.js?v=159"></script>
