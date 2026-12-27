@@ -24,7 +24,7 @@ import io
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from . import config, database
+from . import config, database, visits
 
 KINDS = ("week", "month", "quarter", "year", "custom")
 MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -131,7 +131,7 @@ class Data:
         self.today = today or _today()
         with database.get_conn() as conn:
             rows = [dict(r) for r in conn.execute(
-                "SELECT id, apartment_name, begin_date, end_date, days_count, amount, source_id, client_name, client_phone, "
+                "SELECT id, apartment_name, begin_date, end_date, days_count, amount, source_id, client_name, client_phone, client_phone2, client_email, "
                 "created_at, first_seen, status, synced_at FROM bookings WHERE COALESCE(is_delete, 0) = 0").fetchall()]
             rows = [r for r in rows if not database.is_cancelled_status(r.get("status"))]
         stale = database.stale_copies([dict(r) for r in rows])  # old copies of moved bookings (normally archived by the sync already)
@@ -157,7 +157,7 @@ class Data:
             self.bookings.append({
                 "id": r["id"], "apartment": apt, "begin": b0, "end": b1, "nights": n, "amount": round(amount, 2),
                 "nightly": amount / n if amount > 0 else None, "source": config.SOURCE_NAMES.get(r.get("source_id"), "Другое"),
-                "guest": r.get("client_name") or "", "phone": _digits(r.get("client_phone")), "lead": lead, "created": created,
+                "guest": r.get("client_name") or "", "phone": _digits(r.get("client_phone")), "phone2": r.get("client_phone2"), "email": r.get("client_email"), "lead": lead, "created": created,
                 "synced": str(r.get("synced_at") or ""),
             })
         # One apartment-night belongs to ONE booking. When the calendar mirror holds several bookings on the same
@@ -175,13 +175,7 @@ class Data:
         self.copies += sum(1 for b in self.bookings if not b["kept"])
         self.bookings = [b for b in self.bookings if b["kept"]]
         self.bookings.sort(key=lambda b: (b["begin"], b["apartment"]))
-        # repeat guest: the same phone had an earlier stay
-        seen: dict[str, date] = {}
-        for b in self.bookings:
-            p = b["phone"]
-            b["repeat"] = bool(p and p in seen and seen[p] < b["begin"])
-            if p and p not in seen:
-                seen[p] = b["begin"]
+        self.shared_numbers = visits.mark(self.bookings)["shared"]  # people, visits, stays, repeat guests
         # apartment-night grid: (day, apt) -> [occupied, revenue, priced, source of the night]
         self.nights: dict[date, dict[str, list]] = defaultdict(dict)
         for b in self.bookings:
@@ -246,7 +240,7 @@ def metrics(data: Data, d0: date, d1: date, flt: str = "", detail: bool = False)
     avail = sum(data.available(a, d0, d1) for a in apts)
     occ = paid = 0
     revenue = 0.0
-    per_apt = {a: {"apartment": a, "available": data.available(a, d0, d1), "occupied": 0, "paid": 0, "revenue": 0.0, "bookings": 0, "los": 0} for a in apts} if detail else None
+    per_apt = {a: {"apartment": a, "available": data.available(a, d0, d1), "occupied": 0, "paid": 0, "revenue": 0.0, "bookings": 0, "los": 0, "stays": 0} for a in apts} if detail else None
     per_src: dict[str, dict] = {}
     wd = [{"day": WEEKDAYS[i], "available": 0, "occupied": 0, "paid": 0, "revenue": 0.0} for i in range(7)] if detail else None
     d = d0
@@ -282,19 +276,25 @@ def metrics(data: Data, d0: date, d1: date, flt: str = "", detail: bool = False)
         per_src.setdefault(b["source"], {"source": b["source"], "occupied": 0, "paid": 0, "revenue": 0.0, "bookings": 0})["bookings"] += 1
         if detail:
             per_apt[b["apartment"]]["bookings"] += 1
-            per_apt[b["apartment"]]["los"] += b["nights"]
-    leads = [b["lead"] for b in arrivals if b["lead"] is not None]
+            if b["stay_nights"]:
+                per_apt[b["apartment"]]["los"] += b["stay_nights"]
+                per_apt[b["apartment"]]["stays"] += 1
+    opens = [b for b in arrivals if b["visit_first"]]  # an extension or a second apartment is the same visit
+    stays = [b["stay_nights"] for b in arrivals if b["stay_nights"]]
+    leads = sorted(b["lead"] for b in opens if b["lead"] is not None)
     valued = [b for b in arrivals if b["amount"] > 0]
-    with_phone = [b for b in arrivals if b["phone"]]
+    known = [b for b in opens if b["known"]]
+    again = [b for b in known if b["repeat"]]
     out = {
         "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(), "days": (d1 - d0).days, "apartments": len([a for a in apts if data.available(a, d0, d1)]),
         "available": avail, "occupied": occ, "free": max(0, avail - occ), "paid_nights": paid, "unpriced_nights": occ - paid,
         "revenue": _r(revenue) if avail else None, "occupancy": _r(100 * occ / avail, 1) if avail else None,
         "adr": _r(revenue / paid) if paid else None, "revpar": _r(revenue / avail) if avail else None,
-        "bookings": len(arrivals) if avail else None, "alos": _r(sum(b["nights"] for b in arrivals) / len(arrivals), 1) if arrivals else None,
-        "lead": _r(sum(leads) / len(leads), 1) if leads else None, "lead_n": len(leads),
+        "bookings": len(arrivals) if avail else None, "alos": _r(sum(stays) / len(stays), 1) if stays else None,
+        "lead": _r(sum(leads) / len(leads), 1) if leads else None, "lead_n": len(leads), "lead_mid": leads[len(leads) // 2] if leads else None,
         "avg_booking": _r(sum(b["amount"] for b in valued) / len(valued)) if valued else None,
-        "repeat_pct": _r(100 * sum(1 for b in with_phone if b["repeat"]) / len(with_phone), 1) if with_phone else None,
+        "repeat_pct": _r(100 * len(again) / len(known), 1) if known else None,
+        "repeat_n": len(again), "visits": len(known), "visits_unknown": len(opens) - len(known), "continued": len(arrivals) - len(opens), "stays": len(stays),
     }
     total_rev = revenue or 0.0
     out["by_source"] = sorted(({**s, "revenue": _r(s["revenue"]), "adr": _r(s["revenue"] / s["paid"]) if s["paid"] else None,
@@ -304,11 +304,12 @@ def metrics(data: Data, d0: date, d1: date, flt: str = "", detail: bool = False)
     if detail:
         out["by_apartment"] = sorted(({**p, "revenue": _r(p["revenue"]), "occupancy": _r(100 * p["occupied"] / p["available"], 1) if p["available"] else None,
                                        "adr": _r(p["revenue"] / p["paid"]) if p["paid"] else None, "revpar": _r(p["revenue"] / p["available"]) if p["available"] else None,
-                                       "alos": _r(p["los"] / p["bookings"], 1) if p["bookings"] else None} for p in per_apt.values() if p["available"] or p["occupied"]),
+                                       "alos": _r(p["los"] / p["stays"], 1) if p["stays"] else None} for p in per_apt.values() if p["available"] or p["occupied"]),
                                      key=lambda p: p["apartment"])
         out["by_weekday"] = [{**w, "revenue": _r(w["revenue"]), "occupancy": _r(100 * w["occupied"] / w["available"], 1) if w["available"] else None,
                               "adr": _r(w["revenue"] / w["paid"]) if w["paid"] else None} for w in wd]
-        out["los"] = [{"label": lab, "bookings": sum(1 for b in arrivals if lo <= b["nights"] <= hi)} for lo, hi, lab in LOS_BUCKETS]
+        out["los"] = [{"label": lab, "bookings": sum(1 for n in stays if lo <= n <= hi)} for lo, hi, lab in LOS_BUCKETS]
+        out["repeat_list"] = [{"guest": b["guest"], "apartment": b["apartment"], "begin": b["begin"].isoformat(), "before": b["prev_visit"].isoformat()} for b in reversed(again)]
     return out
 
 
@@ -407,7 +408,7 @@ def report(kind: str = "month", anchor: str = "", start: str = "", end: str = ""
         "yoy": {"label": plab(kind, y0, y1), "from": y0.isoformat(), "to": (y1 - timedelta(days=1)).isoformat()},
         "filter": flt, "apartments": data.apartments, "data_from": first.isoformat() if first else None,
         "cancelled": database.cancelled_count(d0.isoformat(), full1.isoformat(), data.apts(flt)),
-        "partial": partial, "future": d0 > data.today, "today": data.today.isoformat(),
+        "shared_numbers": data.shared_numbers, "partial": partial, "future": d0 > data.today, "today": data.today.isoformat(),
         "current": cur, "previous": prev, "year_ago": yoy, "compare": compare(cur, prev, yoy),
         "series": series(data, kind, d0, flt), "last_sync": database.last_sync(), "expected": expected(data, flt),
     }
@@ -586,7 +587,7 @@ def export_xlsx(kind: str = "month", anchor: str = "", start: str = "", end: str
     sheet(wb.create_sheet(), "Брони периода",
           ["№ брони", "Квартира", "Заезд", "Выезд", "Ночей", "Сумма, $", "Цена ночи, $", "Канал", "Гость", "Бронировали заранее, дней", "Повторный гость"],
           [[b["id"], b["apartment"], b["begin"], b["end"], b["nights"], b["amount"] or None, _r(b["nightly"]) if b["nightly"] else None, b["source"],
-            b["guest"], b["lead"], "да" if b["repeat"] else ""] for b in bk],
+            b["guest"], b["lead"], "да" if b["repeat"] else "продление" if not b["visit_first"] else ""] for b in bk],
           [None, None, "DD.MM.YYYY", "DD.MM.YYYY", None, MONEY, MONEY], {8: 26})
     buf = io.BytesIO()
     wb.save(buf)

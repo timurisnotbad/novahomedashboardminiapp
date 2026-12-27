@@ -2012,9 +2012,9 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
     const c = r.current, cmp = r.compare;
     const aptName = !st.apt ? "Все квартиры" : /^[A-ZА-Я]$/.test(st.apt) ? "Блок " + st.apt : st.apt;
     const unit = (k) => cmp[k] && cmp[k].points ? " п." : "%";
-    const NAME = { revenue: "Выручка", occupancy: "Загрузка", adr: "Цена ночи", bookings: "Брони", revpar: "Доход на ночь", alos: "Срок", lead: "Заранее", repeat_pct: "Повторные" };
+    const NAME = { revenue: "Выручка", occupancy: "Загрузка", adr: "Цена ночи", bookings: "Брони", revpar: "За сутки", alos: "Срок", lead: "Заранее", repeat_pct: "Повторные" };
     const WHAT = { revenue: "Сумма брони делится поровну на её ночи. Считаются ночи по сегодня.", occupancy: "Занятые ночи из всех доступных.", adr: "Средняя цена одной проданной ночи (ADR).", bookings: "Брони с заездом в этом периоде.",
-      revpar: "Выручка на каждую доступную ночь, занятую или пустую (RevPAR).", alos: "Сколько ночей в среднем живёт гость.", lead: "За сколько дней до заезда бронируют.", repeat_pct: "Доля гостей, которые у нас уже были." };
+      revpar: "Сколько в среднем приносит одна квартира за сутки вместе с пустыми ночами (RevPAR).", alos: "Сколько ночей подряд в среднем живёт гость. Продление входит в тот же срок.", lead: "За сколько дней до заезда бронируют. Продления не считаются.", repeat_pct: "Гость уже жил у нас, выехал и приехал снова. Продление и вторая квартира в тот же приезд не считаются." };
     const tile = (k, ic, col, hero) => gtile({ k, ic, c: col, hero, t: NAME[k], v: k === "adr" ? usd(cmp[k].value) : MET[k].f(cmp[k].value), chip: gchip(cmp[k].d_prev, unit(k)) });
     const metric = st.metric in { revenue: 1, occupancy: 1, adr: 1, bookings: 1 } ? st.metric : "revenue";
     const ser = r.series || [];
@@ -2031,7 +2031,7 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
     if (rest.length) slices.push({ name: rest.length === 1 ? rest[0].source : "Другое", v: rest.reduce((a, x) => a + x.revenue, 0), c: "#C3C6D4", text: usd(rest.reduce((a, x) => a + x.revenue, 0)) });
     const wd = (c.by_weekday || []).map((x) => ({ label: x.day, v: x.occupancy, big: pct(x.occupancy == null ? null : Math.round(x.occupancy)), small: `${x.day} · ночь ${usd(x.adr)}` }));
     const best = (l) => l.reduce((b, x, i) => (x.v || 0) > ((l[b] || {}).v || 0) ? i : b, 0);
-    const los = (c.los || []).map((x) => ({ label: x.label.replace(/\s*ноч.*$/, ""), v: x.bookings, big: plural(x.bookings, "бронь", "брони", "броней"), small: x.label }));
+    const los = (c.los || []).map((x) => ({ label: x.label.replace(/\s*ноч.*$/, ""), v: x.bookings, big: plural(x.bookings, "заезд", "заезда", "заездов"), small: x.label }));
     const ex = r.expected || [], exMax = Math.max(1, ...ex.map((x) => x.expected || 0));
     const range = (r.from === r.to ? dShort(r.from) : dShort(r.from) + " – " + dShort(r.to));
     $("main").innerHTML = `<div class="gx">${gHead(tabs, `<div class="seg">${STK.map(([k, t]) => `<button data-kind="${k}" class="${st.kind === k ? "is-on" : ""}">${t}</button>`).join("")}</div>`)}
@@ -2058,7 +2058,7 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       return `<div class="gx-big">${MET[k].f(x.value)}</div>${row(range, x.value, true)}${row(r.prev.label, x.prev, false, gchip(x.d_prev, unit(k)))}${row("Год назад", x.yoy, false, gchip(x.d_yoy, unit(k)))}<p class="gx-p">${WHAT[k]}</p>`; };
     const SHOW = {
       how: () => info("Как считаем", `<ul class="gx-ul"><li>Всё берётся из шахматки RealtyCalendar, отменённые брони не считаются.</li><li>Идущий период считается по сегодня и сравнивается с таким же числом дней раньше.</li><li>Сумма брони делится поровну на её ночи.</li><li>Квартира считается с первой брони. Удалённые из RealtyCalendar не считаются.</li>${c.unpriced_nights ? `<li>${plural(c.unpriced_nights, "ночь", "ночи", "ночей")} без цены: они есть в загрузке, но не в цене ночи.</li>` : ""}${r.last_sync ? `<li>Обновлено ${esc(dtShort(r.last_sync))}.</li>` : ""}</ul>`),
-      apts: () => info("Квартиры", rank(aptRows), (e) => { const b = e.target.closest("[data-info]"); if (b) open(b.dataset.info); }),
+      apts: () => info("Квартиры", rank(aptRows), (e) => { const b = e.target.closest("[data-info]"); if (b) showOne(b.dataset.info); }),
     };
     function showOne(k) {
       if (SHOW[k]) return SHOW[k]();
@@ -2066,10 +2066,14 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
         return info(x.apartment, `<div class="gx-big">${usd(x.revenue)} ${gchip(x.d_prev_revenue, "%")}</div>${kv([["Загрузка", pct(x.occupancy)], ["Цена ночи", usd(x.adr)], ["На одну ночь", usd(x.revpar)], ["Ночей занято", x.occupied], ["Броней", x.bookings], ["Средний срок", MET.alos.f(x.alos)], x.d_yoy_revenue != null && ["К прошлому году", gchip(x.d_yoy_revenue, "%")]])}`); }
       if (k.startsWith("ex:")) { const x = ex.find((a) => a.month === k.slice(3));
         return info(x.label, `<div class="gx-big">${usd(x.expected)}</div>${kv([x.current && ["Уже заработано", usd(x.fact)], [x.current ? "Ещё забронировано" : "Забронировано", usd(x.current ? x.booked : x.expected)], ["Загрузка", x.occupancy == null ? "—" : Math.round(x.occupancy) + "%"], x.last_year != null && ["Год назад", usd(x.last_year)], x.unpriced && ["Ночей без цены", x.unpriced, "warn"]])}`); }
+      if (k === "lead") return info(NAME.lead, three(k) + (c.lead_n ? kv([["Половина гостей бронирует", c.lead_mid ? `за ${c.lead_mid} дн и меньше` : "в день заезда"], ["Посчитано заездов", c.lead_n]]) : ""));
+      if (k === "repeat_pct") { const l = c.repeat_list || [];
+        return info("Повторные гости", three(k) + kv([["Приехали снова", c.repeat_n], ["Всего приездов", c.visits], ["Продления и вторые квартиры", c.continued], c.visits_unknown && ["Без имени и телефона", c.visits_unknown], r.shared_numbers && ["Общие номера за всё время", r.shared_numbers]])
+          + (l.length ? `<h4 class="gx-h4">Кто приехал снова</h4>${kv(l.map((x) => [esc(`${x.guest || "Гость"} · ${x.apartment}`), `${dShort(x.begin)}, раньше ${dShort(x.before)} ${x.before.slice(0, 4)}`]))}` : "")); }
       if (cmp[k]) return info(NAME[k], three(k));
     }
     onMain((e) => {
-      const i = e.target.closest("[data-info]"); if (i) return open(i.dataset.info);
+      const i = e.target.closest("[data-info]"); if (i) return showOne(i.dataset.info);
       const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; if (st.kind !== "custom") st.date = todayIso(); navigate(); return; }
       const sh = e.target.closest("[data-shift]"); if (sh) { shiftAnchor(st, parseInt(sh.dataset.shift, 10)); navigate(); return; }
       const b = e.target.closest("[data-by]"); if (b) { st.by = b.dataset.by; navigate(); return; }
