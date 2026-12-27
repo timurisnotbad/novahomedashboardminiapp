@@ -1378,5 +1378,5 @@ input.n-sw, .n-sw { appearance:none; -webkit-appearance:none; width:50px; height
 .n-tl { display:flex; align-items:center; gap:8px; margin-top:8px; max-width:100%; } .n-tl em { font-style:normal; font-size:12.5px; color:var(--label-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .hero .n-tl em { color:rgba(255,255,255,.86); } @media (max-width:760px) { .n-tl em { display:none; } }
 a.gx-tile:not(.hero) > b { color:var(--label); }
 
-/* the eye: figures hidden (js/eye.js) */
-.eye-off input[type=number]:not(:focus), .eye-off input[inputmode=decimal]:not(:focus) { -webkit-text-security:disc; }
+/* Настройки → «Скрыть данные» */
+.n-eye { cursor:default; border-bottom:0; padding-bottom:4px; } #eye-seg { margin:4px 0 14px; }

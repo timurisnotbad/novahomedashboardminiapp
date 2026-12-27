@@ -2615,12 +2615,15 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
   ROUTES.settings = async () => {
     const admin = S.me.role === "admin";
     const r = (ic, c, t, sub, at, right) => nOp(ic, c, t, sub, at, right);
+    const eyeSub = () => ({ "": "видно всё", part: "деньги, телефоны и имена гостей", all: "ещё проценты и все показатели" }[window.NH.eye.mode]);
+    const eyeRow = `<div class="n-op n-eye">${nIc("eye", "sky")}<span class="m">Скрыть данные<small id="eye-sub">${eyeSub()}</small></span></div>${nSeg([["", "Нет"], ["part", "Частично"], ["all", "Всё"]], window.NH.eye.mode, "eye", 1, "eye-seg")}`;
     $("main").innerHTML = `<div class="gx nx"><div class="n-set2"><div>
       ${nCard("Работа", r("auto", "", "Автосообщения", "", `href="#auto"`) + r("quote", "sky", "Быстрые команды", "", `href="#commands"`) + r("clock", "or", "Сценарий заезда", "", `href="#integrations/flow"`) + (admin ? r("doc", "gr", "Реквизиты и документы", "", `href="#integrations/req"`) : ""))}
       ${nCard("Подключения", r("plug", "", "Подключения", "", `href="#connections"`) + (admin ? r("spark", "sky", "ИИ-ассистент", "", `href="#integrations/ai"`) : ""))}</div><div>
       ${admin ? nCard("Команда", r("user", "", "Сотрудники", "", `href="#users"`) + r("tag", "or", "Поля и статусы", "", `href="#fields"`) + r("deal", "sky", "Этапы сделок", "", `href="#pipelines"`)) : ""}
-      ${nCard("Я", r("bell", "", "Уведомления", "", `href="#integrations/notif"`) + `<label class="n-op">${nIc("eye", "sky")}<span class="m">Скрыть цифры<small>суммы, проценты, телефоны</small></span>${nSw(window.NH.eye.hidden, "data-eye")}</label>` + r("lock", "or", "Сменить пароль", esc(S.me.email || ""), `id="st-pass"`) + r("in", "re", "Выйти", "", `id="st-out"`, ""))}</div></div>
+      ${nCard("Я", r("bell", "", "Уведомления", "", `href="#integrations/notif"`) + eyeRow + r("lock", "or", "Сменить пароль", esc(S.me.email || ""), `id="st-pass"`) + r("in", "re", "Выйти", "", `id="st-out"`, ""))}</div></div>
       <div class="n-note" style="text-align:center">Nova Home CRM · v${esc(String(window.NH_VERSION || ""))}</div></div>`;
+    $("eye-seg").addEventListener("click", () => setTimeout(() => { if ($("eye-sub")) $("eye-sub").textContent = eyeSub(); }));
     $("st-pass").addEventListener("click", () => $("me-pass").click());
     $("st-out").addEventListener("click", () => $("logout").click());
   };

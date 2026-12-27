@@ -771,6 +771,7 @@
   let pollFailed = false;
 
   const EMBED = /[?&]embed=1/.test(location.search);
+  if (EMBED && NH.eye) NH.eye.start({ words: true });  // «Скрыть данные» of the CRM
   function beep() {
     if (EMBED) return; // the CRM shell plays the sound and shows the popup
     const now = Date.now();

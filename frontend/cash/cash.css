@@ -200,5 +200,3 @@ body { background:radial-gradient(60% 260px at 0 0, #E3DEFD 0, transparent 100%)
 summary { color:var(--blue); font-weight:600; cursor:pointer; padding:6px 0; } .toast { background:#16162A; border-radius:999px; }
 @media (min-width:721px) { .cash { max-width:860px; } .cash__head, .cash__main { padding-left:24px; padding-right:24px; } .stats.four { grid-template-columns:repeat(4, 1fr); } .sheet__card { left:50%; right:auto; bottom:auto; top:50%; transform:translate(-50%, -50%); width:480px; border-radius:28px; animation:fade .18s; } .sheet.closing .sheet__card { animation:fade .16s reverse forwards; } }
 .pay__sum { color:var(--label); } .toast { border-radius:18px; width:max-content; max-width:min(420px, calc(100vw - 32px)); text-align:center; bottom:calc(86px + env(safe-area-inset-bottom, 0px)); } .go:disabled { background:#E4E0FB; color:#7566DD; }
-
-.eye-off input[type=number]:not(:focus), .eye-off input[inputmode=decimal]:not(:focus) { -webkit-text-security:disc; }

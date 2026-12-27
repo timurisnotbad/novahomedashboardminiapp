@@ -116,6 +116,7 @@
       err.status = res.status; err.data = data;
       throw err;
     }
+    if (NH.eye) NH.eye.learn(data);  // names of guests, for «Скрыть данные»
     return data;
   };
 })();
