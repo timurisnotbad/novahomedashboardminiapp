@@ -287,7 +287,11 @@ def _history_index() -> dict[str, dict]:
         if len(d) < 7:
             continue
         h = idx.setdefault(d[-9:], {"visits": 0, "nights": 0, "amount": 0.0, "debt": 0.0, "first": None, "last": None,
-                                    "apartments": [], "sources": [], "upcoming": 0, "names": []})
+                                    "apartments": [], "sources": [], "upcoming": 0, "names": [], "now": "", "next": ""})
+        if r["begin_date"] <= today < r["end_date"]:
+            h["now"] = r["apartment_name"] or ""
+        elif r["begin_date"] > today and not h["next"]:
+            h["next"] = r["begin_date"]
         if r["begin_date"] > today:
             h["upcoming"] += 1
         else:
@@ -321,6 +325,7 @@ def clients_with_history(q: str = "") -> list[dict]:
         c["nights"] = h["nights"] if h else 0
         c["amount"] = round(h["amount"], 2) if h else 0
         c["last_stay"] = h["last"] if h else None
+        c["now"], c["next_stay"] = (h["now"], h["next"]) if h else ("", "")
         out.append(c)
     return out
 
@@ -474,12 +479,7 @@ def revenue(month: str) -> dict:
 # Deal stages the booking drives (matched by name, within the deal's pipeline)
 FLOW_STAGES = {"unpaid": ("Ожидает оплаты",), "booked": ("Забронировано", "Бронь подтверждена"), "living": ("Заселён", "Живёт"),
                "out": ("Выехал", "Выезд"), "cancelled": ("Отменена", "Отмена брони", "Отменено")}
-FLOW_DEFAULT_ACTIONS = {  # one-time defaults so the «scenario» works out of the box; editable in Воронки
-    "Выехал": [("task", "Попросить отзыв и напомнить о себе: скидка на следующий визит", 1, "11:00"),
-               ("task", "Повторное касание: спросить о планах, предложить бронь", 60, "11:00")],
-    "Отказ": [("task", "Вернуться к гостю: уточнить, актуален ли запрос", 14, "11:00")],
-    "Отменена": [("task", "Бронь отменена: узнать причину, предложить другие даты или квартиру", 1, "11:00")],
-}
+FLOW_DEFAULT_ACTIONS: dict = {}  # v160: stages create nothing by themselves, tasks are written only by people
 
 
 def ensure_flow_stages() -> None:
@@ -504,7 +504,7 @@ def ensure_flow_stages() -> None:
                 conn.execute("INSERT INTO crm_stages (pipeline_id, name, sort, color, kind) VALUES (?, 'Отменена', ?, '#F97316', 'lost')", (p["id"], sort))
             st = conn.execute("SELECT id FROM crm_stages WHERE pipeline_id = ? AND name = 'Отменена'", (p["id"],)).fetchone()
             if st and not conn.execute("SELECT 1 FROM crm_stage_actions WHERE stage_id = ?", (st["id"],)).fetchone():
-                for i, (kind, text, days, at) in enumerate(FLOW_DEFAULT_ACTIONS["Отменена"]):
+                for i, (kind, text, days, at) in enumerate(FLOW_DEFAULT_ACTIONS.get("Отменена", [])):
                     conn.execute("INSERT INTO crm_stage_actions (stage_id, kind, text, days, at_time, sort) VALUES (?, ?, ?, ?, ?, ?)",
                                  (st["id"], kind, text, days, at, i))
             conn.execute("INSERT OR REPLACE INTO crm_settings (key, value) VALUES ('flow_stage_v2', '1')")
@@ -1167,7 +1167,7 @@ def _deal_chat(d: dict, conn) -> dict | None:
 
 def run_stage_actions(deal_id: int, stage_id: int, uid: int) -> list[dict]:
     with database.get_conn() as conn:
-        actions = [dict(r) for r in conn.execute("SELECT * FROM crm_stage_actions WHERE stage_id = ? ORDER BY sort, id", (stage_id,)).fetchall()]
+        actions = [dict(r) for r in conn.execute("SELECT * FROM crm_stage_actions WHERE stage_id = ? AND kind != 'task' ORDER BY sort, id", (stage_id,)).fetchall()]
         if not actions:
             return []
         d = dict(conn.execute("SELECT * FROM crm_deals WHERE id = ?", (deal_id,)).fetchone())
@@ -1192,12 +1192,6 @@ def run_stage_actions(deal_id: int, stage_id: int, uid: int) -> list[dict]:
                     status, error = "skipped", "у сделки нет чата с гостем"
                 else:
                     inbox.send(chat["id"], AUTHOR, text)
-            elif a["kind"] == "task":
-                from datetime import datetime as _dt
-                h, m = (int(x) for x in crm._hm(a["at_time"], "10:00").split(":"))  # noqa: SLF001
-                due = (_dt.now() + timedelta(days=int(a["days"] or 0))).replace(hour=h, minute=m, second=0, microsecond=0)
-                crm.save_task(None, {"title": text, "due": due.isoformat(timespec="minutes"), "assignee_uid": d.get("owner_uid") or uid,
-                                     "deal_id": deal_id, "client_id": d.get("client_id")}, uid)
             elif a["kind"] == "notify":
                 targets = config.inbox_notify_targets()
                 if not targets or not config.BOT_TOKEN:
@@ -1211,7 +1205,7 @@ def run_stage_actions(deal_id: int, stage_id: int, uid: int) -> list[dict]:
             status, error = "failed", str(exc)
         with database.get_conn() as conn:
             _log(conn, rule, d.get("booking_id"), chat if a["kind"] == "message" else None,
-                 f"[{ {'message': 'сообщение', 'task': 'задача', 'notify': 'уведомление'}[a['kind']] }] {text}", status, error, key)
+                 f"[{ {'message': 'сообщение', 'notify': 'уведомление'}[a['kind']] }] {text}", status, error, key)
         out.append({"kind": a["kind"], "status": status, "error": error})
     return out
 

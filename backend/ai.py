@@ -881,8 +881,6 @@ def _run_tool(name: str, inp: dict, ctx: dict, state: dict) -> str:
                 crm_amo.link_chat(deal["id"], chat["id"])
             except Exception:  # noqa: BLE001
                 pass
-            crm.save_task(None, {"title": f"Подтвердить бронь: {inp.get('name') or chat.get('title')} {inp.get('checkin')}–{inp.get('checkout')}, {inp.get('guests')} гост.",
-                                 "due": (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes"), "assignee_uid": uid, "deal_id": deal["id"], "client_id": cid}, uid)
             state["lead"] = deal["id"]
             try:
                 from . import alerts
@@ -909,12 +907,6 @@ def _do_handover(chat_id: int, info: dict, mode: str) -> None:
         conn.execute("UPDATE inbox_chats SET ai_paused_until = ?, ai_note = ?, ai_turns = 0, unread = CASE WHEN unread > 0 THEN unread ELSE 1 END, "
                      "last_dir = 'in', notify_stage = 0, rev = ? WHERE id = ?",
                      ((datetime.now() + timedelta(days=3)).isoformat(timespec="seconds"), text[:1000], inbox._bump(conn), chat_id))  # noqa: SLF001
-    admins = [u for u in crm.list_users() if u["role"] == "admin" and u["active"]]
-    try:
-        crm.save_task(None, {"title": f"Ответить гостю (ИИ передал: {(info.get('reason') or '')[:60]})", "due": (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes"),
-                             "assignee_uid": admins[0]["id"] if admins else 0}, admins[0]["id"] if admins else 0)
-    except Exception:  # noqa: BLE001
-        logger.exception("handover task failed")
     try:
         c = inbox.get_chat(chat_id)
         link = f"\n🔗 {config.WEBAPP_URL.rstrip('/')}/crm/#messages/{chat_id}" if config.WEBAPP_URL else ""

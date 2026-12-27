@@ -57,7 +57,7 @@
   const timeOf = (iso) => (iso || "").slice(11, 16);
   const dateRu = (iso) => { const d = new Date(iso); return `${d.getDate()} ${NH.common.MONTHS_GEN[d.getMonth()]}`; };
   const who = (p) => p.who_name || "—";
-  const sheetBadge = (p) => p.status === "cancelled" ? `<span class="badge cancelled">отменено</span>` : p.status === "review" ? `<span class="badge review">на проверке</span>` : p.sheet === "ok" ? `<span class="badge ok">в таблице</span>` : p.sheet === "error" ? `<span class="badge error">не записано</span>` : `<span class="badge pending">ждёт таблицу</span>`;
+  const sheetBadge = (p) => p.status === "cancelled" ? `<span class="badge cancelled">отменено</span>` : p.status === "review" ? `<span class="badge review">на проверке</span>` : p.sheet === "ok" ? `<span class="badge ok">записано</span>` : p.sheet === "error" ? `<span class="badge error">не записано</span>` : `<span class="badge pending">ждёт таблицу</span>`;
 
   // ---- tabs ------------------------------------------------------------------------
   function setTab(name) {
@@ -77,28 +77,24 @@
     if (!S.form) S.form = blankForm();
     const f = S.form;
     const main = $("main");
+    const dayOn = f.showDay || f.day !== NH.common.todayIso();
     main.innerHTML = `<div class="view" id="v-new">
-      ${S.editing ? `<div class="card" style="background:var(--orange-soft);border-color:#FDE4C4"><b>Исправление оплаты №${S.editing}</b> <span class="muted small">— изменения попадут в те же строки таблицы и в журнал</span> <button class="link" id="edit-off" style="float:right">отмена</button></div>` : ""}
+      ${S.editing ? `<div class="note-ed"><b>Исправление оплаты №${S.editing}</b><button class="link" id="edit-off">Отмена</button></div>` : ""}
       <section class="card">
-        <div class="card__h"><h3>Квартира</h3><span class="muted" id="apt-hint">${f.apartments.length > 1 ? "несколько — платёж совместный" : "можно выбрать несколько"}</span></div>
+        <div class="card__h"><h3>Квартира</h3><span class="muted" id="apt-hint">${f.apartments.length > 1 ? "общий платёж" : ""}</span></div>
         <div class="apts" id="apts">${m.apartments.map((a) => `<button class="apt ${f.apartments.includes(a.name) ? "is-on" : ""}" data-apt="${esc(a.name)}"><small>${esc(a.name[0])}</small>${a.label}</button>`).join("")}</div>
         <div id="receiver"></div>
       </section>
       <section class="card">
-        <div class="card__h"><h3>Сумма</h3><span class="muted">${esc(m.article)} · ${m.source === "sheet" ? "курс из таблицы" : "курс по умолчанию"}</span></div>
         <div class="lines" id="lines"></div>
-        <button class="add-line" id="add-line">+ ещё одна сумма (другая валюта)</button>
+        <button class="add-line" id="add-line">+ Ещё сумма</button>
       </section>
       <section class="card">
-        <div class="card__h"><h3>Проживание</h3><span class="muted">как в таблице</span></div>
-        <input class="field" id="stay" inputmode="numeric" placeholder="19.10-23.10" value="${esc(f.stay)}" autocomplete="off" />
+        <div class="two"><label class="fl" id="stay-box"><small>Проживание</small><input id="stay" inputmode="numeric" placeholder="19.10-23.10" value="${esc(f.stay)}" autocomplete="off" /></label>
+          <label class="fl"><small>Дата оплаты</small><button type="button" id="day-btn" class="${dayOn ? "hidden" : ""}">сегодня</button><input class="${dayOn ? "" : "hidden"}" id="day" type="date" value="${esc(f.day)}" max="${NH.common.todayIso()}" /></label></div>
         <div class="hint" id="stay-hint"></div>
-        <div class="row" style="margin-top:6px;flex-wrap:wrap">
-          <button class="link" id="note-btn">${f.showNote || f.note ? "" : "+ комментарий"}</button>
-          <button class="link" id="day-btn">${f.showDay || f.day !== NH.common.todayIso() ? "" : "дата: сегодня · изменить"}</button>
-        </div>
-        <input class="field ${f.showNote || f.note ? "" : "hidden"}" id="note" placeholder="Комментарий (необязательно)" value="${esc(f.note)}" maxlength="300" style="margin-top:6px" />
-        <input class="field ${f.showDay || f.day !== NH.common.todayIso() ? "" : "hidden"}" id="day" type="date" value="${esc(f.day)}" max="${NH.common.todayIso()}" style="margin-top:6px" />
+        <button class="link ${f.showNote || f.note ? "hidden" : ""}" id="note-btn">+ Комментарий</button>
+        <label class="fl ${f.showNote || f.note ? "" : "hidden"}" id="note-box" style="margin-top:8px"><small>Комментарий</small><input id="note" value="${esc(f.note)}" maxlength="300" /></label>
       </section>
       <button class="go" id="go"><span id="go-text">${S.editing ? "Сохранить" : "Записать"}</span></button>
     </div>`;
@@ -114,15 +110,15 @@
       b.classList.toggle("is-on", i < 0);
       haptic("light");
       if (!f.apartments.includes(f.receiver)) f.receiver = f.apartments[0] || "";
-      $("apt-hint").textContent = f.apartments.length > 1 ? "несколько — платёж совместный" : "можно выбрать несколько";
+      $("apt-hint").textContent = f.apartments.length > 1 ? "общий платёж" : "";
       renderReceiver(); updateGo();
     });
     $("add-line").addEventListener("click", () => { f.lines.push({ amount: "", method: S.meta.quick[1] || S.meta.quick[0] }); renderLines(); haptic("light"); const inputs = document.querySelectorAll("#lines input"); inputs[inputs.length - 1].focus(); });
     $("stay").addEventListener("input", (e) => { f.stay = e.target.value; stayHint(); updateGo(); });
     stayHint();
-    $("note-btn").addEventListener("click", () => { f.showNote = true; $("note-btn").textContent = ""; $("note").classList.remove("hidden"); $("note").focus(); });
+    $("note-btn").addEventListener("click", () => { f.showNote = true; $("note-btn").classList.add("hidden"); $("note-box").classList.remove("hidden"); $("note").focus(); });
     $("note").addEventListener("input", (e) => { f.note = e.target.value; });
-    $("day-btn").addEventListener("click", () => { f.showDay = true; $("day-btn").textContent = ""; $("day").classList.remove("hidden"); $("day").focus(); });
+    $("day-btn").addEventListener("click", () => { f.showDay = true; $("day-btn").classList.add("hidden"); $("day").classList.remove("hidden"); $("day").focus(); });
     $("day").addEventListener("change", (e) => { f.day = e.target.value || NH.common.todayIso(); });
     $("go").addEventListener("click", submit);
     if (S.editing) $("edit-off").addEventListener("click", () => { S.editing = null; S.form = null; renderNew(); });
@@ -130,16 +126,16 @@
   function stayHint() {
     const v = ($("stay").value || "").trim();
     const h = $("stay-hint");
-    if (!v) { h.textContent = "можно оставить пустым"; $("stay").classList.remove("bad"); return; }
+    if (!v) { h.textContent = ""; $("stay-box").classList.remove("bad"); return; }
     const ok = /^\d{1,2}([./]\d{1,2})?\s*[-–—]\s*\d{1,2}[./]\d{1,2}([./]\d{2,4})?$/.test(v);
-    h.textContent = ok ? "в комментарий таблицы попадёт как «19-23.10»" : "формат: 19.10-23.10 или 19-23.10";
-    $("stay").classList.toggle("bad", !ok);
+    h.textContent = ok ? "" : "пишите так: 19.10-23.10";
+    $("stay-box").classList.toggle("bad", !ok);
   }
   function renderReceiver() {
     const f = S.form;
     const box = $("receiver");
     if (f.apartments.length < 2) { box.innerHTML = ""; return; }
-    box.innerHTML = `<div class="receiver"><div class="small"><b>Деньги лежат в кассе квартиры:</b> <span class="muted">в таблицу попадёт только она, остальные — на проверку владельцу</span></div>
+    box.innerHTML = `<div class="receiver"><div class="small"><b>В чьей кассе деньги?</b></div>
       <div class="chips">${f.apartments.map((a) => `<button class="chip ${a === f.receiver ? "is-on" : ""}" data-rc="${esc(a)}">${aptNum(a)}</button>`).join("")}</div></div>`;
     box.querySelectorAll("[data-rc]").forEach((b) => b.addEventListener("click", () => { f.receiver = b.dataset.rc; box.querySelectorAll(".chip").forEach((c) => c.classList.toggle("is-on", c.dataset.rc === f.receiver)); haptic("light"); }));
   }
@@ -178,11 +174,11 @@
     if (!el) return;
     const cur = methodCur(ln.method);
     const a = parseAmt(ln.amount);
-    el.textContent = !a ? "" : cur === "USD" ? `${esc(ln.method)}` : `${esc(ln.method)} · ≈ ${fmtN(toUsd(a, cur), "USD")} $ по курсу ${fmtN(S.meta.rates[cur], cur)}`;
+    el.textContent = !a ? "" : cur === "USD" ? "" : `≈ ${fmtN(toUsd(a, cur), "USD")} $ по курсу ${fmtN(S.meta.rates[cur], cur)}`;
   }
   function pickMethod(i) {
     const f = S.form;
-    openSheet(`<h3>Куда поступили деньги</h3><div class="opts">${S.meta.methods.map((m) => `<button class="${f.lines[i].method === m.name ? "is-on" : ""}" data-pick="${esc(m.name)}">${esc(m.name)}<span>${esc(m.currency)}</span></button>`).join("")}</div>`,
+    openSheet(`${head("Куда пришли деньги")}<div class="opts">${S.meta.methods.map((m) => `<button class="${f.lines[i].method === m.name ? "is-on" : ""}" data-pick="${esc(m.name)}">${esc(m.name)}<span>${esc(m.currency)}</span></button>`).join("")}</div>`,
       (card) => card.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => { f.lines[i].method = b.dataset.pick; closeSheet(); renderLines(); updateGo(); haptic("light"); })));
   }
   function totalUsd() { return S.form.lines.reduce((s, ln) => s + toUsd(parseAmt(ln.amount), methodCur(ln.method)), 0); }
@@ -201,7 +197,7 @@
     const why = formOk();
     go.disabled = !!why;
     const total = totalUsd();
-    t.innerHTML = why ? `${S.editing ? "Сохранить" : "Записать"} <small>· ${esc(why)}</small>` : `${S.editing ? "Сохранить" : "Записать"} <small>· ${S.form.apartments.map(aptNum).join(", ")} · ${fmtN(total, "USD")} $</small>`;
+    t.innerHTML = why ? `${S.editing ? "Сохранить" : "Записать"} <small>· ${esc(why)}</small>` : `${S.editing ? "Сохранить" : "Записать"} ${fmtN(total, "USD")} $`;
   }
   async function submit() {
     const f = S.form;
@@ -224,8 +220,8 @@
   function showDone(p) {
     const d = $("done");
     const rows = p.lines.filter((l) => l.sheet_row && !l.void).map((l) => l.sheet_row);
-    const sheetLine = p.status === "review" ? `Совместный платёж за кв. ${p.apartments.map(aptNum).join(", ")}: в таблицу записана касса кв. ${aptNum(p.receiver)}, владелец увидит его в списке на проверку.` :
-      p.sheet === "ok" ? `В таблице «Операции»: строк${rows.length > 1 ? "и" : "а"} ${rows.join(", ")}.` : `Таблица пока не ответила — запишу автоматически через несколько минут, ничего делать не нужно.`;
+    const sheetLine = p.status === "review" ? `Касса квартиры ${aptNum(p.receiver)}. Владелец проверит общий платёж.` :
+      p.sheet === "ok" ? `В таблице, строк${rows.length > 1 ? "и" : "а"} ${rows.join(", ")}` : `В таблицу попадёт само через несколько минут`;
     d.innerHTML = `<svg class="done__mark" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/><path d="M30 52 l14 14 l28 -30"/></svg>
       <h2>${p.status === "cancelled" ? "Отменено" : "Записано"}</h2>
       <p><b>кв. ${esc(p.apartments.map(aptNum).join(", "))}</b> · ${p.lines.filter((l) => !l.void).map((l) => esc(money(l.amount, l.currency)) + " <span class='muted'>" + esc(l.method) + "</span>").join(" + ")}${p.stay_label ? " · " + esc(p.stay_label) : ""}</p>
@@ -254,12 +250,12 @@
       if (S.tab === "today" && changed) renderToday(true);  // only when something really changed: no flicker, no loop
     } catch (e) { /* shown on the tab */ }
   }
-  function payRow(p, i) {
+  function payRow(p, full) {
     const live = p.lines.filter((l) => !l.void);
-    return `<div class="pay ${p.status}" data-open="${p.id}" style="animation-delay:${Math.min(i * 30, 240)}ms">
-      <div class="pay__apt ${p.joint ? "joint" : ""}">${esc(p.apartments.map(aptNum).join("+"))}</div>
-      <div class="pay__body"><div class="pay__sum">${live.map((l) => esc(money(l.amount, l.currency))).join(" + ")}</div><div class="pay__sub">${live.map((l) => esc(shortMethod(l.method))).join(", ")}${p.stay_label ? " · " + esc(p.stay_label) : ""}${p.note ? " · " + esc(p.note) : ""}</div></div>
-      <div class="pay__right"><span>${esc(timeOf(p.created_at))} · ${esc(who(p))}</span>${sheetBadge(p)}</div>
+    return `<div class="pay ${p.status}" data-open="${p.id}">
+      <div class="pay__apt ${p.joint ? "joint" : /^B/i.test(p.apartments[0] || "") ? "B" : ""}">${esc(p.apartments.map(aptNum).join("+"))}</div>
+      <div class="pay__body"><div class="pay__sum">${live.map((l) => esc(money(l.amount, l.currency))).join(" + ")}</div><div class="pay__sub">${[esc(String(who(p)).split(" ")[0]), live.map((l) => esc(shortMethod(l.method))).join(", "), p.stay_label ? esc(p.stay_label) : "", p.note ? esc(p.note) : ""].filter(Boolean).join(" · ")}</div></div>
+      <div class="pay__right">${p.sheet === "ok" && p.status !== "cancelled" && p.status !== "review" ? `<span class="badge ok dot" title="записано в таблицу">записано</span>` : sheetBadge(p)}<span>${esc(full ? p.day.slice(8) + "." + p.day.slice(5, 7) : timeOf(p.created_at))}</span></div>
     </div>`;
   }
   function renderToday(fresh) {
@@ -267,8 +263,8 @@
     const rows = S.today;
     const total = rows.filter((p) => p.status !== "cancelled").reduce((s, p) => s + p.total_usd, 0);
     main.innerHTML = `<div class="view">
-      <div class="stats"><div class="stat"><b>${fmtN(total, "USD")} $</b><span>принято сегодня</span></div><div class="stat"><b>${rows.filter((p) => p.status !== "cancelled").length}</b><span>оплат · ${esc(dateRu(NH.common.todayIso()))}</span></div></div>
-      ${rows.length ? rows.map(payRow).join("") : `<div class="empty">Сегодня оплат ещё не было.<br><button class="link" id="go-new">Записать первую →</button></div>`}
+      <div class="stats"><div class="stat hero"><i>${IC.money}</i><b>${fmtN(total, "USD")} $</b><span>Принято сегодня</span></div><div class="stat"><i>${IC.list}</i><b>${rows.filter((p) => p.status !== "cancelled").length}</b><span>Оплат</span></div></div>
+      ${rows.length ? `<section class="card list">${rows.map((p) => payRow(p)).join("")}</section>` : `<section class="card"><div class="empty">Сегодня оплат ещё не было<br><button class="link" id="go-new">Записать первую</button></div></section>`}
     </div>`;
     main.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => openPayment(+el.dataset.open)));
     const gn = $("go-new"); if (gn) gn.addEventListener("click", () => setTab("new"));
@@ -278,10 +274,10 @@
     let p;
     try { p = await get(`/payments/${id}`); } catch (e) { toast(e.message); return; }
     const live = p.lines.filter((l) => !l.void);
-    openSheet(`<h3>Оплата №${p.id} ${sheetBadge(p)}</h3>
+    openSheet(`${head(live.map((l) => esc(money(l.amount, l.currency))).join(" + ") || "Оплата", `оплата №${p.id}`)}<div>${sheetBadge(p)}</div>
       <dl class="kv">
-        <dt>Квартира</dt><dd>${esc(p.apartments.map(aptNum).join(", "))}${p.joint ? ` <span class="muted">· касса кв. ${aptNum(p.receiver)}</span>` : ""}</dd>
-        <dt>Сумма</dt><dd>${live.map((l) => `${esc(money(l.amount, l.currency))} <span class="muted">${esc(l.method)}${l.currency !== "USD" ? " ≈ " + fmtN(l.usd, "USD") + " $" : ""}${l.sheet_row ? " · строка " + l.sheet_row : ""}</span>`).join("<br>")}</dd>
+        <dt>Квартира</dt><dd>${esc(p.apartments.map(aptNum).join(", "))}${p.joint ? `<br><span class="muted">касса ${aptNum(p.receiver)}</span>` : ""}</dd>
+        <dt>Куда</dt><dd>${live.map((l) => `${esc(l.method)}<br><span class="muted">${[l.currency !== "USD" ? "≈ " + fmtN(l.usd, "USD") + " $" : "", l.sheet_row ? "строка " + l.sheet_row : ""].filter(Boolean).join(" · ")}</span>`).join("<br>")}</dd>
         ${p.joint ? `<dt>Доли</dt><dd>${Object.entries(p.shares || {}).map(([a, v]) => `кв. ${aptNum(a)}: ${fmtN(v, "USD")} $`).join(", ")}</dd>` : ""}
         ${p.stay_label ? `<dt>Проживание</dt><dd>${esc(p.stay_label)}</dd>` : ""}
         ${p.note ? `<dt>Комментарий</dt><dd>${esc(p.note)}</dd>` : ""}
@@ -289,8 +285,8 @@
         ${p.cancel_reason ? `<dt>Отмена</dt><dd class="bad">${esc(p.cancel_reason)}</dd>` : ""}
         ${p.sheet === "error" ? `<dt>Таблица</dt><dd class="bad">${esc((p.lines.find((l) => l.sheet_error) || {}).sheet_error || "ошибка")} <button class="btn sm" id="p-retry">Повторить</button></dd>` : ""}
       </dl>
-      ${p.audit && p.audit.length > 1 ? `<div><div class="small muted" style="margin-bottom:4px">История изменений</div><div class="audit">${p.audit.map(auditRow).join("")}</div></div>` : ""}
-      ${p.status !== "cancelled" ? (p.can_edit ? `<div class="row"><button class="btn danger" id="p-cancel">Отменить</button><button class="btn primary" id="p-edit" style="flex:1">Исправить</button></div>` : `<div class="muted small">Исправить можно ${S.meta.edit_minutes} минут после записи; позже — только владелец.</div>`) : ""}`,
+      ${p.audit && p.audit.length > 1 ? `<details><summary>История изменений</summary><div class="audit">${p.audit.map(auditRow).join("")}</div></details>` : ""}
+      ${p.status !== "cancelled" ? (p.can_edit ? `<div class="row"><button class="btn danger" id="p-cancel">Отменить</button><button class="btn primary" id="p-edit" style="flex:1">Исправить</button></div>` : `<div class="muted small">Исправить можно ${S.meta.edit_minutes} минут после записи, потом только владелец.</div>`) : ""}`,
       (card) => {
         const ed = card.querySelector("#p-edit"); if (ed) ed.addEventListener("click", () => { closeSheet(); startEdit(p); });
         const rt = card.querySelector("#p-retry"); if (rt) rt.addEventListener("click", async () => { rt.disabled = true; try { const r = await post(`/payments/${p.id}/retry`); toast(r.sheet === "ok" ? "Записано в таблицу" : "Таблица снова не ответила"); closeSheet(); refreshToday(); } catch (e) { toast(e.message); rt.disabled = false; } });
@@ -298,14 +294,14 @@
       });
   }
   function askCancel(p) {
-    openSheet(`<h3>Отменить оплату №${p.id}?</h3><p class="muted small">Ничего не удаляется: в таблице сумма станет 0 с пометкой «ОТМЕНА», в журнале останется кто и почему.</p>
-      <input class="field" id="c-reason" placeholder="Причина (обязательно)" maxlength="300" />
+    openSheet(`${head(`Отменить оплату №${p.id}?`, "в таблице сумма станет 0")}
+      <label class="fl"><small>Причина</small><input id="c-reason" maxlength="300" /></label>
       <div class="row"><button class="btn" id="c-no">Назад</button><button class="btn danger" id="c-yes" style="flex:1">Отменить оплату</button></div>`,
       (card) => {
         card.querySelector("#c-no").addEventListener("click", () => openPayment(p.id));
         card.querySelector("#c-yes").addEventListener("click", async (e) => {
           const reason = card.querySelector("#c-reason").value.trim();
-          if (reason.length < 3) { card.querySelector("#c-reason").classList.add("bad"); card.querySelector("#c-reason").focus(); return; }
+          if (reason.length < 3) { card.querySelector("#c-reason").parentElement.classList.add("bad"); card.querySelector("#c-reason").focus(); return; }
           e.currentTarget.disabled = true;
           try { const r = await post(`/payments/${p.id}/cancel`, { reason }); closeSheet(); haptic("ok"); toast("Отменено"); refreshToday(); if (S.tab === "stats") renderStats(); void r; } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
         });
@@ -333,44 +329,50 @@
     const [y, mo] = S.month.split("-").map(Number);
     $("review-n").textContent = rv.payments.length; $("review-n").classList.toggle("hidden", !rv.payments.length);
     const byDay = Object.entries(st.by_day || {}).sort((a, b) => b[0].localeCompare(a[0]));
+    const mx = Math.max(1, ...st.by_method.map((x) => x.usd || 0)), good = list.payments.filter((p) => p.status !== "cancelled").length;
+    const op = (k, ic, c, t, sub, r) => `<button class="op" data-st="${k}"><i class="${c}">${IC[ic]}</i><span class="m"><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}</span>${r || ""}<em>›</em></button>`;
     main.innerHTML = `<div class="view">
-      <div class="month"><button id="m-prev">‹</button><b>${NH.common.MONTHS_NOM[mo - 1]} ${y}</b><button id="m-next" ${S.month >= NH.common.todayIso().slice(0, 7) ? "disabled" : ""}>›</button></div>
-      <div class="stats">
-        <div class="stat"><b>${fmtN(st.total_usd, "USD")} $</b><span>принято за месяц</span></div>
-        <div class="stat"><b>${st.count}</b><span>оплат · отменено ${st.cancelled}</span></div>
-        <div class="stat ${st.pending ? "bad" : ""}"><b>${st.pending}</b><span>не попало в таблицу</span></div>
-        <div class="stat ${st.review ? "warn" : ""}"><b>${st.review}</b><span>на проверке</span></div>
+      <div class="month"><button id="m-prev" aria-label="Прошлый месяц">‹</button><b>${NH.common.MONTHS_NOM[mo - 1]} ${y}</b><button id="m-next" aria-label="Следующий месяц" ${S.month >= NH.common.todayIso().slice(0, 7) ? "disabled" : ""}>›</button></div>
+      <div class="stats four">
+        <div class="stat hero"><i>${IC.money}</i><b>${fmtN(st.total_usd, "USD")} $</b><span>Принято</span></div>
+        <div class="stat"><i>${IC.list}</i><b>${st.count}</b><span>Оплат</span></div>
+        <div class="stat ${st.review ? "warn" : ""}"><i>${IC.eye}</i><b>${st.review}</b><span>На проверке</span></div>
+        <div class="stat ${st.pending ? "bad" : ""}"><i>${IC.sync}</i><b>${st.pending}</b><span>Не в таблице</span></div>
       </div>
-      ${rv.payments.length ? `<section class="card"><div class="card__h"><h3>На проверку · совместные платежи</h3></div>
-        ${rv.payments.map((p) => `<div style="padding:10px 0;border-bottom:1px solid var(--sep)">
-          <div><b>№${p.id} · кв. ${esc(p.apartments.map(aptNum).join(" + "))}</b> · ${p.lines.filter((l) => !l.void).map((l) => esc(money(l.amount, l.currency))).join(" + ")}${p.stay_label ? " · " + esc(p.stay_label) : ""} <span class="muted small">· ${esc(who(p))}, ${esc(p.day.split("-").reverse().join("."))}</span></div>
-          <div class="small muted" style="margin:4px 0 8px">Деньги в кассе кв. <b>${aptNum(p.receiver)}</b> (строка в «Операции» уже есть). Доли: ${Object.entries(p.shares || {}).map(([a, v]) => `кв. ${aptNum(a)} — ${fmtN(v, "USD")} $`).join(", ")}</div>
-          <div class="row wrap"><button class="btn sm" data-rv="${p.id}" data-debt="0">Оставить как есть</button><button class="btn sm primary" data-rv="${p.id}" data-debt="1">Записать как долг между квартирами</button></div>
-        </div>`).join("")}</section>` : ""}
-      <section class="card"><div class="card__h"><h3>По счетам</h3><span class="muted">${esc(NH.common.MONTHS_NOM[mo - 1])}</span></div>
-        ${st.by_method.length ? `<table class="tbl">${st.by_method.map((m) => `<tr><td>${esc(m.method)} <span class="muted small">· ${m.n}</span></td><td>${esc(money(m.amount, m.currency))}${m.currency !== "USD" ? `<div class="muted small">≈ ${fmtN(m.usd, "USD")} $</div>` : ""}</td></tr>`).join("")}</table>` : `<div class="muted">Пока пусто</div>`}
+      ${rv.payments.length ? `<section class="card list"><div class="card__h"><h3>На проверку</h3><span class="badge review">${rv.payments.length}</span></div>
+        ${rv.payments.slice(0, S.rvAll ? 999 : 5).map((p) => `<button class="op" data-rvo="${p.id}"><span class="pay__apt joint">${esc(p.apartments.map(aptNum).join("+"))}</span><span class="m"><b>${p.lines.filter((l) => !l.void).map((l) => esc(money(l.amount, l.currency))).join(" + ")}</b><small>касса ${aptNum(p.receiver)} · ${esc(dateRu(p.day))}</small></span><em>›</em></button>`).join("")}${rv.payments.length > 5 && !S.rvAll ? `<button class="link all" id="rv-all">Показать все · ${rv.payments.length}</button>` : ""}</section>` : ""}
+      <section class="card"><div class="card__h"><h3>Куда пришло</h3></div>
+        ${st.by_method.length ? st.by_method.map((m) => `<div class="hb"><div><span>${esc(m.method)}</span><b>${esc(money(m.amount, m.currency))}</b></div><u><i style="width:${Math.max(2, 100 * (m.usd || 0) / mx).toFixed(1)}%"></i></u></div>`).join("") : `<div class="empty">Пока пусто</div>`}
       </section>
-      <section class="card"><div class="card__h"><h3>По дням</h3></div>
-        ${byDay.length ? `<table class="tbl">${byDay.map(([d, v]) => `<tr><td>${esc(dateRu(d))}</td><td>${fmtN(v, "USD")} $</td></tr>`).join("")}</table>` : `<div class="muted">Пока пусто</div>`}
-      </section>
-      <section class="card"><div class="card__h"><h3>Все оплаты</h3><span class="muted">${list.payments.length}</span></div>
-        <div style="display:flex;flex-direction:column;gap:8px">${list.payments.length ? list.payments.map((p, i) => payRow(p, i).replace('class="pay ', `class="pay `)).join("") : `<div class="muted">Пока пусто</div>`}</div>
-      </section>
-      <section class="card"><div class="card__h"><h3>Журнал изменений</h3><span class="muted">кто · когда · что</span></div>
-        ${au.audit.length ? `<div class="audit">${au.audit.map(auditRow).join("")}</div>` : `<div class="muted">Пока пусто</div>`}
-      </section>
+      <section class="card list">${op("days", "cal", "", "По дням", byDay.length ? `дней с оплатами: ${byDay.length}` : "")}${op("all", "list", "sky", "Все оплаты", `${good}${st.cancelled ? `, отменено ${st.cancelled}` : ""}`)}${op("log", "clock", "or", "Журнал изменений", "кто и что менял")}</section>
     </div>`;
+    const SH = {
+      days: () => { const top = Math.max(1, ...byDay.map((x) => x[1])); openSheet(`${head("По дням", `${NH.common.MONTHS_NOM[mo - 1]} ${y}`)}<div>${byDay.map(([d, v]) => `<div class="hb"><div><span>${esc(dateRu(d))}</span><b>${fmtN(v, "USD")} $</b></div><u><i style="width:${Math.max(2, 100 * v / top).toFixed(1)}%"></i></u></div>`).join("") || `<div class="empty">Пока пусто</div>`}</div>`); },
+      all: () => openSheet(`${head("Все оплаты", `${NH.common.MONTHS_NOM[mo - 1]} ${y}`)}<div>${list.payments.map((p) => payRow(p, true)).join("") || `<div class="empty">Пока пусто</div>`}</div>`, (c) => c.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => openPayment(+el.dataset.open)))),
+      log: () => openSheet(`${head("Журнал изменений")}${au.audit.length ? `<div class="audit">${au.audit.map(auditRow).join("")}</div>` : `<div class="empty">Пока пусто</div>`}`),
+    };
+    main.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => SH[b.dataset.st]()));
+    if ($("rv-all")) $("rv-all").addEventListener("click", () => { S.rvAll = true; renderStats(); });
+    main.querySelectorAll("[data-rvo]").forEach((b) => b.addEventListener("click", () => openReview(rv.payments.find((p) => p.id === +b.dataset.rvo))));
     $("m-prev").addEventListener("click", () => { S.month = shiftMonth(S.month, -1); renderStats(); });
     $("m-next").addEventListener("click", () => { S.month = shiftMonth(S.month, 1); renderStats(); });
-    main.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => openPayment(+el.dataset.open)));
-    main.querySelectorAll("[data-rv]").forEach((b) => b.addEventListener("click", async () => {
+  }
+  // a joint payment: whose money is it in the end
+  function openReview(p) {
+    openSheet(`${head(p.lines.filter((l) => !l.void).map((l) => esc(money(l.amount, l.currency))).join(" + "), `квартиры ${esc(p.apartments.map(aptNum).join(", "))}`)}
+      <dl class="kv"><dt>Деньги в кассе</dt><dd>${aptNum(p.receiver)}</dd>${Object.entries(p.shares || {}).map(([a, v]) => `<dt>Доля ${aptNum(a)}</dt><dd>${fmtN(v, "USD")} $</dd>`).join("")}${p.stay_label ? `<dt>Проживание</dt><dd>${esc(p.stay_label)}</dd>` : ""}<dt>Записал</dt><dd>${esc(who(p))}, ${esc(dateRu(p.day))}</dd></dl>
+      <button class="btn primary wide" data-rv="${p.id}" data-debt="0">Оставить как есть</button><button class="btn wide" data-rv="${p.id}" data-debt="1">Записать долг между квартирами</button>`,
+    (card) => card.querySelectorAll("[data-rv]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
-      try { await post(`/payments/${b.dataset.rv}/review`, { as_debt: b.dataset.debt === "1" }); haptic("ok"); toast(b.dataset.debt === "1" ? "Записано в «Долг между Аппартами»" : "Отмечено как проверенное"); renderStats(); }
+      try { await post(`/payments/${b.dataset.rv}/review`, { as_debt: b.dataset.debt === "1" }); haptic("ok"); closeSheet(); toast(b.dataset.debt === "1" ? "Долг записан" : "Проверено"); renderStats(); }
       catch (e) { toast(e.message); b.disabled = false; }
-    }));
+    })));
   }
   const shiftMonth = (m, d) => { const [y, mo] = m.split("-").map(Number); const x = new Date(y, mo - 1 + d, 1); return `${x.getFullYear()}-${NH.common.pad(x.getMonth() + 1)}`; };
 
+  const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const IC = { money: svg('<path d="M12 3v18M16.5 7.5c-.8-1.3-2.4-2-4.5-2-2.6 0-4.3 1.2-4.3 3 0 4.4 9 2.2 9 6.8 0 1.9-1.9 3.2-4.7 3.2-2.3 0-4-.8-4.8-2.2"/>'), list: svg('<path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/>'), eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>'), sync: svg('<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/>'), cal: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/>'), clock: svg('<circle cx="12" cy="12" r="8.2"/><path d="M12 7.5V12l3 2"/>') };
+  const head = (t, sub) => `<div class="sh"><div><h2>${t}</h2>${sub ? `<small>${sub}</small>` : ""}</div><button data-close aria-label="Закрыть">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>`;
   // ---- bottom sheet -----------------------------------------------------------------
   function openSheet(html, wire) {
     const s = $("sheet"), c = $("sheet-card");
@@ -378,16 +380,16 @@
     if (wire) wire(c);
   }
   function closeSheet() { const s = $("sheet"); if (s.classList.contains("hidden")) return; s.classList.add("closing"); setTimeout(() => { s.classList.add("hidden"); s.classList.remove("closing"); }, 170); }
-  $("sheet").addEventListener("click", (e) => { if (e.target.hasAttribute("data-close")) closeSheet(); });
+  $("sheet").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheet(); });
 
   // ---- boot ---------------------------------------------------------------------------
   if (EMBED && NH.keyboard) NH.keyboard.embed(() => { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) { try { a.scrollIntoView({ block: "center" }); } catch (e) { /* ignore */ } } });
   async function boot() {
-    if (tg && !EMBED) { try { tg.ready(); tg.expand(); if (tg.setHeaderColor) tg.setHeaderColor("#F5F6F8"); if (tg.setBackgroundColor) tg.setBackgroundColor("#F5F6F8"); } catch (e) { /* ignore */ } }
+    if (tg && !EMBED) { try { tg.ready(); tg.expand(); if (tg.setHeaderColor) tg.setHeaderColor("#F5F6FB"); if (tg.setBackgroundColor) tg.setBackgroundColor("#F5F6FB"); } catch (e) { /* ignore */ } }
     try { S.meta = await get("/meta"); } catch (e) { if (e.status !== 403) $("main").innerHTML = `<div class="empty">${esc(e.message)}<div style="margin-top:12px"><button class="btn" id="retry">Повторить</button></div></div>`; const r = $("retry"); if (r) r.addEventListener("click", boot); return; }
     $("me-name").textContent = S.meta.me.name || "";
     if (S.meta.me.owner) document.querySelectorAll(".owner-only").forEach((el) => el.classList.remove("hidden"));
-    if (!S.meta.sheet) toast("Таблица не подключена (SHEET_API_URL) — оплаты копятся в CRM");
+    if (!S.meta.sheet) toast("Таблица не подключена, оплаты хранятся в CRM");
     let tab = "new";
     try { tab = localStorage.getItem("nh_cash_tab") || "new"; } catch (e) { /* ignore */ }
     if (location.hash === "#stats" && S.meta.me.owner) tab = "stats";

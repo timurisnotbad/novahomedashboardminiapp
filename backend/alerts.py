@@ -91,7 +91,7 @@ def task_reminders() -> int:
         rows = [dict(r) for r in conn.execute(
             "SELECT t.* FROM crm_tasks t LEFT JOIN crm_task_alerts a ON a.task_id = t.id "
             "WHERE t.status = 'open' AND t.due IS NOT NULL AND t.due <= ? AND t.due >= ? AND a.task_id IS NULL "
-            "AND (t.auto_text IS NULL OR t.auto_text = '') ORDER BY t.due LIMIT 30", (soon, floor)).fetchall()]
+            "AND t.src_key IS NULL AND (t.auto_text IS NULL OR t.auto_text = '') ORDER BY t.due LIMIT 30", (soon, floor)).fetchall()]
     link = f"{config.WEBAPP_URL.rstrip('/')}/crm/#tasks" if config.WEBAPP_URL else ""
     for t in rows:
         try:

@@ -16,7 +16,7 @@
   function dtShort(s) {
     if (!s) return "";
     const d = new Date(s);
-    const t = s.length > 10 ? `, ${pad(d.getHours())}:${pad(d.getMinutes())}` : "";
+    const t = s.length > 10 && s.slice(11, 16) !== "23:59" ? `, ${pad(d.getHours())}:${pad(d.getMinutes())}` : "";
     return `${d.getDate()} ${MONTHS[d.getMonth()]}${t}`;
   }
   function money(v) { if (v == null || v === "") return ""; return Number(v).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $"; }
@@ -66,10 +66,9 @@
   function aptPicker(apts, cur, onPick, only) {  // only = apartments alone, no «Все квартиры» / «Блок A»
     const blocks = [...new Set(apts.map((a) => a.split("-")[0].toUpperCase()))].filter((b) => /^[A-ZА-Я]$/.test(b));
     const tile = (v, t) => `<button class="apt-tile ${v === cur ? "is-on" : ""}" data-v="${esc(v)}">${esc(t)}</button>`;
-    modal(`<h2>Квартиры</h2>
+    openSheet("Квартиры", "", `
       ${only ? "" : `<div class="apt-tiles wide">${tile("", "Все квартиры")}${blocks.length > 1 ? blocks.map((b) => tile(b, "Блок " + b)).join("") : ""}</div>`}
-      ${blocks.length > 1 ? blocks.map((b) => `<div class="apt-sec">Блок ${esc(b)}</div><div class="apt-tiles">${apts.filter((a) => a.split("-")[0].toUpperCase() === b).map((a) => tile(a, a)).join("")}</div>`).join("") : `<div class="apt-tiles">${apts.map((a) => tile(a, a)).join("")}</div>`}
-      <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
+      ${blocks.length > 1 ? blocks.map((b) => `<div class="apt-sec">Блок ${esc(b)}</div><div class="apt-tiles">${apts.filter((a) => a.split("-")[0].toUpperCase() === b).map((a) => tile(a, a)).join("")}</div>`).join("") : `<div class="apt-tiles">${apts.map((a) => tile(a, a)).join("")}</div>`}`);
     $("modal-card").onclick = (e) => { const t = e.target.closest("[data-v]"); if (!t) return; closeModal(); onPick(t.dataset.v); };
   }
   function closeModal() { $("modal").classList.add("hidden"); $("modal-card").onclick = null; }
@@ -79,7 +78,7 @@
   }
   function clientOptions(selected) {
     const list = S.cache.clients || [];
-    return `<option value="">— без клиента —</option>` + list.map((c) => `<option value="${c.id}" ${c.id === selected ? "selected" : ""}>${esc(c.name)}${c.phone ? " · +" + esc(c.phone) : ""}</option>`).join("");
+    return `<option value="">не выбран</option>` + list.map((c) => `<option value="${c.id}" ${c.id === selected ? "selected" : ""}>${esc(c.name)}${c.phone ? " · +" + esc(c.phone) : ""}</option>`).join("");
   }
   async function loadClients() { S.cache.clients = await get("/clients"); return S.cache.clients; }
   async function loadFields() { if (!S.fields.length) S.fields = await get("/fields"); return S.fields; }
@@ -88,18 +87,12 @@
     values = values || {};
     return fieldsFor(entity).map((f) => {
       const v = values[f.id];
-      let inp;
-      if (f.type === "select") inp = `<select class="field" data-field="${f.id}"><option value="">—</option>${f.options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-      else if (f.type === "checkbox") inp = `<label><input type="checkbox" data-field="${f.id}" ${v ? "checked" : ""} /> да</label>`;
-      else inp = `<input class="field" data-field="${f.id}" type="${f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}" value="${esc(v || "")}" />`;
-      return `<div><label class="lbl">${esc(f.name)}</label>${inp}</div>`;
+      if (f.type === "checkbox") return nLine(esc(f.name), "", nSw(v, `data-field="${f.id}"`));
+      return nFl(esc(f.name), f.type === "select" ? `<select data-field="${f.id}"><option value="">—</option>${f.options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+        : `<input data-field="${f.id}" type="${f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}" value="${esc(v || "")}" />`);
     }).join("");
   }
   function readFields(root) { const out = {}; root.querySelectorAll("[data-field]").forEach((el) => { out[el.dataset.field] = el.type === "checkbox" ? el.checked : el.value; }); return out; }
-  function fieldRows(entity, values) {
-    values = values || {};
-    return fieldsFor(entity).map((f) => `<dt>${esc(f.name)}</dt><dd>${f.type === "checkbox" ? (values[f.id] ? "да" : "нет") : esc(values[f.id] || "—")}</dd>`).join("");
-  }
 
   // ---- auth ---------------------------------------------------------------
   let setupMode = false;
@@ -135,17 +128,12 @@
   // personal Telegram for guest-message alerts: a code → «/link КОД» to the work bot
   async function telegramLink() {
     let st; try { st = await get("/me/telegram"); } catch (err) { toast(err.message); return; }
-    if (!st.configured) { modal(`<h2>Telegram-уведомления</h2><p class="muted">Telegram-бот не настроен (BOT_TOKEN или CRM_BOT_TOKEN в .env). Без него уведомления в Telegram невозможны; включите push-уведомления на телефоне — ссылка «Уведомления на этом устройстве».</p><div class="row-actions"><button class="btn primary" data-close>Понятно</button></div>`); return; }
-    const render = (code) => modal(`<h2>Telegram-уведомления</h2>
-      ${st.linked ? `<p>✅ Telegram подключён: уведомления CRM приходят вам в личку от ${st.separate ? "бота уведомлений CRM" : "рабочего бота"}${st.bot ? ` <b>@${esc(st.bot)}</b>` : ""} — это замена уведомлений приложения на телефоне. Ответ на уведомление о сообщении уходит гостю.</p>${st.bot_error ? `<p class="small" style="color:var(--red)">Бот уведомлений не отвечает: ${esc(st.bot_error)}</p>` : ""}
-        <div class="small muted" style="margin:10px 0 4px">Что присылать:</div>
-        <div id="tg-prefs" style="display:flex;flex-direction:column;gap:6px">${(st.kinds || []).filter((k) => !k.admin || st.admin).map((k) => `<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pref="${esc(k.key)}" ${st.prefs && st.prefs[k.key] ? "checked" : ""} /><span><b>${esc(k.name)}</b> <span class="muted small">— ${esc(k.hint)}</span></span></label>`).join("")}</div>
-        <div class="row-actions" style="margin-top:12px"><button class="btn" id="tg-unlink">Отключить</button><button class="btn primary" data-close>Закрыть</button></div>` :
-      `<p>Чтобы получать уведомления CRM в Telegram (сообщения гостей, задачи, брони — даже когда CRM закрыта):</p>
-        <ol style="margin:6px 0 10px 18px"><li>Откройте ${st.separate ? "бота уведомлений CRM" : "рабочего бота"}${st.bot ? ` <b>@${esc(st.bot)}</b>` : ""} в Telegram и нажмите /start.</li><li>Отправьте ему команду:</li></ol>
-        <div class="mono" style="font-size:20px;text-align:center;padding:10px;background:var(--fill);border-radius:10px;user-select:all">/link ${esc(code)}</div>
-        <p class="muted small" style="margin-top:8px">Код действует 30 минут. После этого уведомления о чатах без ответа будут приходить вам лично; ответ на уведомление в Telegram уходит гостю.</p>
-        <div class="row-actions"><button class="btn" id="tg-copy">Скопировать команду</button><button class="btn primary" data-close>Готово</button></div>`}`);
+    if (!st.configured) { openSheet("Telegram", "", `<div class="n-note">Бот не настроен: на сервере нет CRM_BOT_TOKEN. Пока включите уведомления на самом устройстве.</div>${nBt("Понятно", "data-close")}`); return; }
+    const render = (code) => st.linked ? openSheet("Что присылать", `в Telegram${st.bot ? `, бот @${esc(st.bot)}` : ""}`, `${st.bot_error ? `<div class="gx-note tip">Бот не отвечает: ${esc(st.bot_error)}</div>` : ""}
+        <div id="tg-prefs">${(st.kinds || []).filter((k) => !k.admin || st.admin).map((k) => nLine(esc(k.name), esc(k.hint), nSw(st.prefs && st.prefs[k.key], `data-pref="${esc(k.key)}"`))).join("")}</div>
+        <button class="n-lnk" style="color:var(--red)" id="tg-unlink">Отключить Telegram</button>`)
+      : openSheet("Уведомления в Telegram", "сообщения гостей, брони, задачи", `<ol class="rp-steps"><li><i>1</i><div><b>Откройте бота${st.bot ? ` @${esc(st.bot)}` : ""}</b>${st.bot ? `<p><a class="n-lnk" href="https://t.me/${esc(st.bot)}" target="_blank" rel="noopener">Открыть в Telegram</a></p>` : ""}</div></li><li><i>2</i><div><b>Отправьте ему команду</b><p>Действует 30 минут.</p></div></li></ol>
+        <div class="n-text mono" style="font-size:20px;text-align:center;user-select:all">/link ${esc(code)}</div>${nBts(nBt("Скопировать", `id="tg-copy"`), nBt("Готово", "data-close", "g"))}`);
     if (st.linked) {
       render("");
       const un = $("tg-unlink"); if (un) un.addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/me/telegram/unlink"); closeModal(); toast("Telegram отключён"); }));
@@ -159,9 +147,7 @@
   $("me-tg").addEventListener("click", (e) => { e.preventDefault(); telegramLink(); });
   $("me-pass").addEventListener("click", (e) => {
     e.preventDefault();
-    modal(`<h2>Сменить пароль</h2><label class="lbl">Текущий пароль</label><input class="field" id="np-cur" type="password" autocomplete="current-password" />
-      <label class="lbl">Новый пароль</label><input class="field" id="np" type="password" minlength="8" autocomplete="new-password" placeholder="не короче 8 символов" />
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="np-go">Сохранить</button></div>`);
+    openSheet("Сменить пароль", "", nFs(nFl("Текущий пароль", `<input id="np-cur" type="password" autocomplete="current-password" />`), nFl("Новый пароль, от 8 символов", `<input id="np" type="password" minlength="8" autocomplete="new-password" />`)) + nBt("Сохранить", `id="np-go"`));
     $("np-go").addEventListener("click", async (e) => {
       e.target.disabled = true;
       try { await post("/me/password", { current: $("np-cur").value, password: $("np").value }); closeModal(); toast("Пароль изменён"); } catch (err) { toast(err.message); e.target.disabled = false; }
@@ -171,7 +157,8 @@
   // ---- routing --------------------------------------------------------------
   const ROUTES = {};
   const TITLES = { home: "Nova Home", messages: "Сообщения", bookings: "Шахматка", cash: "Оплаты", clients: "Гости", deals: "Сделки", tasks: "Задачи", reg: "Регистрация", analytics: "Аналитика",
-    auto: "Автосообщения", connections: "Подключения", settings: "Настройки", channels: "Каналы", integrations: "Интеграции", commands: "Быстрые команды", fields: "Поля карточек", pipelines: "Воронки", users: "Пользователи" };
+    auto: "Автосообщения", connections: "Подключения", settings: "Настройки", channels: "Каналы", integrations: "Интеграции", commands: "Быстрые команды", fields: "Поля и статусы", pipelines: "Этапы сделок", users: "Сотрудники" };
+  const SUBT = { "integrations/ai": "ИИ-ассистент", "integrations/req": "Реквизиты", "integrations/flow": "Сценарий заезда", "integrations/notif": "Уведомления", "integrations/rc": "RealtyCalendar", "integrations/mail": "Почта", "integrations/server": "Сервер", "channels/wa": "WhatsApp", "channels/tg": "Telegram", "channels/bk": "Booking.com", "channels/meta": "Instagram и Facebook", "channels/bots": "Боты", "channels/cloud": "WhatsApp Cloud API" };
   // navigate(after): «after» runs once the page has painted (and only if no newer navigation happened meanwhile)
   function navigate(after) {
     const h = (location.hash || "#home").slice(1);
@@ -190,7 +177,7 @@
     document.body.classList.toggle("frame-route", r === "messages" || r === "cash");
     document.body.classList.toggle("msg-route", r === "messages");
     if (r !== "messages") document.body.classList.remove("conv-open");
-    $("top-title").textContent = TITLES[r] || "Nova Home";
+    $("top-title").textContent = SUBT[h] || TITLES[r] || "Nova Home";
     const main = $("main");
     main.classList.remove("hidden", "fill");
     if (inboxFrame && r !== "messages") inboxFrame.classList.add("hidden");
@@ -213,7 +200,7 @@
   // client statuses («Без брони», «Постоянник»…), editable in «Поля карточек»
   async function loadStatuses(force) { if (!S.statuses || force) S.statuses = (await get("/clients/statuses").catch(() => ({ items: [] }))).items || []; return S.statuses; }
   function statusTag(name, extra) { if (!name) return ""; const s = (S.statuses || []).find((x) => x.name === name); const col = s ? s.color : "#6B7280"; return `<span class="tag st" style="background:${col}22;color:${col}" ${extra || ""}>${esc(name)}</span>`; }
-  function statusOptions(sel) { const names = (S.statuses || []).map((s) => s.name); if (sel && !names.includes(sel)) names.push(sel); return `<option value="">— без статуса —</option>` + names.map((n) => `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join(""); }
+  function statusOptions(sel) { const names = (S.statuses || []).map((s) => s.name); if (sel && !names.includes(sel)) names.push(sel); return `<option value="">без статуса</option>` + names.map((n) => `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join(""); }
   // phones: «Ещё» opens the menu as a sheet over the tab bar; one floating thing at a time
   $("tab-more").addEventListener("click", (e) => { e.preventDefault(); closeSheet(); $("side").classList.toggle("open"); });
   $("side-back").addEventListener("click", () => $("side").classList.remove("open"));
@@ -243,12 +230,13 @@
     const better = good === "down" ? v < 0 : v > 0;
     return `<span class="dl ${v === 0 ? "flat" : better ? "up" : "dn"}">${v > 0 ? "▲" : v < 0 ? "▼" : "•"} ${comma(Math.abs(v))}${unit}</span>`;
   }
-  function spark(vals, color) {
-    const v = (vals || []).filter((x) => x != null);
-    if (v.length < 2) return "";
-    const mx = Math.max(...v), mn = Math.min(...v), W = 96, H = 34;
-    const pts = vals.map((x, i) => x == null ? null : `${(i * W / (vals.length - 1)).toFixed(1)},${(H - 4 - (mx === mn ? 0.5 : (x - mn) / (mx - mn)) * (H - 8)).toFixed(1)}`).filter(Boolean).join(" ");
-    return `<svg class="sp" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/></svg>`;
+  // the small graph of a home tile: line, soft fill, dot at today
+  function sparkLine(vals, color) {
+    const v = (vals || []).map((x) => (typeof x === "object" && x ? x.v : x)).filter((x) => x != null).map(Number);
+    if (v.length < 3 || v.every((x) => x === v[0])) return "";
+    const lo = Math.min(...v), hi = Math.max(...v), W = 100, H = 36, X = (i) => 3 + (W - 7) * i / (v.length - 1), Y = (x) => hi === lo ? H / 2 : 4 + (H - 8) * (1 - (x - lo) / (hi - lo));
+    const pts = v.map((x, i) => `${X(i).toFixed(1)} ${Y(x).toFixed(1)}`).join(" L");
+    return `<svg class="n-spark" viewBox="0 0 ${W} ${H}" style="color:${color}" aria-hidden="true"><path class="f" d="M${pts} L${X(v.length - 1).toFixed(1)} ${H} L3 ${H}z"/><path class="l" d="M${pts}"/><circle cx="${X(v.length - 1).toFixed(1)}" cy="${Y(v[v.length - 1]).toFixed(1)}" r="2.8"/></svg>`;
   }
   const ago = (s) => {
     if (!s) return "";
@@ -265,47 +253,29 @@
   }
   async function docsFor(bid) {
     let b; try { b = await get(`/bookings/${bid}/card`); } catch (err) { toast(err.message); return; }
-    const chats = [...(b.chats || []), ...(b.chat_candidates || []).filter((c) => !(b.chats || []).some((x) => x.id === c.id)).map((c) => Object.assign({}, c, { pinned: false }))];
-    docsToChatForm(b, chats);
-  }
-
-  // «Ожидаемая выручка»: this month = fact so far + already booked; next months = booked. One row per month.
-  function expectedCard(list, title) {
-    if (!list || !list.length) return "";
-    const MS = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."];
-    const row = (x) => {
-      const mi = parseInt(x.month.slice(5), 10) - 1;
-      const f = x.expected > 0 ? Math.min(100, Math.round(100 * x.fact / x.expected)) : 0;
-      const ly = x.last_year ? `<span class="ex-ly">год назад ${usd(x.last_year)}</span>` : "";
-      const detail = x.current
-        ? `<div class="ex-bar"><i style="width:${f}%"></i></div><div class="ex-sub"><span><b class="ex-dot f"></b>факт 1–${x.days_done} ${MS[mi]}: ${usd(x.fact)}</span><span><b class="ex-dot b"></b>ещё забронировано: ${usd(x.booked)}</span></div>`
-        : `<div class="ex-sub"><span>забронировано ${plural(x.occupied, "ночь", "ночи", "ночей")} · загрузка ${x.occupancy == null ? "—" : Math.round(x.occupancy) + "%"}</span></div>`;
-      return `<div class="ex-row"><div class="ex-hd"><span class="ex-m">${esc(x.label)}${x.current ? ' <em>идёт</em>' : ""}</span><b>${usd(x.expected)}</b></div>${detail}<div class="ex-foot">${ly}${x.unpriced ? `<span class="ex-warn">${plural(x.unpriced, "ночь", "ночи", "ночей")} без цены не посчитаны</span>` : ""}</div></div>`;
-    };
-    return `<div class="card ex-card"><div class="ch"><h3>${esc(title || "Ожидаемая выручка")}</h3><span class="muted small">по уже сделанным броням</span></div><div class="ex-list">${list.map(row).join("")}</div></div>`;
+    bookingDocs(b);
   }
 
   // ---- home -----------------------------------------------------------------
   const minsW = (v) => v == null ? "—" : v < 1 ? "до 1 мин" : v < 60 ? `${Math.round(v)} мин` : (() => { const h = Math.floor(Math.round(v) / 60), m = Math.round(v) % 60; return h >= 10 || !m ? `${h} ч` : `${h} ч ${m} мин`; })();
   const speedCls = (v) => v == null ? "" : v > 15 ? "bad" : v > 5 ? "warn" : "ok";
-  const SPEED = [["all", "Средний ответ"], ["new", "Новый клиент"], ["return", "После тишины"]];
-  // how the team talks to guests (admin): real waiting times + the last AI review in short
+  // how the team talks to guests: three numbers of the last 7 days, everything else is one tap away
   function reviewCard(v, sp, admin) {
-    if (!v) return "";
-    const r = v.review, sc = (x) => x == null ? "" : x >= 8 ? "ok" : x >= 6 ? "warn" : "bad";
-    const run = !admin ? "" : `<button class="btn sm" id="hr-run" ${v.running ? "disabled" : ""}>${v.running ? "ИИ читает переписки…" : r ? "Разобрать заново" : "Разобрать за 7 дней"}</button>`;
-    const err = v.error && !v.running ? `<div class="hr-err">Последний разбор не получился: ${esc(v.error)}</div>` : "";
-    const head = `<div class="ch"><h3>Качество общения</h3><a href="#analytics/review">Подробнее</a></div>`;
-    const speed = sp ? `<div class="muted small">Как быстро отвечаем · 7 дней · норма до ${NORM} мин</div><div class="hr-sc c3">${SPEED.map(([k, n]) => `<div><b class="${speedCls(sp[k].avg)}">${minsW(sp[k].avg)}</b><small>${n.toLowerCase()}</small></div>`).join("")}</div>` : "";
-    if (!r && !admin) return `<div class="card">${head}${speed}</div>`;
-    if (!r) return `<div class="card">${head}${err}${speed}<div class="muted small">ИИ прочитает чаты за неделю: оценит вежливость, чистоту речи и продажи, покажет, что исправить и каких гостей вернуть. Оплата со счёта ИИ.</div><div class="hr-b">${run}</div></div>`;
-    const s = r.scores || {}, t = (k, n) => `<div><b class="${sc(s[k])}">${s[k] == null ? "—" : s[k]}</b><small>${n}</small></div>`;
-    const lost = r.lost || [];
-    return `<div class="card">${head}${err}${speed}
-      <div class="muted small">Оценки ИИ из 10 · ${esc(dShort(r.from))} – ${esc(dShort(r.to))} · ${plural(r.chats, "чат", "чата", "чатов")}</div>
-      <div class="hr-sc">${t("politeness", "вежливость")}${t("clean", "чистота")}${t("sales", "продажи")}${t("clarity", "ясность")}</div>
-      ${(r.recommendations || []).length ? `<ol class="hr-do">${r.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
-      <div class="hr-b">${lost.length && admin ? `<a class="btn sm primary" data-rvlost href="${lost.length === 1 && lost[0].chat_id ? "#messages/" + lost[0].chat_id : "#analytics/review"}">Вернуть ${plural(lost.length, "гостя", "гостей", "гостей")}</a>` : ""}${run}</div></div>`;
+    if (!v && !sp) return "";
+    const r = v && v.review, s = (r && r.scores) || {};
+    const mark = (x) => x == null ? "—" : x, c = (x) => x == null || x >= 6 ? "" : "bad", at = (k) => `href="#analytics/review" data-rvopen="${k}"`;
+    const lost = (r && r.lost) || [];
+    // only the marks (owner): the explanation opens on a tap
+    const ring = (v, t, k, ic, pc, cls) => `<a class="n-mk ${cls || ""}" ${at(k)}><span><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/>${pc ? `<circle class="v" cx="32" cy="32" r="28" pathLength="100" stroke-dasharray="${pc} 100"/>` : ""}</svg><b>${v}</b></span><small>${t}</small></a>`;
+    const m10 = (k, t, cl) => ring(mark(s[k]), t, "cr:" + k, "", s[k] == null ? 0 : s[k] * 10, c(s[k]) || cl), a5 = sp && sp.all.avg;
+    return gCard("Качество общения", `<div class="n-mks">${ring(a5 == null ? "—" : `${a5 < 100 ? Math.round(a5) : "99+"}<i>мин</i>`, "В среднем", "sp:all", "", a5 == null ? 0 : Math.max(8, Math.min(100, Math.round(500 / Math.max(5, a5)))), a5 != null && speedCls(a5) === "bad" ? "bad" : "")}${m10("politeness", "Вежливость", "")}${m10("clean", "Чистота речи", "sky")}${m10("sales", "Продажи", "or")}${m10("clarity", "Ясность", "gr")}${ring(lost.length, "Вернуть", "lost", "", lost.length ? 100 : 0, lost.length ? "bad" : "")}</div>`, nLnk("Разбор", `href="#analytics/review"`));
+  }
+  // money ahead: earned so far + already booked, one bar per month on one scale
+  function aheadCard(list) {
+    if (!list || !list.length) return "";
+    const mx = Math.max(1, ...list.map((x) => x.expected || 0));
+    return gCard("Впереди", list.map((x) => { const f = x.current ? x.fact || 0 : 0, b = Math.max(0, (x.expected || 0) - f);
+      return `<a class="n-ah" href="#analytics"><div>${esc(x.label)}<b>${usd(x.expected)}</b></div><span class="gx-line"><i style="width:${(100 * f / mx).toFixed(1)}%"></i>${b ? `<i class="s" style="width:${(100 * b / mx).toFixed(1)}%"></i>` : ""}</span></a>`; }).join(""), `<span class="gx-lg"><i></i>есть <i class="s"></i>забронировано</span>`);
   }
   ROUTES.home = async () => {
     const seq = S.navSeq;
@@ -315,40 +285,32 @@
     S.home = d;
     const n = d.numbers || {}, a = d.attention || {}, tk = d.tasks || {}, rp = d.reply || {};
     const admin = S.me.role === "admin";
-    const now = new Date(), hh = now.getHours();
-    const hi = hh < 5 ? "Доброй ночи" : hh < 12 ? "Доброе утро" : hh < 18 ? "Добрый день" : "Добрый вечер";
-    const first = (S.me.name || "").split(/\s+/)[0];
-    const WDF = ["Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"];
-    const line = `${WDF[now.getDay()]}, ${now.getDate()} ${MONTHS_FULL[now.getMonth()]} · сегодня ${plural(d.arrivals, "заезд", "заезда", "заездов")} и ${plural(d.departures, "выезд", "выезда", "выездов")}${a.waiting ? `, ${plural(a.waiting, "гость ждёт", "гостя ждут", "гостей ждут")} ответа` : ""}`;
+    const now = new Date();
     const unpaid = a.unpaid || [];
     const rd = rp.median != null && rp.prev != null ? Math.round(rp.median - rp.prev) : null;
-    const kpis = `<div class="kpis">
-      <a class="kpi k1" href="#bookings"><div class="ic"><svg><use href="#i-bed"/></svg></div><small>Загрузка сегодня</small><b>${n.occupancy == null ? "—" : Math.round(n.occupancy) + "%"}</b>${dl(n.occupancy_d, " п.")}<span class="sub">${n.available ? `${n.occupied} из ${n.available} кв.` : ""}</span>${spark(n.spark_occupancy, "#5B47E0")}</a>
-      ${admin ? `<a class="kpi k2" href="#analytics"><div class="ic"><svg><use href="#i-cash"/></svg></div><small>Выручка · ${n.month_days ? `1–${n.month_days} ${esc(MONTHS[new Date().getMonth()])}` : esc((n.month_label || "").toLowerCase())}</small><b>${usd(n.revenue)}</b>${dl(n.revenue_d, "%")}<span class="sub">${esc(n.revenue_base || "")}</span>${spark(n.spark_revenue, "#1E9E63")}</a>`
-        : `<a class="kpi k2" href="#bookings"><div class="ic"><svg><use href="#i-cal"/></svg></div><small>Свободно сегодня</small><b>${n.free == null ? "—" : n.free}</b><span class="sub">загрузка на неделю ${pct(n.week_ahead)}</span></a>`}
-      <a class="kpi k3" href="#" data-day="1"><div class="ic"><svg><use href="#i-in"/></svg></div><small>Заезды / выезды</small><b>${d.arrivals} / ${d.departures}</b>${unpaid.length ? `<span class="dl dn">${plural(unpaid.length, "с долгом", "с долгом", "с долгом")}</span><span class="sub">${usd(a.unpaid_sum)} к получению</span>` : `<span class="dl up">${d.arrivals ? "все оплачены" : "без заездов"}</span><span class="sub">живут ${d.staying}</span>`}</a>
-      <a class="kpi k4" href="#messages"><div class="ic"><svg><use href="#i-chat"/></svg></div><small>Ответ гостям</small><b>${minsH(rp.median)}</b>${rd != null ? dl(rd, " мин", "down") : ""}<span class="sub">медиана за 7 дн.${a.waiting ? ` · ${a.waiting} ждут` : ""}</span></a>
-    </div>`;
-    // today by the hour, with a «now» line between what is done and what is ahead
-    const nowHM = `${pad(hh)}:${pad(now.getMinutes())}`;
-    const events = d.events || [];
-    // today, short: only what is still ahead (and the last half hour), one line each, at most 5
-    const hmMin = (t) => parseInt(t, 10) * 60 + parseInt(String(t).slice(3, 5), 10);
-    const nowMin = hmMin(nowHM);
-    const ahead = events.filter((e) => hmMin(e.time) >= nowMin - 30);
-    const nIn = events.filter((e) => e.kind === "in").length, nOut = events.length - nIn;
-    const tlRow = (e) => { const debt = Number(e.debt) > 0 && e.pay !== "paid";
-      return `<div class="tlc" data-bopen="${e.id}"><b class="t">${esc(e.time)}${e.time_set ? "" : "?"}</b><span class="k ${e.kind}">${e.kind === "in" ? "заезд" : "выезд"}</span><span class="a">${esc(e.apartment)}</span><span class="g">${esc(e.guest || "Гость")}</span>${debt ? `<span class="badge b-red">долг ${usd(e.debt)}</span>` : e.kind === "out" && e.tight ? `<span class="badge b-orange">впритык</span>` : ""}</div>`; };
-    const tl = ahead.slice(0, 5).map(tlRow).join("") + (ahead.length > 5 ? `<a href="#" class="tlc more" data-day="1">ещё ${ahead.length - 5} — все брони дня</a>` : "");
-    // attention
+    const tiles = nTiles(
+      admin ? nTile({ ic: "money", hero: 1, v: usd(n.revenue), t: `Выручка с 1 ${MONTHS_FULL[now.getMonth()]}`, chip: gchip(n.revenue_d, "%"), sub: esc(n.revenue_base || ""), line: sparkLine(n.spark_revenue, "#fff"), href: "#analytics" })
+        : nTile({ ic: "key", hero: 1, v: n.free == null ? "—" : n.free, t: "Свободно сегодня", chip: n.week_ahead == null ? "" : nChip(`неделя ${pct(n.week_ahead)}`), href: "#bookings" }),
+      nTile({ ic: "bed", c: "sky", v: n.occupancy == null ? "—" : Math.round(n.occupancy) + "%", t: "Загрузка сегодня", chip: gchip(n.occupancy_d, " п."), sub: n.available ? `${n.occupied} из ${n.available} кв.` : "", line: sparkLine(n.spark_occupancy, "#1E88E5"), href: "#bookings" }),
+      nTile({ ic: "in", c: "gr", v: `${d.arrivals} / ${d.departures}`, t: "Заезды / выезды", chip: unpaid.length ? nChip(`${unpaid.length} с долгом`, "dn") : (() => { const ins = (d.events || []).filter((e) => e.kind === "in"), all = ins.length && ins.every((e) => e.pay === "paid"); return nChip(all ? "все оплачены" : `живут ${d.staying}`, all ? "up" : ""); })(), sub: unpaid.length && a.unpaid_sum ? `${usd(a.unpaid_sum)} к получению` : "", at: `data-day="1"` }),
+      nTile({ ic: "chat", c: "or", v: minsW(rp.median), t: "Ответ гостям", chip: rd != null ? gchip(rd, " мин", "down") : "", sub: "обычно за 7 дн.", href: "#analytics/review" }));
+    const acts = nActs([["cash", "Оплата", `href="#cash"`], ["task", "Задача", `id="qa-task"`], ["doc", "Горничным", `id="qa-report"`], ["user", "Гость", `id="qa-guest"`]]);
+    // attention: only what needs a hand today
     const att = [];
-    if (unpaid.length) att.push(`<a class="at" href="#" ${unpaid.length === 1 ? `data-bopen="${unpaid[0].id}"` : `data-go="#analytics/debts"`}><div class="n b-red">${unpaid.length}</div><div><b>Долг при заезде сегодня</b><small>${usd(a.unpaid_sum)} · ${unpaid.map((x) => esc(x.apartment)).join(", ")}</small></div></a>`);
-    if (a.waiting) att.push(`<a class="at" href="#messages${a.oldest ? "/" + a.oldest.id : ""}"><div class="n b-orange">${a.waiting}</div><div><b>Гости ждут ответа</b><small>${a.oldest ? `дольше всех — ${minsH(a.oldest.wait_min)} · ${esc(a.oldest.title || "")}` : ""}</small></div></a>`);
-    if ((a.nocontact || []).length) att.push(`<a class="at" href="#" data-bopen="${a.nocontact[0].id}"><div class="n b-acc">${a.nocontact.length}</div><div><b>Заезд сегодня, связи не было</b><small>${a.nocontact.map((x) => esc(x.apartment) + " · " + esc(x.guest || "Гость")).join(", ")}</small></div></a>`);
-    if ((a.tight || []).length) att.push(`<a class="at" href="#" data-day="1"><div class="n b-blue">${a.tight.length}</div><div><b>Уборка впритык</b><small>${a.tight.map((x) => `${esc(x.apartment)} · ${x.gap_min >= 60 ? Math.floor(x.gap_min / 60) + " ч " : ""}${x.gap_min % 60 ? (x.gap_min % 60) + " мин" : ""}`).join(", ")} между гостями</small></div></a>`);
-    if (tk.overdue) att.push(`<a class="at" href="#tasks"><div class="n b-red">${tk.overdue}</div><div><b>Просроченные задачи</b><small>за последнюю неделю</small></div></a>`);
-    const attHtml = att.length ? att.join("") : `<div class="at ok">✓ Всё в порядке: долгов при заезде нет, все гости с ответом</div>`;
-    // month calendar with occupancy per day
+    if (a.waiting) att.push(nRow(nIc("chat", "re"), `${plural(a.waiting, "чат", "чата", "чатов")} без ответа`, a.oldest ? `дольше всех ждут ${minsW(a.oldest.wait_min)}` : "", chev, `href="#messages${a.oldest ? "/" + a.oldest.id : ""}"`));
+    if (tk.overdue) att.push(nRow(nIc("late", "or"), plural(tk.overdue, "просроченная задача", "просроченные задачи", "просроченных задач"), "", chev, `data-tasks="late"`));
+    if (unpaid.length) att.push(nRow(nIc("money", "or"), `Долг ${usd(a.unpaid_sum)}`, `${unpaid.map((x) => esc(x.apartment)).join(", ")} · заезд сегодня`, chev, unpaid.length === 1 ? `data-bopen="${unpaid[0].id}"` : `data-go="#analytics/debts"`));
+    (a.nocontact || []).slice(0, 3).forEach((x) => att.push(nRow(nAp(x.apartment), esc(x.guest || "Гость"), "заезд сегодня, связи не было", chev, `data-bopen="${x.id}"`)));
+    if ((a.tight || []).length) att.push(nRow(nIc("broom", "sky"), "Срочная уборка", a.tight.map((x) => `${esc(x.apartment)} · ${minsW(x.gap_min)}`).join(", "), chev, `data-day="1"`));
+    if (d.last_sync && Date.now() - new Date(d.last_sync) > 6 * 3600000) att.push(nRow(nIc("sync", "re"), "Календарь не обновляется", `последний раз ${esc(ago(d.last_sync))}`, chev, `href="#connections"`));
+    // today: what is still ahead (and the last half hour), at most 6 lines
+    const hmMin = (t) => parseInt(t, 10) * 60 + parseInt(String(t).slice(3, 5), 10);
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const events = d.events || [], ahead = events.filter((e) => hmMin(e.time) >= nowMin - 30);
+    const evRow = (e) => { const debt = Number(e.debt) > 0 && e.pay !== "paid";
+      return nRow(`<span class="n-tm ${e.time_set ? "" : "q"}">${esc(e.time)}</span>`, esc(e.apartment), esc(e.guest || "Гость"), debt ? nChip(`${e.kind === "in" ? "заезд" : "выезд"} · долг ${usd(e.debt)}`, "dn") : nChip(e.kind === "in" ? "заезд" : "выезд", e.kind === "in" ? "up" : ""), `data-bopen="${e.id}"`); };
+    const today = nCard("Сегодня", ahead.length ? ahead.slice(0, 6).map(evRow).join("") : nEmpty(events.length ? "На сегодня всё" : `Заездов и выездов нет · живут ${d.staying}`), nLnk(ahead.length > 6 ? `Ещё ${ahead.length - 6}` : "Весь день", `data-day="1"`));
+    // month calendar with occupancy per day (the owner asked to keep it exactly as it was)
     const cal = n.calendar || [];
     let calHtml = "";
     if (cal.length) {
@@ -357,70 +319,46 @@
         cal.map((x) => { const day = parseInt(x.date.slice(8), 10), o = x.occupancy; const k = x.date === t ? "tod" : x.date < t ? "past" : o >= 95 ? "full" : o >= 80 ? "hi" : o != null && o < 50 ? "lo" : "";
           return `<div class="d0 ${k}" data-cal="${x.date}" title="${o == null ? "" : `загрузка ${o}% · свободно ${x.free}`}">${day}<em>${o == null ? "" : Math.round(o) + "%"}</em></div>`; }).join("");
     }
+    const calCard = cal.length ? `<div class="card"><div class="ch"><h3>${esc(n.month_label || "")} ${now.getFullYear()}</h3>${admin ? `<a href="#analytics">Статистика</a>` : ""}</div><div class="cal">${calHtml}</div>
+            <div class="note" style="margin-top:8px">Загрузка по дням из шахматки. Нажмите на день — откроется шахматка с этой даты.</div></div>` : "";
     const nb = d.new_bookings || [];
+    const news = nb.length ? nCard("Новые брони", nb.slice(0, 5).map((b) => nRow(nAp(b.apartment), esc(b.guest || "Гость"), `${dRange(b.checkin, b.checkout)}${b.source ? " · " + esc(b.source) : ""}`, `<b>${usd(b.amount)}</b><small>${esc(ago(b.created))}</small>`, `data-bopen="${b.id}"`)).join("")) : "";
+    const tasks = gCard("Мои задачи", tk.overdue || tk.mine_today || tk.done ? `<div class="n-t3">${nT3([[tk.overdue || 0, "просрочены", `data-tasks="mine"`, tk.overdue ? "bad" : ""], [tk.mine_today || 0, "сегодня", `data-tasks="mine"`], [tk.done || 0, "готово", `data-tasks="done"`]])}</div>` : `<div class="n-note">Задач нет</div>`, nLnk("+ Задача", `data-qa="qa-task"`));
     const pushNeed = await pushNeeded();
     if (stale(seq)) return;
-    $("main").innerHTML = `
-      <div class="hello"><div><h1>${hi}${first ? ", " + esc(first) : ""}</h1><p>${line}</p></div></div>
-      ${kpis}
-      ${admin ? expectedCard(n.expected) : ""}
-      <div class="home">
-        <div>
-          ${pushNeed ? `<div class="card push-card"><div class="small">${pushNeed === "ios" ? "Уведомления о сообщениях гостей на этот iPhone: Поделиться → «На экран “Домой”», затем откройте CRM с экрана «Домой»." : "Уведомления о сообщениях гостей на это устройство выключены."}</div><div class="btns">${pushNeed === "ios" ? "" : `<button class="btn sm primary" id="push-on">Включить</button>`}<button class="btn sm" id="push-tg">Telegram</button><button class="btn sm" id="push-x" title="Скрыть на неделю">✕</button></div></div>` : ""}
-          <div class="card"><div class="ch"><h3>Быстрые действия</h3></div>
-            <div class="qa"><a href="#cash"><span><svg><use href="#i-cash"/></svg></span>Записать оплату</a><button id="qa-task"><span><svg><use href="#i-plus"/></svg></span>Новая задача</button><button id="qa-report"><span><svg><use href="#i-doc"/></svg></span>Список горничным</button><a href="#bookings"><span><svg><use href="#i-cal"/></svg></span>Шахматка</a></div></div>
-          <div class="card"><div class="ch"><h3>Сегодня</h3><a href="#" data-day="1">${events.length ? `заездов ${nIn} · выездов ${nOut}` : "Все брони дня"}</a></div>
-            ${!events.length ? `<div class="muted">Сегодня заездов и выездов нет · живут ${d.staying}</div>` : ahead.length ? `<div class="tlist">${tl}</div>` : `<div class="muted">На сегодня всё: заезды и выезды прошли</div>`}</div>
-          <div class="card"><div class="ch"><h3>Новые брони</h3><a href="#bookings">Шахматка</a></div>
-            ${nb.length ? `<div class="bl">${nb.map((b) => `<div class="br" data-bopen="${b.id}"><div class="th ${aptCls(b.apartment)}">${esc(b.apartment)}</div><div><b>${esc(b.guest || "Гость")}</b><small>${b.phone ? "+" + esc(b.phone) + " · " : ""}${esc(b.source || "")}</small></div><div><b>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}</b><small>${plural(b.nights || 0, "ночь", "ночи", "ночей")}</small></div><div><b>${usd(b.amount)}</b><small>${esc(ago(b.created))}</small></div>${payBadge(b.pay)}</div>`).join("")}</div>` : `<div class="muted">Новых броней нет</div>`}</div>
-        </div>
-        <div>
-          <div class="card"><div class="ch"><h3>Требует внимания</h3></div><div class="att">${attHtml}</div></div>
-          ${reviewCard(d.review, d.speed, admin)}
-          ${cal.length ? `<div class="card"><div class="ch"><h3>${esc(n.month_label || "")} ${now.getFullYear()}</h3>${admin ? `<a href="#analytics">Статистика</a>` : ""}</div><div class="cal">${calHtml}</div>
-            <div class="note" style="margin-top:8px">Загрузка по дням из шахматки. Нажмите на день — откроется шахматка с этой даты.</div></div>` : ""}
-          <div class="card"><div class="ch"><h3>Задачи</h3><a href="#tasks">Эта неделя</a></div>
-            <div class="ts"><a href="#tasks" class="b-green"><b>${tk.done || 0}</b><small>сделано</small></a><a href="#tasks" class="b-orange"><b>${tk.open || 0}</b><small>в работе</small></a><a href="#tasks" class="b-red"><b>${tk.overdue || 0}</b><small>просрочено</small></a></div>
-            ${tk.mine_today ? `<div class="note" style="margin-top:8px">Ваших на сегодня: ${tk.mine_today}</div>` : ""}</div>
-          <div class="note" style="padding:0 4px">RealtyCalendar: ${d.last_sync ? "обновлено " + esc(dtShort(d.last_sync)) : "ещё не синхронизировано"} · WhatsApp: ${d.wa === "connected" ? "на связи" : "через Wazzup / не подключён по QR"}</div>
-        </div>
-      </div>`;
+    const push = pushNeed ? nCard("", `<div class="n-row">${nIc("bell", "or")}<span class="m wrap"><b>${pushNeed === "ios" ? "Уведомления на iPhone" : "Уведомления выключены"}</b><small>${pushNeed === "ios" ? "Поделиться → «На экран “Домой”»" : "Гость напишет — телефон промолчит"}</small></span>${nRb("push-x", "no", "Скрыть на неделю", "f")}</div><div class="n-bts" style="margin-bottom:12px">${pushNeed === "ios" ? "" : nBt("Включить", `id="push-on"`)}${nBt("В Telegram", `id="push-tg"`, "g")}</div>`) : "";
+    $("main").innerHTML = nx(tiles, `<div class="n-hidepc">${acts}</div>`, push, `<div class="n-d2"><div>${att.length ? nCard("Требует внимания", att.join("")) : ""}${today}${admin ? aheadCard(n.expected) : ""}${news}</div><div><div class="n-hideph">${acts.replace(/id="qa-/g, `data-qa="qa-`)}</div><div class="n-qual">${reviewCard(d.review, d.speed, admin)}</div>${calCard}${tasks}</div></div>`);
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
-    on("qa-task", () => taskForm({ title: "" }, () => navigate()));
-    on("qa-report", () => reportModal(d));
     on("push-on", (e) => busy(e.currentTarget, async () => { await enablePush(); navigate(); }));
-    on("hr-run", (e) => { if (!confirm("Разбор оплачивается со счёта ИИ. Начать?")) return; busy(e.currentTarget, async () => { await post("/reviews/run"); toast("ИИ читает переписки, обычно 1–3 минуты"); navigate(); }); });
-    const bl = document.querySelector("[data-rvlost]"); if (bl) bl.addEventListener("click", () => { S.cache.rv = { id: 0, days: 7 }; S.cache.rvLost = true; });
-    if (admin && d.review && d.review.running) setTimeout(() => { if (!stale(seq)) navigate(); }, 10000);
+document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("click", () => { S.cache.rv = { id: 0, days: 7 }; S.cache.rvOpen = b.dataset.rvopen; }));
     on("push-tg", () => telegramLink());
     on("push-x", () => { try { localStorage.setItem("nh_pushbar_off", String(Date.now() + 7 * 86400000)); } catch (err) { /* ignore */ } navigate(); });
+    const QA = { "qa-task": () => taskForm({ title: "" }, () => navigate()), "qa-report": () => reportModal(d), "qa-guest": () => clientForm({}) };
     onMain((e) => {
-      const w = e.target.closest("[data-write]"); if (w) { e.preventDefault(); writeTo(parseInt(w.dataset.write, 10), parseInt(w.dataset.chat, 10) || 0); return; }
-      const dc = e.target.closest("[data-docs]"); if (dc) { e.preventDefault(); docsFor(parseInt(dc.dataset.docs, 10)); return; }
+      const q = e.target.closest("[data-qa], [id^=qa-]"); if (q) { QA[q.dataset.qa || q.id](); return; }
       const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
       const dy = e.target.closest("[data-day]"); if (dy) { e.preventDefault(); S.cache.bk = Object.assign(S.cache.bk || {}, { view: "day", date: todayIso() }); location.hash = "#bookings"; if (S.route === "bookings") navigate(); return; }
       const cd = e.target.closest("[data-cal]"); if (cd) { const st = S.cache.bk || {}; st.view = "chess"; st.v = 2; st.span = 75; st.start = addDays(cd.dataset.cal, -14); st.sx = null; S.cache.bk = st; location.hash = "#bookings"; return; }
+      const ts = e.target.closest("[data-tasks]"); if (ts) { S.cache.taskFilter = { tab: ts.dataset.tasks }; location.hash = "#tasks"; return; }
       const go = e.target.closest("[data-go]"); if (go) { e.preventDefault(); location.hash = go.dataset.go; }
     });
   };
-  // the morning list for the housekeepers (was a card on the old home page): times, copy, send to the work chat
+  // the morning list for the housekeepers: times, copy, send to the work chat
   function reportModal(d) {
     const r = d.report || { rows: [], departures: [] }; const last = (d.report_last_sent || "").split("|");
-    modal(`<h2>Список для горничных</h2><div class="muted small" style="margin-bottom:8px">Заезды сегодня по времени. Нажмите на время, чтобы уточнить.</div>
-      ${r.rows.length ? `<div class="rep">${r.rows.map((x, i) => `<div class="rep__row"><b class="rep__n">${i + 1}</b><button class="rep__t ${x.eta_src === "chat" ? "ok" : x.eta_src === "calendar" ? "" : "ask"}" data-eta-bk="${x.booking_id}" data-eta="${esc(x.eta)}" data-note="${esc(x.note)}">${esc(x.eta)}${x.eta_src === "default" ? " (не уточнено)" : ""}</button><span class="rep__apt"><b>${esc(x.apartment)}</b></span><span class="rep__g">${esc(x.guest || "Гость")}${x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : ""}${x.turnover ? ` <span class="tag">уборка после выезда в ${esc(x.departure_time)}</span>` : ""}</span></div>`).join("")}</div>` : `<div class="muted">Сегодня заездов нет</div>`}
-      ${r.departures.length ? `<div class="muted small" style="margin-top:8px">🚪 Выезды: ${r.departures.map((x) => `${esc(x.apartment)} до ${esc(x.time)}`).join(", ")}</div>` : ""}
-      <div class="muted small" style="margin-top:6px">${last[0] === d.date ? "Сегодня отправлено в " + esc((last[1] || "").slice(11, 16)) + ". " : "Утром уходит в рабочий чат автоматически. "}Если время меняется после отправки, сообщение в чате редактируется.</div>
-      <pre id="rep-text" class="rep__text">${esc(r.text || "")}</pre>
-      <div class="row-actions"><button class="btn" id="rep-copy">Копировать</button><button class="btn primary" id="rep-send" ${S.features.bot === false ? `disabled title="Telegram-бот не настроен"` : ""}>Отправить в рабочий чат</button></div>`, true);
+    openSheet("Список горничным", last[0] === d.date ? `отправлен в ${esc((last[1] || "").slice(11, 16))}` : "утром уйдёт в рабочий чат сам",
+      `${r.rows.length ? `<div>${r.rows.map((x) => nRow(`<button class="n-tm ${x.eta_src === "chat" || x.eta_src === "calendar" ? "" : "q"}" data-eta-bk="${x.booking_id}" data-eta="${esc(x.eta)}" data-note="${esc(x.note)}" title="Уточнить время">${esc(x.eta)}</button>`, `${esc(x.apartment)} · ${esc(x.guest || "Гость")}`, [x.note ? esc(x.note) : "", x.turnover ? `уборка после выезда в ${esc(x.departure_time)}` : "", x.eta_src === "default" ? "время не уточнено" : ""].filter(Boolean).join(" · "), `<button class="n-rb f" data-eta-bk="${x.booking_id}" data-eta="${esc(x.eta)}" data-note="${esc(x.note)}" aria-label="Уточнить время">${gi("clock")}</button>`)).join("")}</div>` : nEmpty("Сегодня заездов нет")}
+      ${r.departures.length ? kv([["Выезды", r.departures.map((x) => `${esc(x.apartment)} до ${esc(x.time)}`).join(", ")]]) : ""}
+      <details><summary>Текст сообщения</summary><pre id="rep-text" class="rep__text">${esc(r.text || "")}</pre></details>
+      ${nBts(nBt("В рабочий чат", `id="rep-send" ${S.features.bot === false ? `disabled title="Telegram-бот не настроен"` : ""}`), nBt("Скопировать", `id="rep-copy"`, "g"))}`);
     $("rep-copy").addEventListener("click", async () => {
       const text = $("rep-text").textContent;
       try { await navigator.clipboard.writeText(text); toast("Скопировано — вставьте в WhatsApp-группу"); }
-      catch (e) { try { const rg = document.createRange(); rg.selectNodeContents($("rep-text")); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch (e2) { /* ignore */ } toast("Выделено — скопируйте"); }
+      catch (e) { $("rep-text").closest("details").open = true; try { const rg = document.createRange(); rg.selectNodeContents($("rep-text")); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch (e2) { /* ignore */ } toast("Выделено — скопируйте"); }
     });
     $("rep-send").addEventListener("click", (e) => busy(e.currentTarget, async () => { const res = await post("/report/arrivals/send", { date: d.date }); toast(`Отправлено в ${res.chats} чат(а)`); closeModal(); }));
     $("modal-card").querySelectorAll("[data-eta-bk]").forEach((btn) => btn.addEventListener("click", () => etaModal(parseInt(btn.dataset.etaBk, 10), btn.dataset.eta, btn.dataset.note)));
   }
-
   // ---- messages (embedded inbox) ----------------------------------------
   // the chats iframe is created once and kept alive (no reload, no lost
   // draft when switching sections); other screens render into #main
@@ -469,31 +407,40 @@
     sessionStorage.setItem("crm_pipeline", p.id);
     const deals = firstDeals && p.id === pid ? firstDeals : await get(`/deals?pipeline=${p.id}&q=${encodeURIComponent(q)}`);
     if (stale(seq)) return;
-    $("main").innerHTML = `
-      <div class="page-head"><h1>Сделки</h1><div style="display:flex;gap:8px"><button class="btn" id="deal-backfill" title="Каждый чат — лид: создать сделки для чатов без сделки и передвинуть сделки по броням">Из чатов и броней</button><button class="btn primary" id="deal-add">Новая сделка</button></div></div>
-      <div class="toolbar">
-        ${S.pipelines.length > 1 ? `<select class="field" id="pipe-sel" style="width:auto">${S.pipelines.map((x) => `<option value="${x.id}" ${x.id === p.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""}
-        <input class="field grow" id="deal-q" placeholder="Поиск: название, клиент, объект" value="${esc(q)}" />
-        <span class="muted small">${plural(deals.length, "сделка", "сделки", "сделок")}</span>
-        <span class="muted small kb-hint" title="Доска листается колёсиком мыши или тачпадом, Shift не нужен">← → этапы: колёсико / тачпад</span>
-      </div>
-      <div class="kanban" id="kanban">${p.stages.map((s) => {
-        const items = deals.filter((d) => d.stage_id === s.id);
-        const sum = items.reduce((a, d) => a + (Number(d.amount) || 0), 0);
-        return `<div class="kcol" data-stage="${s.id}"><div class="kcol__head" title="Этап «${esc(s.name)}» — ${KIND_NAMES[s.kind] || "в работе"}"><span><i class="kcol__dot" style="background:${esc(s.color || "#999")}"></i>${esc(s.name)}</span><small>${items.length}${sum ? " · " + money(sum) : ""}</small></div>
-          ${items.map((d) => `<div class="kcard ${d.unread ? "has-unread" : ""}" draggable="true" data-deal="${d.id}"><b>${esc(d.title)}${d.unread ? ` <span class="pill">${d.unread}</span>` : ""}</b>
-            <div class="muted small">${esc(d.client_name || "")}${d.apartment ? " · " + esc(d.apartment) : ""}${d.checkin ? " · " + esc(dShort(d.checkin)) + (d.checkout ? "–" + esc(dShort(d.checkout)) : "") : ""}</div>
-            <div class="meta"><span>${esc(d.owner_name || "")}${d.last_msg_at ? ` · ✉ ${esc(dtShort(d.last_msg_at))}` : ""}${ageDays(d.created_at) ? ` · <span class="kcard__age" title="Сделке ${esc(ageDays(d.created_at))}, создана ${esc(dtShort(d.created_at))}">${esc(ageDays(d.created_at))}</span>` : ""}</span><span class="amt">${money(d.amount)}</span></div></div>`).join("")}</div>`;
-      }).join("")}</div>`;
+    const phone = matchMedia("(max-width: 760px)").matches;
+    const of = (s) => deals.filter((d) => d.stage_id === s.id), sumOf = (l) => l.reduce((a, d) => a + (Number(d.amount) || 0), 0);
+    const line = (d) => [d.apartment ? esc(d.apartment) : "", d.checkin ? dRange(d.checkin, d.checkout) : ""].filter(Boolean).join(" · ") || "Квартира не выбрана";
+    const bar = `<div class="n-bar">${nQ("deal-q", "Гость, квартира", q)}<span class="grow n-hideph"></span>${nRb("deal-menu", "more", "Ещё")}${nRb("deal-add", "plus", "Новая сделка", "p")}</div>`;
+    let body;
+    if (phone) {
+      if (!p.stages.some((s) => s.id === S.cache.dealStage)) S.cache.dealStage = (p.stages.find((s) => of(s).length) || p.stages[0]).id;
+      const st = p.stages.find((s) => s.id === S.cache.dealStage), items = of(st), sum = sumOf(items), max = S.cache.dealMax || 60;
+      body = `${nPills(p.stages.map((s) => [s.id, s.name, of(s).length]), st.id, "stg")}
+        <div class="n-hd"><span>${plural(items.length, "сделка", "сделки", "сделок")}</span><span>${sum ? usd(sum) : ""}</span></div>
+        ${items.length ? nCard("", items.slice(0, max).map((d) => nRow(nAv(d.client_name || d.title), `${esc(d.title)}${d.unread ? ` <i class="pill">${d.unread}</i>` : ""}`, line(d), `${d.amount ? `<b>${usd(d.amount)}</b>` : ""}${d.last_msg_at ? `<small>${esc(ago(d.last_msg_at))}</small>` : ""}`, `data-deal="${d.id}"`)).join("") + (items.length > max ? `<button class="n-more" data-dmore>Показать ещё</button>` : "")) : `<div class="card">${nEmpty(q ? "Ничего не найдено" : "На этом этапе сделок нет")}</div>`}`;
+    } else {
+      body = `<div class="kanban" id="kanban">${p.stages.map((s) => { const items = of(s), sum = sumOf(items);
+        return `<div class="kcol" data-stage="${s.id}"><div class="kcol__head" title="${KIND_NAMES[s.kind] || "в работе"}"><span><i class="kcol__dot" style="background:${esc(s.color || "#999")}"></i>${esc(s.name)} <em>${items.length || ""}</em></span><small>${sum ? usd(sum) : ""}</small></div>
+          ${items.map((d) => `<div class="kcard ${d.unread ? "has-unread" : ""}" draggable="true" data-deal="${d.id}" title="${esc(d.owner_name || "")}${ageDays(d.created_at) ? ` · сделке ${esc(ageDays(d.created_at))}` : ""}"><b>${esc(d.title)}${d.unread ? ` <span class="pill">${d.unread}</span>` : ""}</b>
+            <div class="muted small">${line(d)}</div><div class="meta"><span class="amt">${d.amount ? usd(d.amount) : "—"}</span><span>${d.last_msg_at ? esc(ago(d.last_msg_at)) : ""}</span></div></div>`).join("")}</div>`; }).join("")}</div>`;
+    }
+    $("main").innerHTML = nx(bar, body);
     keepFocus("deal-q");
-    const sel = $("pipe-sel");
-    if (sel) sel.addEventListener("change", () => { sessionStorage.setItem("crm_pipeline", sel.value); navigate(); });
     let t;
-    $("deal-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { S.cache.dealQ = e.target.value.trim(); navigate(); }, 300); });
+    $("deal-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { S.cache.dealQ = e.target.value.trim(); navigate(); }, 400); });
     $("deal-add").addEventListener("click", () => dealForm(null, { pipeline_id: p.id }));
-    $("deal-backfill").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/deals/backfill"); toast(`Создано сделок: ${r.created}, передвинуто: ${r.moved}`); navigate(); }));
+    $("deal-menu").addEventListener("click", () => menu("Сделки", S.pipelines.length > 1 ? esc(p.name) : "", [
+      ...S.pipelines.filter((x) => x.id !== p.id).map((x) => ({ ic: "deal", t: esc(x.name), s: "другая воронка", fn: () => { sessionStorage.setItem("crm_pipeline", x.id); navigate(); } })),
+      { ic: "sync", t: "Обновить из чатов и броней", s: "новые чаты станут сделками", fn: async () => { try { const r = await post("/deals/backfill"); toast(`Создано: ${r.created}, передвинуто: ${r.moved}`); navigate(); } catch (err) { toast(err.message); } } },
+      S.me.role === "admin" && { ic: "gear", c: "or", t: "Настроить этапы", href: "#pipelines" }]));
+    onMain((e) => {
+      const sg = e.target.closest("[data-stg]"); if (sg) { S.cache.dealStage = parseInt(sg.dataset.stg, 10); S.cache.dealMax = 0; navigate(); return; }
+      if (e.target.closest("[data-dmore]")) { S.cache.dealMax = (S.cache.dealMax || 60) + 60; navigate(); return; }
+      const c = e.target.closest("[data-deal]"); if (c) openDeal(parseInt(c.dataset.deal, 10));
+    });
+    const on = document.querySelector(".n-pills .is-on"); if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
     const kb = $("kanban");
-    kb.addEventListener("click", (e) => { const c = e.target.closest("[data-deal]"); if (c) openDeal(parseInt(c.dataset.deal, 10)); });
+    if (!kb) return;
     // a vertical wheel over a column that has nothing (more) to scroll moves the board sideways — no Shift needed
     kb.addEventListener("wheel", (e) => {
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || e.ctrlKey) return;
@@ -519,37 +466,39 @@
   };
 
   async function loadPipelines() { if (!S.pipelines.length) S.pipelines = await get("/pipelines"); return S.pipelines; }
+  // pick one of several from a sheet: list = [[value, caption, colour]]
+  function pick(title, list, cur, fn) {
+    openSheet(title, "", `<div>${list.map(([v, t, c]) => nRow(c ? `<span class="n-dot b" style="background:${esc(c)}"></span>` : "", esc(t), "", `<span class="n-ck ${String(v) === String(cur) ? "on" : ""}">${gi("ok")}</span>`, `data-pk="${esc(v)}"`)).join("")}</div>`);
+    $("modal-card").onclick = (e) => { const b = e.target.closest("[data-pk]"); if (!b) return; closeModal(); fn(b.dataset.pk); };
+  }
   async function openDeal(id) {
     let d;
     try { d = await get(`/deals/${id}`); await loadFields(); await loadPipelines(); } catch (err) { toast(err.message); return; }
     const p = S.pipelines.find((x) => x.id === d.pipeline_id) || S.pipelines[0];
-    modal(`<h2>${esc(d.title)}</h2>
-      <div class="muted small" style="margin-bottom:12px">${esc(d.owner_name || "")} · создана ${esc(dtShort(d.created_at))}</div>
-      <dl class="kv">
-        <dt>Этап</dt><dd><select class="field" id="d-stage" style="width:auto">${p.stages.map((s) => `<option value="${s.id}" ${s.id === d.stage_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></dd>
-        <dt>Клиент</dt><dd>${d.client_id ? `<a href="#clients/${d.client_id}" data-close>${esc(d.client_name)}</a>${d.client_phone ? " · +" + esc(d.client_phone) : ""}` : "—"}</dd>
-        <dt>Объект</dt><dd>${esc(d.apartment || "—")}</dd>
-        <dt>Даты</dt><dd>${d.checkin ? esc(dShort(d.checkin)) + " – " + esc(dShort(d.checkout)) + (nights(d.checkin, d.checkout) ? " · " + plural(nights(d.checkin, d.checkout), "ночь", "ночи", "ночей") : "") : "—"}${d.guests ? " · гостей " + d.guests : ""}</dd>
-        <dt>Сумма</dt><dd>${money(d.amount) || "—"}</dd>
-        ${d.booking_id ? `<dt>Бронь</dt><dd><a href="#" data-bopen="${d.booking_id}">RealtyCalendar #${d.booking_id}</a></dd>` : ""}
-        ${fieldRows("deal", d.fields)}
-        ${d.notes ? `<dt>Заметки</dt><dd style="white-space:pre-wrap">${esc(d.notes)}</dd>` : ""}
-        ${d.chats && d.chats.length ? `<dt>Чаты</dt><dd>${d.chats.map((c) => `<a href="#messages/${c.id}" data-close>${esc(c.channel_name)} · ${esc(c.title)}</a>`).join(" · ")}</dd>` : ""}
-      </dl>
-      ${d.log && d.log.length ? `<div class="muted small" style="margin-top:8px">⚡ ${d.log.map((l) => `${esc(l.rule_name)}: ${esc((l.text || "").slice(0, 50))} — <span class="${l.status === "sent" ? "ok" : l.status === "failed" ? "bad" : ""}">${l.status === "sent" ? "выполнено" : esc(l.error || l.status)}</span>`).join("<br>")}</div>` : ""}
-      <div class="card" style="margin-top:14px;padding:12px 14px"><div class="card__title">Задачи</div>
-        ${d.tasks.length ? d.tasks.map((t) => `<div class="small ${t.status === "done" ? "muted" : ""}">${t.status === "done" ? "✓ " : "○ "}${esc(t.title)} <span class="muted">${esc(dtShort(t.due))}</span></div>`).join("") : `<div class="muted small">Нет задач</div>`}
-        <button class="btn sm" id="d-task" style="margin-top:8px">+ Задача</button></div>
-      <div class="row-actions"><button class="btn danger" id="d-del">Удалить</button><span style="flex:1"></span>
-        ${d.client_id ? `<button class="btn" id="d-chat">Написать в WhatsApp</button>` : ""}
-        <button class="btn" id="d-edit">Изменить</button><button class="btn primary" data-close>Закрыть</button></div>`);
-    $("d-stage").addEventListener("change", async (e) => { try { await patch(`/deals/${id}`, { stage_id: parseInt(e.target.value, 10) }); toast("Этап изменён"); if (S.route === "deals") navigate(); } catch (err) { toast(err.message); } });
+    const si = p.stages.findIndex((s) => s.id === d.stage_id), st = p.stages[si] || p.stages[0];
+    const n = d.checkin && d.checkout ? nights(d.checkin, d.checkout) : 0, open = d.tasks.filter((t) => t.status !== "done");
+    const own = fieldsFor("deal").map((f) => { const v = (d.fields || {})[f.id]; return v ? [esc(f.name), f.type === "checkbox" ? "да" : esc(v)] : null; }).filter(Boolean);
+    openSheet(esc(d.title), [d.apartment ? esc(d.apartment) : "", d.checkin ? dRange(d.checkin, d.checkout) : "", n ? plural(n, "ночь", "ночи", "ночей") : ""].filter(Boolean).join(" · ") || "Квартира не выбрана", `
+      ${d.amount ? `<div class="gx-big">${usd(d.amount)}</div>` : ""}
+      <div class="n-stage" aria-hidden="true">${p.stages.filter((s) => s.kind !== "lost").map((s) => `<i class="${p.stages.indexOf(s) <= si && st.kind !== "lost" ? "on" : ""}"></i>`).join("")}</div>
+      <div>${nOp("flag", "", esc(st.name), "этап сделки", `id="d-stage"`, `<span class="n-lnk">Изменить</span>`)}
+        ${d.client_id ? nOp("user", "sky", esc(d.client_name || "Карточка гостя"), d.client_phone ? "+" + esc(d.client_phone) : "", `id="d-client"`) : ""}
+        ${d.booking_id ? nOp("cal", "gr", "Бронь", "", `data-bopen="${d.booking_id}"`) : ""}
+        ${(d.chats || []).map((c) => nOp("chat", "gr", esc(c.channel_name), c.title && c.title !== d.title ? esc(c.title) : "", `data-chat="${c.id}"`)).join("")}
+        ${nOp("task", "or", "Задачи", open.length ? `${esc(open[0].title)}${open[0].due ? " · " + esc(dtShort(open[0].due)) : ""}` : "нет", `id="d-task"`, `${open.length > 1 ? `<b>${open.length}</b>` : ""}<span class="n-lnk">+ Задача</span>`)}</div>
+      ${d.guests || own.length || d.owner_name ? kv([d.guests ? ["Гостей", d.guests] : null, ...own, d.owner_name ? ["Ведёт", esc(d.owner_name)] : null]) : ""}
+      ${d.notes ? `<div class="n-text">${esc(d.notes)}</div>` : ""}
+      ${d.tasks.length > 1 || (d.log && d.log.length) ? `<details><summary>История</summary><div style="padding-top:8px">${d.tasks.map((t) => nRow("", esc(t.title), esc(dtShort(t.due)), t.status === "done" ? nChip("готово", "up") : "", "", t.status === "done" ? "done" : "")).join("")}${(d.log || []).map((l) => nRow("", esc(l.rule_name), esc((l.text || "").slice(0, 60)), l.status === "sent" ? nChip("выполнено", "up") : nChip("ошибка", "dn"))).join("")}</div></details>` : ""}
+      ${nBts(d.client_id ? nBt("Написать", `id="d-chat"`) : "", nBt("Изменить", `id="d-edit"`, "g"))}
+      <button class="n-lnk" style="color:var(--red)" id="d-del">Удалить сделку</button>`, nAv(d.client_name || d.title));
+    $("d-stage").addEventListener("click", () => pick("Этап сделки", p.stages.map((s) => [s.id, s.name, s.color || "#999"]), d.stage_id, async (v) => { try { await patch(`/deals/${id}`, { stage_id: parseInt(v, 10) }); toast("Этап изменён"); if (S.route === "deals") navigate(); openDeal(id); } catch (err) { toast(err.message); } }));
     $("d-edit").addEventListener("click", () => dealForm(d));
     $("d-task").addEventListener("click", () => taskForm({ deal_id: d.id, client_id: d.client_id, title: "" }, () => openDeal(id)));
     $("d-del").addEventListener("click", (e) => { if (!confirm("Удалить сделку?")) return; busy(e.currentTarget, async () => { await del(`/deals/${id}`); closeModal(); navigate(); }); });
-    const ch = $("d-chat");
-    if (ch) ch.addEventListener("click", () => openClientChat(d.client_id));
-    $("modal-card").querySelectorAll("[data-bopen]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openBooking(parseInt(a.dataset.bopen, 10)); }));
+    if ($("d-client")) $("d-client").addEventListener("click", () => { closeModal(); location.hash = `#clients/${d.client_id}`; });
+    if ($("d-chat")) $("d-chat").addEventListener("click", () => { if ((d.chats || []).length) { closeModal(); location.hash = `#messages/${d.chats[0].id}`; } else openClientChat(d.client_id); });
+    $("modal-card").querySelectorAll("[data-chat]").forEach((a) => a.addEventListener("click", () => { closeModal(); location.hash = `#messages/${a.dataset.chat}`; }));
+    $("modal-card").querySelectorAll("[data-bopen]").forEach((a) => a.addEventListener("click", () => openBooking(parseInt(a.dataset.bopen, 10))));
   }
 
   async function dealForm(d, defaults) {
@@ -557,19 +506,13 @@
     try { await loadClients(); await loadFields(); await loadPipelines(); } catch (err) { toast(err.message); return; }
     const pid = d.pipeline_id || S.pipelines[0].id;
     const p = S.pipelines.find((x) => x.id === pid) || S.pipelines[0];
-    modal(`<h2>${d.id ? "Сделка" : "Новая сделка"}</h2>
-      <label class="lbl">Название <span class="muted">(пусто — из клиента и объекта)</span></label><input class="field" id="f-title" value="${esc(d.title)}" />
-      <div class="form-row"><div><label class="lbl">Клиент</label><select class="field" id="f-client">${clientOptions(d.client_id)}</select></div>
-        <div><label class="lbl">Этап</label><select class="field" id="f-stage">${p.stages.map((s) => `<option value="${s.id}" ${s.id === d.stage_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div></div>
-      <div class="form-row c3"><div><label class="lbl">Объект</label><input class="field" id="f-apt" value="${esc(d.apartment || "")}" placeholder="A-066" /></div>
-        <div><label class="lbl">Заезд</label><input class="field" id="f-in" type="date" value="${esc(d.checkin || "")}" /></div>
-        <div><label class="lbl">Выезд</label><input class="field" id="f-out" type="date" value="${esc(d.checkout || "")}" /></div></div>
-      <div class="form-row c3"><div><label class="lbl">Сумма, $</label><input class="field" id="f-amt" type="number" step="any" value="${esc(d.amount ?? "")}" /></div>
-        <div><label class="lbl">Гостей</label><input class="field" id="f-guests" type="number" value="${esc(d.guests ?? "")}" /></div>
-        <div><label class="lbl">Ответственный</label><select class="field" id="f-owner">${userOptions(d.owner_uid || S.me.id)}</select></div></div>
-      ${fieldsFor("deal").length ? `<div class="form-row">${fieldInputs("deal", d.fields)}</div>` : ""}
-      <label class="lbl">Заметки</label><textarea class="field" id="f-notes">${esc(d.notes || "")}</textarea>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="f-go">Сохранить</button></div>`);
+    openSheet(d.id ? "Изменить сделку" : "Новая сделка", "", nFs(
+      nSel("Гость", "f-client", clientOptions(d.client_id)),
+      nF2(nIn("Квартира", "f-apt", d.apartment, `placeholder="A-066"`), nIn("Сумма, $", "f-amt", d.amount, `type="number" step="any" inputmode="decimal"`)),
+      nF2(nFl("Заезд", `<input id="f-in" type="date" value="${esc(d.checkin || "")}" />`), nFl("Выезд", `<input id="f-out" type="date" value="${esc(d.checkout || "")}" />`)),
+      nSel("Этап", "f-stage", p.stages.map((s) => `<option value="${s.id}" ${s.id === d.stage_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")),
+      `<details ${d.id && (d.notes || d.guests) ? "open" : ""}><summary>Ещё</summary><div class="n-fs" style="padding-top:8px">${nIn("Название", "f-title", d.title, `placeholder="по гостю и квартире"`)}${nF2(nIn("Гостей", "f-guests", d.guests, `type="number" inputmode="numeric"`), nSel("Кто ведёт", "f-owner", userOptions(d.owner_uid || S.me.id)))}${fieldInputs("deal", d.fields)}${nTa("Заметки", "f-notes", d.notes)}</div></details>`)
+      + nBt("Сохранить", `id="f-go"`));
     $("f-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
       const body = { title: val("f-title"), client_id: val("f-client") ? parseInt(val("f-client"), 10) : null, pipeline_id: p.id,
         stage_id: parseInt(val("f-stage"), 10), apartment: val("f-apt"), checkin: val("f-in"), checkout: val("f-out"),
@@ -579,31 +522,42 @@
       if (S.route === "deals") navigate(); else openDeal(r.id);
     }));
   }
-
   // ---- clients ----------------------------------------------------------------
+  // where the guest is now: one grey line under the name
+  const guestLine = (c) => c.now ? `Живёт · ${esc(c.now)}` : c.next_stay ? `Заезд ${esc(dShort(c.next_stay))}` : c.last_stay ? `Выезд ${esc(dShort(c.last_stay))}${c.last_stay.slice(0, 4) !== todayIso().slice(0, 4) ? " " + c.last_stay.slice(0, 4) : ""}` : c.phone ? "+" + esc(c.phone) : esc(c.source || "Без брони");
   ROUTES.clients = async (id) => {
     if (id) return openClient(parseInt(id, 10), true);
-    const seq = S.navSeq;
-    const q = S.cache.clientQ || "";
-    const stf = S.cache.clientSt === undefined ? null : S.cache.clientSt;
-    const [, list] = await Promise.all([loadStatuses(), get(`/clients?history=1&q=${encodeURIComponent(q)}${stf !== null ? "&status=" + encodeURIComponent(stf) : ""}`)]);
+    const seq = S.navSeq, admin = S.me.role === "admin";
+    const load = () => { const q = S.cache.clientQ || "", st = S.cache.clientSt; return get(`/clients?history=1&q=${encodeURIComponent(q)}${st !== undefined ? "&status=" + encodeURIComponent(st) : ""}`); };
+    const [, first] = await Promise.all([loadStatuses(true), load()]);
     if (stale(seq)) return;
-    S.cache.clients = list;
-    $("main").innerHTML = `
-      <div class="page-head"><h1>Клиенты</h1><div style="display:flex;gap:8px;flex-wrap:wrap">${S.me.role === "admin" ? `<a class="btn" href="${API}/clients/export.xlsx" download>⬇ Excel</a>` : ""}${S.me.role === "admin" ? `<a class="btn" href="${API}/backup/guests.xlsx" download title="Все гости и все брони, которые CRM получала из шахматки RealtyCalendar, включая пропавшие из календаря">🛟 Резервная копия гостей</a>` : ""}<button class="btn" id="c-import" title="Создать карточки для всех, кто есть в бронях и чатах">Подтянуть из броней и чатов</button><button class="btn primary" id="c-add">Добавить</button></div></div>
-      <div class="toolbar"><input class="field grow" id="c-q" placeholder="Поиск: имя, телефон, email, комментарий" value="${esc(q)}" /><span class="muted small">${plural(list.length, "клиент", "клиента", "клиентов")}</span></div>
-      <div class="chips"><button class="chip ${stf === null ? "is-on" : ""}" data-st="*">Все</button>${S.statuses.map((s) => `<button class="chip ${stf === s.name ? "is-on" : ""}" data-st="${esc(s.name)}" style="--c:${s.color}"><i></i>${esc(s.name)}</button>`).join("")}<button class="chip ${stf === "" ? "is-on" : ""}" data-st="">Без статуса</button>${S.me.role === "admin" ? `<a class="chip link" href="#fields">настроить</a>` : ""}</div>
-      ${list.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Имя</th><th>Статус</th><th>Телефон</th><th>Визитов</th><th>Сумма</th><th>Последний выезд</th><th>Источник</th><th>Комментарий</th></tr></thead><tbody>
-        ${list.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.name)}</b></td><td>${statusTag(c.status) || '<span class="muted small">—</span>'}</td><td>${c.phone ? "+" + esc(c.phone) : "—"}</td><td>${c.visits || 0}${c.nights ? ` <span class="muted small">· ${c.nights} н.</span>` : ""}</td><td>${c.amount ? money(c.amount) : ""}</td><td class="muted small">${esc(dShort(c.last_stay))}</td><td>${esc(c.source || "")}</td><td class="muted small" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.notes || "")}</td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="card empty">${q ? "Ничего не найдено" : "Клиентов пока нет. Нажмите «Подтянуть из броней и чатов» — карточки создадутся по номерам телефонов."}</div>`}`;
-    keepFocus("c-q");
+    // who lives here now, then who arrives next, then who left last
+    const rank = (l) => l.slice().sort((a, b) => (b.now ? 1 : 0) - (a.now ? 1 : 0) || (a.next_stay || "9") .localeCompare(b.next_stay || "9") || (b.last_stay || "").localeCompare(a.last_stay || ""));
+    let list = rank(first), max = 60, turn = 0;
+    const paint = () => {
+      S.cache.clients = list;
+      $("c-list").innerHTML = list.length ? nCard("", list.slice(0, max).map((c) => nRow(nAv(c.name), esc(c.name), guestLine(c), c.amount || c.visits ? `<b>${c.amount ? usd(c.amount) : "—"}</b><small>${c.visits ? plural(c.visits, "визит", "визита", "визитов") : "ещё не жил"}</small>` : "", `data-id="${c.id}"`)).join("") + (list.length > max ? `<button class="n-more" data-cmore>Показать ещё · ${list.length - max}</button>` : ""))
+        : `<div class="card">${nEmpty(S.cache.clientQ ? "Ничего не найдено" : "Гостей пока нет")}${S.cache.clientQ || S.cache.clientSt !== undefined ? "" : nBt("Собрать из броней и чатов", `data-import`)}</div>`;
+      $("c-q").placeholder = plural(list.length, "гость", "гостя", "гостей");
+    };
+    const pills = () => nPills([["*", "Все"], ...S.statuses.map((s) => [s.name, s.name, s.n]), ["", "Без статуса"]], S.cache.clientSt === undefined ? "*" : S.cache.clientSt, "st");
+    $("main").innerHTML = nx(`<div class="n-bar">${nQ("c-q", "Имя, телефон", S.cache.clientQ)}<div class="n-hideph" id="c-st2" style="flex:1;min-width:0">${pills()}</div>${nRb("c-menu", "more", "Ещё")}${nRb("c-add", "plus", "Новый гость", "p")}</div>`, `<div class="n-hidepc" id="c-st">${pills()}</div>`, `<div id="c-list"></div>`);
+    paint();
+    const reload = async () => { const my = ++turn; try { const l = await load(); if (my !== turn || stale(seq)) return; list = rank(l); max = 60; paint(); } catch (err) { toast(err.message); } };
+    const doImport = async () => { toast("Собираю гостей из броней и чатов…"); try { const r = await post("/clients/import"); toast(`Добавлено гостей: ${r.added}`); if (!stale(seq)) reload(); } catch (err) { toast(err.message); } };
     let t;
-    $("c-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { S.cache.clientQ = e.target.value.trim(); navigate(); }, 300); });
+    $("c-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { S.cache.clientQ = e.target.value.trim(); reload(); }, 250); });
     $("c-add").addEventListener("click", () => clientForm(null));
-    $("c-import").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/clients/import"); toast(`Добавлено клиентов: ${r.added}`); navigate(); }));
+    $("c-menu").addEventListener("click", () => menu("Гости", "", [
+      { ic: "sync", t: "Обновить из броней и чатов", fn: doImport },
+      admin && { ic: "down", c: "sky", t: "Скачать в Excel", href: `${API}/clients/export.xlsx`, dl: 1 },
+      admin && { ic: "ok", c: "gr", t: "Резервная копия", s: "все гости и все брони", href: `${API}/backup/guests.xlsx`, dl: 1 },
+      admin && { ic: "tag", c: "or", t: "Настроить статусы", href: "#fields" }]));
     onMain((e) => {
-      const ch = e.target.closest("[data-st]"); if (ch) { S.cache.clientSt = ch.dataset.st === "*" ? undefined : ch.dataset.st; navigate(); return; }
-      const r = e.target.closest("tr[data-id]"); if (r) openClient(parseInt(r.dataset.id, 10));
+      const ch = e.target.closest("[data-st]"); if (ch) { S.cache.clientSt = ch.dataset.st === "*" ? undefined : ch.dataset.st; document.querySelectorAll("#main [data-st]").forEach((b) => b.classList.toggle("is-on", b.dataset.st === ch.dataset.st)); reload(); return; }
+      if (e.target.closest("[data-cmore]")) { max += 100; paint(); return; }
+      if (e.target.closest("[data-import]")) { doImport(); return; }
+      const r = e.target.closest("[data-id]"); if (r) location.hash = `#clients/${r.dataset.id}`;
     });
   };
 
@@ -612,77 +566,78 @@
     let c;
     try { c = await get(`/clients/${id}`); await loadFields(); await loadStatuses(); } catch (err) { if (asPage) throw err; toast(err.message); return; }
     if (asPage && stale(seq)) return;
-    const fieldRowsHtml = fieldRows("client", c.fields);
     const t = todayIso();
     const bks = c.bookings || [];
-    const visits = bks.filter((b) => b.checkin <= t).length, nights = bks.reduce((n, b) => n + (b.nights || dayDiff(b.checkin, b.checkout) || 0), 0);
+    const visits = bks.filter((b) => b.checkin <= t).length, nts = bks.reduce((n, b) => n + (b.nights || dayDiff(b.checkin, b.checkout) || 0), 0);
     const total = bks.reduce((n, b) => n + Number(b.amount || 0), 0);
-    const next = bks.filter((b) => b.checkout >= t).sort((p, q) => p.checkin < q.checkin ? -1 : 1)[0];
-    const initials = (c.name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-    const CHL = { wa: ["W", "#25D366"], wac: ["W", "#25D366"], wz: ["W", "#25D366"], tg: ["T", "#2AABEE"], tgbot: ["T", "#2AABEE"], wztg: ["T", "#2AABEE"], ig: ["I", "#D62976"], wzig: ["I", "#D62976"], bk: ["B", "#003580"], fb: ["f", "#0084FF"] };
-    const chb = (ch) => { const x = CHL[ch] || ["•", "#8A8FA3"]; return `<span class="chb" style="background:${x[1]}">${x[0]}</span>`; };
-    const sec = (title, body, extra) => `<section class="cl-sec"><div class="cl-h"><h4>${title}</h4>${extra || ""}</div>${body}</section>`;
-    const empty = (t2) => `<div class="cl-empty">${t2}</div>`;
-    const chatsHtml = c.chats && c.chats.length ? c.chats.map((ch) => `<a class="cl-row" href="#messages/${ch.id}" data-close>${chb(ch.channel)}<span class="t"><b>${esc(ch.channel_name)}${ch.title && ch.title !== c.name ? ` · ${esc(ch.title)}` : ""}</b><small>${esc((ch.last_text || "").slice(0, 80)) || "—"}</small></span><span class="r">${ch.unread ? `<b class="pill">${ch.unread}</b>` : ""}<small>${esc(ago(ch.last_at))}</small></span></a>`).join("") : empty("Переписки ещё не было — кнопки внизу откроют чат");
-    const bkHtml = bks.length ? bks.slice(0, 8).map((b) => `<a class="cl-row" href="#" data-bk="${b.id}"><span class="th ${aptCls(b.apartment)}">${esc(b.apartment || "—")}</span><span class="t"><b>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}</b><small>${esc(b.source || "")} · ${b.nights || dayDiff(b.checkin, b.checkout)} н${b.checkin <= t && b.checkout >= t ? " · живёт сейчас" : b.checkin > t ? " · будущая" : ""}</small></span><span class="r"><b>${usd(b.amount)}</b>${b.checkout >= t ? payBadge(b.pay) : ""}</span></a>`).join("") : empty("Броней по телефону и имени не найдено");
-    const prof = profileRows(c) + fieldRowsHtml;
-    const profHtml = (prof ? `<dl class="cl-kv">${prof}</dl>` : "") + (c.notes ? `<div class="cl-notes">${esc(c.notes)}</div>` : "") || empty("Пока только имя и телефон — «Изменить» добавит email, соцсети, паспорт");
-    const dealsHtml = c.deals.length ? c.deals.map((d) => `<a class="cl-row" href="#" data-deal="${d.id}"><span class="t"><b>${esc(d.title)}</b><small>${esc(d.stage_name || d.stage || "")}</small></span><span class="r"><b>${d.amount ? usd(d.amount) : ""}</b></span></a>`).join("") : empty("Нет сделок");
-    const tasksHtml = c.tasks.length ? c.tasks.slice(0, 6).map((tk) => `<div class="cl-row ${tk.status === "done" ? "done" : ""}"><span class="tk">${tk.status === "done" ? "✓" : "○"}</span><span class="t"><b>${esc(tk.title)}</b><small>${esc(dtShort(tk.due)) || "без срока"}</small></span></div>`).join("") : empty("Нет задач");
-    const docsHtml = c.documents && c.documents.length ? c.documents.slice(0, 6).map((d) => `<a class="cl-row" href="${d.url}" target="_blank"><span class="tk">📄</span><span class="t"><b>${esc(d.title)} ${esc(d.number)}</b><small>${esc(dShort(d.created_at))}</small></span><span class="r"><b>${usd(d.amount)}</b></span></a>`).join("") : "";
-    const html = `<div class="cl">
-      <div class="cl-top">
-        <div class="cl-av">${esc(initials)}</div>
-        <div class="cl-id"><h2>${esc(c.name)}</h2>
-          <div class="cl-contacts">${c.phone ? `<a href="tel:+${esc(c.phone)}">+${esc(c.phone)}</a>` : ""}${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ""}${c.source ? `<span>${esc(c.source)}</span>` : ""}</div></div>
-        <select class="field sm" id="c-status" title="Статус клиента">${statusOptions(c.status)}</select>
-      </div>
-      <div class="cl-kpis"><div><b>${visits}</b><small>визитов</small></div><div><b>${nights}</b><small>ночей</small></div><div><b>${usd(total)}</b><small>всего</small></div><div><b>${next ? esc(dShort(next.checkin)) : "—"}</b><small>${next && next.checkin <= t ? "живёт сейчас" : "следующий заезд"}</small></div></div>
-      <div class="cl-msg"><button class="btn" id="c-chat">${chb("wa")} WhatsApp</button><button class="btn" id="c-tg">${chb("tg")} Telegram</button>${c.email ? `<button class="btn" id="c-mail" ${S.features.smtp === false ? `disabled title="SMTP не настроен — Интеграции"` : ""}>✉ Email</button>` : ""}<button class="btn" id="c-edit">Изменить</button></div>
-      <div class="cl-grid">
-        <div>${sec("Брони", bkHtml)}${sec("Переписки", chatsHtml)}</div>
-        <div>${sec("Профиль", profHtml)}${sec("Сделки", dealsHtml)}${sec("Задачи", tasksHtml)}${docsHtml ? sec("Документы", docsHtml) : ""}</div>
-      </div>
-      <div class="row-actions cl-foot">${S.me.role === "admin" ? `<button class="btn ghost danger" id="c-del">Удалить</button>` : ""}<span style="flex:1"></span>
-        <button class="btn" id="c-task">+ Задача</button><button class="btn" id="c-deal">+ Сделка</button>
-        <button class="btn" id="c-rc" title="Отправить карточку гостя в RealtyCalendar: имя, телефон, email, доп. телефон — в гостя; язык, соцсети, особенности — в примечание брони">→ В календарь</button>
-        ${asPage ? `<a class="btn primary" href="#clients">К списку</a>` : `<button class="btn primary" data-close>Закрыть</button>`}</div></div>`;
-    if (asPage) { $("main").innerHTML = `<div class="card">${html}</div>`; } else modal(html, true);
+    const st = (S.statuses || []).find((x) => x.name === c.status);
+    const chats = c.chats || [], open = c.tasks.filter((x) => x.status !== "done");
+    const bkRow = (b) => nRow(nAp(b.apartment), dRange(b.checkin, b.checkout), b.checkin <= t && b.checkout >= t ? "живёт сейчас" : b.checkin > t ? "будет" : esc(b.source || ""), `<b>${usd(b.amount)}</b>${b.checkout >= t && b.pay !== "paid" ? payChip(b.pay) : ""}`, `data-bk="${b.id}"`);
+    const prof = [...PROFILE.map(([k, l]) => c[k] ? [l, profileVal(c, k)] : null), ...fieldsFor("client").map((f) => { const v = (c.fields || {})[f.id]; return v ? [esc(f.name), f.type === "checkbox" ? "да" : esc(v)] : null; })].filter(Boolean);
+    const acts = nActs([["chat", "Чат", `id="c-chat"`], ["phone", "Звонок", c.phone ? `href="tel:+${esc(c.phone)}"` : `id="c-nophone"`, !c.phone], ["doc", "Документ", `id="c-doc"`, !bks.length], ["task", "Задача", `id="c-task"`]]);
+    const profSub = [c.phone ? "+" + esc(c.phone) : "", c.email ? esc(c.email) : ""].filter(Boolean).join(" · ") || "язык, почта, особенности";
+    const body = nx(
+      `<div class="n-bar">${asPage ? nBack("#clients") : `<button class="n-rb back" data-close aria-label="Закрыть">‹</button>`}<span style="flex:1"></span>${nRb("c-more", "more", "Ещё")}</div>`,
+      `<div class="n-person">${nAv(c.name, "xl")}<h2>${esc(c.name)}</h2><button id="c-status">${c.status ? `<span class="gx-chip" style="background:${esc((st && st.color) || "#6B7280")}22;color:${esc((st && st.color) || "#6B7280")}">${esc(c.status)}</span>` : nChip("+ статус")}</button></div>`,
+      acts, `<div class="card n-t3">${nT3([[visits, plural(visits, "визит", "визита", "визитов").replace(/^\S+\s/, "")], [nts, plural(nts, "ночь", "ночи", "ночей").replace(/^\S+\s/, "")], [usd(total), "всего"]])}</div>`,
+      nCard("Брони", bks.length ? bks.slice(0, 4).map(bkRow).join("") + (bks.length > 4 ? `<div class="hidden" id="c-bks">${bks.slice(4).map(bkRow).join("")}</div><button class="n-more" id="c-allbk">Все ${bks.length}</button>` : "") : nEmpty("Броней нет")),
+      nCard("", nOp("user", "", "Профиль", profSub, `id="c-prof"`) + (c.notes ? nOp("quote", "gr", "Заметка", esc(c.notes.slice(0, 90)), `id="c-note"`) : "") + nOp("chat", "gr", "Переписки", chats.length ? esc([...new Set(chats.map((x) => x.channel_name))].join(", ")) : "ещё не было", `id="c-chats"`, `<b>${chats.length || ""}</b>${chev}`) + nOp("deal", "sky", "Сделки", "", `id="c-deals"`, `<b>${c.deals.length || ""}</b>${chev}`) + nOp("task", "or", "Задачи", open.length ? esc(open[0].title) : "", `id="c-tasks"`, `<b>${open.length || ""}</b>${chev}`) + ((c.documents || []).length ? nOp("doc", "re", "Документы", "", `id="c-docs"`, `<b>${c.documents.length}</b>${chev}`) : "")));
+    if (asPage) { $("main").innerHTML = body.replace('class="gx nx"', 'class="gx nx narrow"'); $("main").scrollTop = 0; } else modal(body, true);
     const root = asPage ? $("main") : $("modal-card");
-    // the card the form was opened from comes back after saving (the list behind a modal card is refreshed too)
-    const back = () => { openClient(id, asPage); if (!asPage && S.route === "clients" && !location.hash.includes("/")) navigate(); };
-    root.querySelector("#c-edit").addEventListener("click", () => clientForm(c, back));
-    root.querySelector("#c-status").addEventListener("change", async (e) => { try { await post(`/clients/${id}/status`, { status: e.target.value }); c.status = e.target.value; toast(c.status ? "Статус: " + c.status : "Статус снят"); } catch (err) { toast(err.message); } });
-    root.querySelector("#c-task").addEventListener("click", () => taskForm({ client_id: c.id, title: "" }, () => openClient(id, asPage)));
-    root.querySelector("#c-deal").addEventListener("click", () => dealForm(null, { client_id: c.id, title: "" }));
-    root.querySelector("#c-chat").addEventListener("click", () => openClientChat(c.id, "wa"));
-    root.querySelector("#c-tg").addEventListener("click", () => openClientChat(c.id, "tg"));
-    root.querySelector("#c-rc").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post(`/clients/${id}/push`); toast(r.bookings ? `В календарь: обновлено ${r.ok} из ${r.bookings} броней${r.errors.length ? " · " + r.errors[0] : ""}` : "У гостя нет текущих или будущих броней"); }));
-    const cm = root.querySelector("#c-mail"); if (cm) cm.addEventListener("click", () => emailForm({ to: c.email, client_id: c.id, subject: "", text: `${c.name ? c.name.split(" ")[0] + ", " : ""}здравствуйте!\n\n`, after: asPage ? null : () => openClient(id, false) }));
-    root.querySelectorAll("[data-deal]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openDeal(parseInt(a.dataset.deal, 10)); }));
-    root.querySelectorAll("[data-bk]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openBooking(parseInt(a.dataset.bk, 10)); }));
-    const dl = root.querySelector("#c-del");
-    if (dl) dl.addEventListener("click", (e) => { if (!confirm("Удалить клиента?")) return; busy(e.currentTarget, async () => { await del(`/clients/${id}`); closeModal(); if (location.hash === "#clients") navigate(); else location.hash = "#clients"; }); });
+    const again = () => openClient(id, asPage);
+    // the card the form was opened from comes back after saving
+    const back = () => { again(); if (!asPage && S.route === "clients" && !location.hash.includes("/")) navigate(); };
+    const on = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener("click", fn); };
+    const sheetOn = (attr, fn) => $("modal-card").querySelectorAll(`[${attr}]`).forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); fn(a.getAttribute(attr)); }));
+    const newChat = () => menu("Написать гостю", "", [{ ic: "chat", c: "gr", t: "WhatsApp", s: c.phone ? "+" + esc(c.phone) : "нет номера", fn: () => openClientChat(c.id, "wa") }, { ic: "chat", c: "sky", t: "Telegram", s: c.telegram ? esc(c.telegram) : "по номеру", fn: () => openClientChat(c.id, "tg") },
+      c.email && { ic: "mail", c: "or", t: "Письмо", s: S.features.smtp === false ? "почта не подключена" : esc(c.email), fn: () => emailForm({ to: c.email, client_id: c.id, subject: "", text: `${c.name ? c.name.split(" ")[0] + ", " : ""}здравствуйте!\n\n`, after: asPage ? null : again }) }]);
+    const chatList = () => {
+      openSheet("Переписки", "", `<div>${chats.map((ch) => nRow(nLogo(ch.channel), esc(ch.channel_name), esc((ch.last_text || "").slice(0, 80)), `${ch.unread ? `<b class="pill">${ch.unread}</b>` : ""}<small>${esc(ago(ch.last_at))}</small>`, `data-go="${ch.id}"`)).join("")}</div>${nBt("Написать в другом канале", `id="c-newchat"`, "g")}`);
+      sheetOn("data-go", (x) => { closeModal(); location.hash = `#messages/${x}`; }); $("c-newchat").addEventListener("click", newChat);
+    };
+    on("#c-chat", () => { if (chats.length === 1) { closeModal(); location.hash = `#messages/${chats[0].id}`; } else if (chats.length) chatList(); else newChat(); });
+    on("#c-chats", () => chats.length ? chatList() : newChat());
+    on("#c-nophone", () => toast("Номера нет — добавьте в профиле"));
+    on("#c-doc", () => { const b = bks.filter((x) => x.checkout >= t).sort((x, y) => x.checkin < y.checkin ? -1 : 1)[0] || bks[0]; if (b) openBooking(b.id, "docs"); else toast("Документы делаются по брони, а броней нет"); });
+    on("#c-status", () => pick("Статус гостя", [["", "Без статуса"], ...S.statuses.map((s) => [s.name, s.name, s.color])], c.status || "", async (v) => { try { await post(`/clients/${id}/status`, { status: v }); toast(v ? "Статус: " + v : "Статус снят"); again(); } catch (err) { toast(err.message); } }));
+    on("#c-task", () => taskForm({ client_id: c.id, title: "" }, again));
+    on("#c-allbk", (e) => { root.querySelector("#c-bks").classList.remove("hidden"); e.currentTarget.remove(); });
+    const profile = () => { openSheet("Профиль", esc(c.name), (prof.length || c.phone ? kv([c.phone ? ["Телефон", `<a href="tel:+${esc(c.phone)}">+${esc(c.phone)}</a>`] : null, c.source ? ["Источник", esc(c.source)] : null, ...prof]) : nEmpty("Пока только имя")) + (c.notes ? `<div class="n-text">${esc(c.notes)}</div>` : "") + nBt("Изменить", `id="c-edit"`)); $("c-edit").addEventListener("click", () => clientForm(c, back)); };
+    on("#c-prof", profile); on("#c-note", profile);
+    on("#c-deals", () => { openSheet("Сделки", esc(c.name), `<div>${c.deals.map((d) => nRow("", esc(d.title), esc(d.stage_name || d.stage || ""), `<b>${d.amount ? usd(d.amount) : ""}</b>`, `data-deal="${d.id}"`)).join("") || nEmpty("Сделок нет")}</div>${nBt("+ Сделка", `id="c-deal"`)}`); sheetOn("data-deal", (x) => openDeal(parseInt(x, 10))); $("c-deal").addEventListener("click", () => dealForm(null, { client_id: c.id, title: "" })); });
+    on("#c-tasks", () => { openSheet("Задачи", esc(c.name), `<div>${c.tasks.slice(0, 30).map((x) => nRow(`<button class="n-ck ${x.status === "done" ? "on" : ""}" data-tk="${x.id}" aria-label="Готово">${gi("ok")}</button>`, esc(x.title), esc(dtShort(x.due)) || "без срока", "", "", x.status === "done" ? "done" : "")).join("") || nEmpty("Задач нет")}</div>${nBt("+ Задача", `id="c-newtask"`)}`);
+      sheetOn("data-tk", async (x) => { const tk = c.tasks.find((y) => y.id === parseInt(x, 10)); try { await patch(`/tasks/${x}`, { status: tk.status === "done" ? "open" : "done" }); closeModal(); again(); } catch (err) { toast(err.message); } }); $("c-newtask").addEventListener("click", () => taskForm({ client_id: c.id, title: "" }, again)); });
+    on("#c-docs", () => openSheet("Документы", esc(c.name), `<div>${c.documents.map((d) => nRow(nIc("doc", "sky"), `${esc(d.title)} ${esc(d.number)}`, esc(dShort(d.created_at)), `<b>${usd(d.amount)}</b>`, `href="${d.url}" target="_blank"`)).join("")}</div>`));
+    on("#c-more", () => menu(esc(c.name), "", [
+      { ic: "pen", t: "Изменить", fn: () => clientForm(c, back) }, { ic: "deal", c: "sky", t: "Новая сделка", fn: () => dealForm(null, { client_id: c.id, title: "" }) },
+      { ic: "cal", c: "gr", t: "Отправить в RealtyCalendar", s: "имя, телефон, почта — в его брони", fn: async () => { try { const r = await post(`/clients/${id}/push`); toast(r.bookings ? `Обновлено ${r.ok} из ${r.bookings} броней${r.errors.length ? " · " + r.errors[0] : ""}` : "У гостя нет текущих или будущих броней"); } catch (err) { toast(err.message); } } },
+      S.me.role === "admin" && { ic: "trash", red: 1, t: "Удалить гостя", r: "", fn: async () => { if (!confirm("Удалить гостя?")) return; try { await del(`/clients/${id}`); if (location.hash === "#clients") navigate(); else location.hash = "#clients"; } catch (err) { toast(err.message); } } }]));
+    root.querySelectorAll("[data-bk]").forEach((a) => a.addEventListener("click", () => openBooking(parseInt(a.dataset.bk, 10))));
   }
 
   async function openClientChat(cid, channel) {
     try { const r = await post(`/clients/${cid}/chat`, { channel: channel || "wa" }); closeModal(); location.hash = `#messages/${r.chat_id}`; } catch (err) { toast(err.message); }
   }
+  const CHL = { wa: ["W", "#25D366"], wac: ["W", "#25D366"], wz: ["W", "#25D366"], tg: ["T", "#2AABEE"], tgbot: ["T", "#2AABEE"], wztg: ["T", "#2AABEE"], ig: ["I", "#D62976"], wzig: ["I", "#D62976"], bk: ["B", "#003580"], fb: ["f", "#0084FF"] };
+  const nLogo = (ch) => { const x = CHL[ch] || ["•", "#8A8FA3"]; return `<span class="n-lg" style="background:${x[1]}">${x[0]}</span>`; };
   const PROFILE = [["email", "Email"], ["instagram", "Instagram"], ["telegram", "Telegram"], ["phone2", "Доп. телефон"], ["birthday", "Дата рождения"], ["passport", "Паспорт"], ["city", "Город / страна"], ["lang", "Язык общения"]];
-  function profileRows(c) {
-    return PROFILE.filter(([k]) => c[k]).map(([k, l]) => { let v = esc(c[k]); if (k === "instagram") v = `<a href="https://instagram.com/${esc(c[k].replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//, ""))}" target="_blank">${v}</a>`; if (k === "telegram" && /^@?[a-z0-9_]{4,}$/i.test(c[k])) v = `<a href="https://t.me/${esc(c[k].replace(/^@/, ""))}" target="_blank">${v}</a>`; if (k === "email") v = `<a href="mailto:${esc(c[k])}">${v}</a>`; if (k === "birthday") v = esc(dShort(c[k])) + (c[k].length === 10 ? ` ${c[k].slice(0, 4)}` : ""); return `<dt>${l}</dt><dd>${v}</dd>`; }).join("");
+  function profileVal(c, k) {
+    const v = esc(c[k]);
+    if (k === "instagram") return `<a href="https://instagram.com/${esc(c[k].replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//, ""))}" target="_blank">${v}</a>`;
+    if (k === "telegram" && /^@?[a-z0-9_]{4,}$/i.test(c[k])) return `<a href="https://t.me/${esc(c[k].replace(/^@/, ""))}" target="_blank">${v}</a>`;
+    if (k === "email") return `<a href="mailto:${v}">${v}</a>`;
+    if (k === "birthday") return esc(dShort(c[k])) + (c[k].length === 10 ? ` ${c[k].slice(0, 4)}` : "");
+    return v;
   }
   // ---- email from the CRM (SMTP in .env) -----------------------------------------
   async function emailForm(o) {
     let st = { configured: false };
     try { st = await get("/email"); } catch (e) { /* ignore */ }
-    modal(`<h2>Письмо</h2>
-      ${st.configured ? `<div class="muted small" style="margin-bottom:8px">От: ${esc(st.from || "")}</div>` : `<div class="warn small" style="margin-bottom:8px">Email не настроен: заполните SMTP_HOST, SMTP_USER, SMTP_PASSWORD в .env (см. Интеграции → Email) и перезапустите сервер.</div>`}
-      <label class="lbl">Кому</label><input class="field" id="em-to" type="email" value="${esc(o.to || "")}" placeholder="guest@example.com" />
-      <label class="lbl">Тема</label><input class="field" id="em-subj" value="${esc(o.subject || "")}" />
-      <label class="lbl">Текст</label><textarea class="field" id="em-text" rows="7">${esc(o.text || "")}</textarea>
-      ${o.doc ? `<div class="small" style="margin-top:6px">📎 Вложение: <b>${esc(o.doc.title)} ${esc(o.doc.number)}</b> (PDF)</div>` : ""}
-      <div class="row-actions"><button class="btn" id="em-cancel">Отмена</button><button class="btn primary" id="em-go" ${st.configured ? "" : "disabled"}>Отправить</button></div>`);
+    openSheet("Письмо", st.configured ? `от ${esc(st.from || "")}` : "почта не подключена", `
+      ${st.configured ? "" : `<div class="gx-note tip">Подключить: Настройки → Подключения → Почта.</div>`}
+      ${nFs(nIn("Кому", "em-to", o.to, `type="email" placeholder="guest@example.com"`), nIn("Тема", "em-subj", o.subject), nTa("Текст", "em-text", o.text, `rows="7"`))}
+      ${o.doc ? nChip(`📎 ${esc(o.doc.title)} ${esc(o.doc.number)} · PDF`) : ""}
+      ${nBts(nBt("Отправить", `id="em-go" ${st.configured ? "" : "disabled"}`), nBt("Отмена", `id="em-cancel"`, "g"))}`);
     // «Отмена» returns to the card the letter was started from (booking / client), not to an empty screen
     $("em-cancel").addEventListener("click", () => { closeModal(); if (o.after) o.after(); });
     $("em-go").addEventListener("click", (e) => {
@@ -698,108 +653,88 @@
 
   // clientForm(c, after): «after(id)» runs after saving instead of the default (refresh the list / open the card)
   async function clientForm(c, after) {
-    c = c || { name: "", phone: "", email: "", source: "", notes: "", fields: {} };
+    c = Object.assign({ name: "", phone: "", email: "", source: "", notes: "", fields: {} }, c || {});
     try { await loadFields(); await loadStatuses(); } catch (err) { toast(err.message); return; }
-    const fieldInputsHtml = fieldInputs("client", c.fields);
-    modal(`<h2>${c.id ? "Клиент" : "Новый клиент"}</h2>
-      <div class="form-row"><div><label class="lbl">Имя</label><input class="field" id="cf-name" value="${esc(c.name)}" /></div>
-        <div><label class="lbl">Телефон</label><input class="field" id="cf-phone" type="tel" value="${c.phone ? "+" + esc(c.phone) : ""}" placeholder="+998 90 123 45 67" /></div></div>
-      <div class="form-row"><div><label class="lbl">Email</label><input class="field" id="cf-email" value="${esc(c.email || "")}" /></div>
-        <div><label class="lbl">Источник</label><input class="field" id="cf-source" value="${esc(c.source || "")}" placeholder="Booking.com, Airbnb, WhatsApp…" list="src-list" /><datalist id="src-list"><option>Booking.com</option><option>Airbnb</option><option>WhatsApp</option><option>Telegram</option><option>Instagram</option><option>Рекомендация</option></datalist></div></div>
-      <label class="lbl">Статус</label><select class="field" id="cf-status">${statusOptions(c.status)}</select>
-      <div class="form-row"><div><label class="lbl">Instagram</label><input class="field" id="cf-instagram" value="${esc(c.instagram || "")}" placeholder="@username" /></div>
-        <div><label class="lbl">Telegram</label><input class="field" id="cf-telegram" value="${esc(c.telegram || "")}" placeholder="@username или номер" /></div></div>
-      <div class="form-row c3"><div><label class="lbl">Доп. телефон</label><input class="field" id="cf-phone2" type="tel" value="${esc(c.phone2 || "")}" /></div>
-        <div><label class="lbl">Дата рождения</label><input class="field" id="cf-birthday" type="date" value="${esc(c.birthday || "")}" /></div>
-        <div><label class="lbl">Язык общения</label><input class="field" id="cf-lang" value="${esc(c.lang || "")}" placeholder="RU / EN / UZ" list="lang-list" /><datalist id="lang-list"><option>Русский</option><option>English</option><option>O'zbek</option></datalist></div></div>
-      <div class="form-row"><div><label class="lbl">Паспорт</label><input class="field" id="cf-passport" value="${esc(c.passport || "")}" placeholder="серия, номер" /></div>
-        <div><label class="lbl">Город / страна</label><input class="field" id="cf-city" value="${esc(c.city || "")}" /></div></div>
-      ${fieldInputsHtml ? `<div class="form-row">${fieldInputsHtml}</div>` : ""}
-      <label class="lbl">Заметки</label><textarea class="field" id="cf-notes">${esc(c.notes || "")}</textarea>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cf-go">Сохранить</button></div>`);
+    openSheet(c.id ? "Изменить гостя" : "Новый гость", "", nFs(
+      nIn("Имя", "cf-name", c.name), nFl("Телефон", `<input id="cf-phone" type="tel" value="${c.phone ? "+" + esc(c.phone) : ""}" placeholder="+998 90 123 45 67" />`),
+      nF2(nSel("Статус", "cf-status", statusOptions(c.status)), nFl("Язык", `<input id="cf-lang" value="${esc(c.lang || "")}" placeholder="RU / EN / UZ" list="lang-list" /><datalist id="lang-list"><option>Русский</option><option>English</option><option>O'zbek</option></datalist>`)),
+      nTa("Заметка", "cf-notes", c.notes),
+      `<details ${c.id ? "open" : ""}><summary>Почта, соцсети, паспорт</summary><div class="n-fs" style="padding-top:8px">
+        ${nIn("Почта", "cf-email", c.email, `type="email"`)}${nFl("Откуда пришёл", `<input id="cf-source" value="${esc(c.source || "")}" placeholder="Booking.com, рекомендация…" list="src-list" /><datalist id="src-list"><option>Booking.com</option><option>Airbnb</option><option>WhatsApp</option><option>Telegram</option><option>Instagram</option><option>Рекомендация</option></datalist>`)}
+        ${nF2(nIn("Instagram", "cf-instagram", c.instagram, `placeholder="@username"`), nIn("Telegram", "cf-telegram", c.telegram, `placeholder="@username"`))}
+        ${nF2(nIn("Доп. телефон", "cf-phone2", c.phone2, `type="tel"`), nFl("День рождения", `<input id="cf-birthday" type="date" value="${esc(c.birthday || "")}" />`))}
+        ${nF2(nIn("Паспорт", "cf-passport", c.passport, `placeholder="серия, номер"`), nIn("Город, страна", "cf-city", c.city))}${fieldInputs("client", c.fields)}</div></details>`)
+      + nBt("Сохранить", `id="cf-go"`));
     $("cf-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
       const body = { name: val("cf-name"), phone: val("cf-phone"), email: val("cf-email"), source: val("cf-source"), notes: val("cf-notes"), fields: readFields($("modal-card")), status: val("cf-status"),
         instagram: val("cf-instagram"), telegram: val("cf-telegram"), phone2: val("cf-phone2"), birthday: val("cf-birthday"), passport: val("cf-passport"), city: val("cf-city"), lang: val("cf-lang") };
       const r = c.id ? await put(`/clients/${c.id}`, body) : await post("/clients", body);
       closeModal(); toast(r.rc_push ? "Сохранено · отправляю в RealtyCalendar" : "Сохранено");
-      if (after) after(r.id);
-      else if (S.route === "clients" && !location.hash.includes("/")) navigate(); // the list page itself
-      else openClient(r.id, S.route === "clients");
+      if (after) after(r.id); else location.hash = `#clients/${r.id}`;
     }));
   }
-
   // ---- tasks ------------------------------------------------------------------
   ROUTES.tasks = async () => {
-    const f = S.cache.taskF || { mine: 1, status: "open", view: "list", range: "today" };
-    S.cache.taskF = f;
-    if (!f.range) f.range = "today";
-    const byBooking = f.view === "booking";
-    const range = f.status === "open" && !byBooking ? f.range : "all";
+    const f = S.cache.taskFilter = Object.assign({ tab: "mine" }, S.cache.taskFilter || {});  // mine | all | done
     const seq = S.navSeq;
-    const data = await get(`/tasks?mine=${f.mine}&status=${f.status}${byBooking ? "&group=booking" : ""}${range !== "all" ? `&view=${range}` : ""}`);
+    const done = f.tab === "done", list = await get(`/tasks?mine=${f.tab === "mine" ? 1 : 0}&status=${done ? "done&limit=200" : "open&limit=2000"}`);
     if (stale(seq)) return;
-    const list = byBooking ? data.flatMap((g) => g.tasks) : data;
-    const now = nowLocal();
-    const today = todayIso();
-    const groups = [["Просрочено", (t) => t.due && t.due < now && t.status === "open"], ["Сегодня", (t) => t.due && t.due.slice(0, 10) === today && !(t.due < now)],
-      ["В работе", (t) => t.status === "open" && (!t.due || t.due.slice(0, 10) > today)], ["Выполнено", (t) => t.status === "done"]];
-    const row = (t) => `<div class="task ${t.status}" data-id="${t.id}"><input type="checkbox" ${t.status === "done" ? "checked" : ""} data-done="${t.id}" />
-      <div class="task__body"><div class="task__title">${t.is_message ? '<span class="tag blue" title="Сообщение: CRM отправит гостю сама в назначенное время">✉ авто</span> ' : ""}${esc(t.title)}${t.is_message && t.status === "open" ? ` <button class="btn sm" data-tsend="${t.id}">Отправить сейчас</button>` : ""}</div>${t.is_message ? `<div class="task__msg">${esc(t.auto_text)}</div>` : ""}${t.auto_status && t.status === "open" ? `<div class="small bad">${esc(t.auto_status.replace(/^(skipped|failed):/, "не отправлено: "))}</div>` : ""}
-        <div class="task__meta">${t.due ? `<span class="${t.status === "open" && t.due < now ? "late" : ""}">${esc(dtShort(t.due))}</span>` : ""}<span>${esc(t.assignee_name || "—")}</span>${t.client_id ? `<a href="#clients/${t.client_id}">${esc(t.client_name || "клиент")}</a>` : ""}${t.deal_id ? `<a href="#" data-deal="${t.deal_id}">сделка</a>` : ""}${t.booking_id && !byBooking ? `<a href="#" data-bopen="${t.booking_id}" title="Открыть бронь">🏠 ${esc(t.booking ? t.booking.label : "бронь #" + t.booking_id)}</a>` : ""}</div></div>
-      <button class="task__del" data-edit="${t.id}" title="Изменить">✎</button><button class="task__del" data-del="${t.id}" title="Удалить">✕</button></div>`;
-    $("main").innerHTML = `
-      <div class="page-head"><h1>Задачи</h1></div>
-      <div class="page-sub">Только то, что добавили люди и ИИ-ассистент. Автоматические шаги сценария заезда здесь не показываются: они в карточке брони и на странице «Автосообщения».</div>
-      <div class="toolbar"><div class="seg"><button data-tview="list" class="${!byBooking ? "is-on" : ""}">Список</button><button data-tview="booking" class="${byBooking ? "is-on" : ""}">По броням</button></div>
-        <div class="seg"><button data-mine="1" class="${f.mine ? "is-on" : ""}">Мои</button><button data-mine="0" class="${!f.mine ? "is-on" : ""}">Все</button></div>
-        <div class="seg"><button data-status="open" class="${f.status === "open" ? "is-on" : ""}">Открытые</button><button data-status="done" class="${f.status === "done" ? "is-on" : ""}">Выполненные</button>${byBooking ? `<button data-status="all" class="${f.status === "all" ? "is-on" : ""}">Все</button>` : ""}</div>
-        ${f.status === "open" && !byBooking ? `<div class="seg" title="Срок задачи"><button data-range="today" class="${f.range === "today" ? "is-on" : ""}">Сегодня</button><button data-range="week" class="${f.range === "week" ? "is-on" : ""}">Неделя</button><button data-range="all" class="${f.range === "all" ? "is-on" : ""}">Все</button></div>` : ""}</div>
-      ${byBooking ? `<div class="page-sub">Задачи по каждой брони: чек-лист создаётся в карточке брони (кнопка «Чек-лист») или автоматически — Интеграции → Чек-лист брони.</div>` : ""}
-      ${byBooking ? (data.map((g) => { const b = g.booking; const total = g.open + g.done; return `<div class="card bkt ${g.overdue ? "late" : ""}"><div class="bkt__head"><div><a href="#" data-bopen="${b.id}" class="bkt__title">${esc(b.apartment || "Бронь")} · ${esc(dShort(b.checkin))}${b.checkout ? " – " + esc(dShort(b.checkout)) : ""}</a> <span class="muted">${esc(b.guest || "")}</span></div>
-          <div class="bkt__prog"><span class="${g.overdue ? "bad" : g.open ? "" : "ok"}">${g.done}/${total}</span>${g.overdue ? `<span class="tag red">просрочено ${g.overdue}</span>` : ""}<div class="prog"><i style="width:${total ? Math.round(100 * g.done / total) : 0}%"></i></div></div></div>${g.tasks.map(row).join("")}</div>`; }).join("") || `<div class="card empty">Задач по броням нет. Откройте бронь и нажмите «Чек-лист».</div>`) : ""}
-      <div class="card ${byBooking ? "hidden" : ""}"><div class="card__title">Новая задача</div>
-        <input class="field" id="t-title" placeholder="Новая задача, например «Отправить адрес и код домофона»" />
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input class="field" id="t-due" type="datetime-local" style="width:auto" />
-          <select class="field" id="t-who" style="width:auto">${userOptions(S.me.id)}</select><button class="btn" id="t-add">Добавить</button></div></div>
-      ${byBooking ? "" : groups.map(([name, fn]) => { const items = list.filter(fn); return items.length ? `<div class="card"><div class="card__title">${name} · ${items.length}</div>${items.map(row).join("")}</div>` : ""; }).join("") || `<div class="card empty">${range === "today" ? "На сегодня задач нет — посмотрите «Неделя» или «Все»" : range === "week" ? "На неделю задач нет — посмотрите «Все»" : "Задач нет"}</div>`}`;
+    const now = nowLocal(), today = todayIso();
+    const isLate = (t) => t.status === "open" && t.due && t.due < now;
+    const day = (t) => (t.due || "").slice(0, 10);
+    const late = list.filter(isLate).sort((a, b) => a.due < b.due ? 1 : -1), rest = list.filter((t) => t.status === "open" && !isLate(t));
+    const todays = rest.filter((t) => day(t) === today), next = rest.filter((t) => t.due && day(t) > today), none = rest.filter((t) => !t.due);
+    const when = (t) => { if (!t.due) return ""; const hm = t.due.length > 10 ? t.due.slice(11, 16).replace(/^(23:59|00:00)$/, "") : "", d = day(t); const s = d === today ? hm : d === addDays(today, -1) ? "вчера" : d === addDays(today, 1) ? `завтра${hm ? " " + hm : ""}` : dShort(d); return s ? nChip(esc(s), isLate(t) ? "dn" : "") : ""; };
+    const row = (t) => nRow(`<button class="n-ck ${t.status === "done" ? "on" : ""}" data-done="${t.id}" aria-label="${t.status === "done" ? "Вернуть" : "Готово"}">${gi("ok")}</button>`, esc(t.title),
+      [t.booking_id ? esc(t.booking ? t.booking.label : "бронь") : "", t.client_id ? esc(t.client_name || "гость") : "", t.deal_id ? "сделка" : "", f.tab !== "mine" && t.assignee_name ? esc(t.assignee_name) : ""].filter(Boolean).join(" · "), when(t), "", t.status === "done" ? "done" : "").replace('<span class="m">', `<span class="m" data-topen="${t.id}" role="button" tabindex="0">`).replace('class="m"', 'class="m wrap"');
+    const max = S.cache.taskMax || 40;
+    const grp = (name, l) => l.length ? nCard(name, l.slice(0, max).map(row).join("") + (l.length > max ? `<button class="n-more" data-tmore>Показать ещё · ${l.length - max}</button>` : "")) : "";
+    const body = done ? grp("", list) : [grp("Просрочены", late), grp("Сегодня", todays), grp("Дальше", next), grp("Без срока", none)].join("");
+    const free = `<div class="card n-list"><div class="n-empty">${done ? "Готовых пока нет" : "Задач нет"}</div>${done ? "" : `<div style="padding-bottom:14px">${nBt("Написать задачу", `data-tadd`)}</div>`}</div>`;
+    $("main").innerHTML = `<div class="gx nx narrow n-has-fab">${nSeg([["mine", "Мои"], ["all", "Вся команда"], ["done", "Готовые"]], f.tab, "tab")}${body || free}</div><button class="n-fab" data-tadd aria-label="Новая задача">${uic("plus")}</button>`;
+    const openTask = (t) => {
+      openSheet(esc(t.title), t.due ? esc(dtShort(t.due)) : "без срока", `
+        <div>${t.booking_id ? nOp("cal", "gr", "Бронь", esc(t.booking ? t.booking.label : ""), `id="tk-b"`) : ""}${t.client_id ? nOp("user", "sky", esc(t.client_name || "Гость"), "карточка гостя", `id="tk-c"`) : ""}${t.deal_id ? nOp("deal", "", "Сделка", "", `id="tk-d"`) : ""}</div>
+        ${kv([["Кто", esc(t.assignee_name || "—")]])}
+        ${nBt(t.status === "done" ? "Вернуть в работу" : "Готово", `id="tk-done"`, t.status === "done" ? "g" : "")}
+        ${nBts(nBt("Изменить", `id="tk-edit"`, "g"), nBt("Удалить", `id="tk-del"`, "red"))}`);
+      const h = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", (e) => fn(e.currentTarget)); };
+      h("tk-b", () => openBooking(t.booking_id)); h("tk-c", () => { closeModal(); location.hash = `#clients/${t.client_id}`; }); h("tk-d", () => openDeal(t.deal_id));
+      h("tk-done", (b) => busy(b, async () => { await patch(`/tasks/${t.id}`, { status: t.status === "done" ? "open" : "done" }); closeModal(); navigate(); }));
+      h("tk-edit", () => taskForm(t, () => navigate()));
+      h("tk-del", (b) => { if (confirm("Удалить задачу?")) busy(b, async () => { await del(`/tasks/${t.id}`); closeModal(); navigate(); }); });
+    };
     onMain(async (e) => {
-      const tv = e.target.closest("[data-tview]"); if (tv) { f.view = tv.dataset.tview; if (f.view !== "booking" && f.status === "all") f.status = "open"; navigate(); return; }
-      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
-      const m = e.target.closest("[data-mine]"); if (m) { f.mine = parseInt(m.dataset.mine, 10); navigate(); return; }
-      const st = e.target.closest("[data-status]"); if (st) { f.status = st.dataset.status; navigate(); return; }
-      const rg = e.target.closest("[data-range]"); if (rg) { f.range = rg.dataset.range; navigate(); return; }
-      if (e.target.id === "t-add") { addTask(); return; }
-      const ts = e.target.closest("[data-tsend]"); if (ts) { busy(ts, async () => { const r = await post(`/tasks/${ts.dataset.tsend}/send`); toast(r.status === "sent" ? `Отправлено: ${r.chat}` : `Не отправлено: ${r.error}`); }).then(navigate); return; }
-      const dn = e.target.closest("[data-done]"); if (dn) { try { await patch(`/tasks/${dn.dataset.done}`, { status: dn.checked ? "done" : "open" }); navigate(); } catch (err) { toast(err.message); dn.checked = !dn.checked; } return; }
-      const dl = e.target.closest("[data-del]"); if (dl) { if (confirm("Удалить задачу?")) busy(dl, async () => { await del(`/tasks/${dl.dataset.del}`); navigate(); }); return; }
-      const ed = e.target.closest("[data-edit]"); if (ed) { taskForm(list.find((t) => t.id === parseInt(ed.dataset.edit, 10)), navigate); return; }
-      const dd = e.target.closest("[data-deal]"); if (dd) { e.preventDefault(); openDeal(parseInt(dd.dataset.deal, 10)); }
+      if (e.target.closest("[data-tadd]")) { taskForm({ title: "" }, () => navigate()); return; }
+      if (e.target.closest("[data-tmore]")) { S.cache.taskMax = max + 60; navigate(); return; }
+      const tb = e.target.closest("[data-tab]"); if (tb) { f.tab = tb.dataset.tab; S.cache.taskMax = 0; navigate(); return; }
+      const dn = e.target.closest("[data-done]"); if (dn) { const was = dn.classList.contains("on"); dn.classList.toggle("on", !was); dn.closest(".n-row").classList.toggle("done", !was); try { await patch(`/tasks/${dn.dataset.done}`, { status: was ? "open" : "done" }); if (S.badgesNow) S.badgesNow(); setTimeout(() => { if (!stale(seq)) navigate(); }, 450); } catch (err) { toast(err.message); navigate(); } return; }
+      const op = e.target.closest("[data-topen]"); if (op) openTask(list.find((t) => t.id === parseInt(op.dataset.topen, 10)));
     });
-    if ($("t-title")) $("t-title").addEventListener("keydown", (e) => { if (e.key === "Enter") addTask(); });
-    function addTask() {
-      const title = val("t-title");
-      if (!title) { toast("Введите текст задачи"); return; }
-      busy($("t-add"), async () => { await post("/tasks", { title, due: val("t-due") || null, assignee_uid: parseInt(val("t-who"), 10) }); toast("Задача добавлена"); navigate(); });
-    }
   };
 
   async function taskForm(t, after) {
     try { await loadClients(); } catch (err) { toast(err.message); return; }
-    modal(`<h2>${t.id ? "Задача" : "Новая задача"}</h2>
-      <label class="lbl">Текст</label><input class="field" id="tf-title" value="${esc(t.title || "")}" />
-      <div class="form-row"><div><label class="lbl">Срок</label><input class="field" id="tf-due" type="datetime-local" value="${esc((t.due || "").slice(0, 16))}" /></div>
-        <div><label class="lbl">Исполнитель</label><select class="field" id="tf-who">${userOptions(t.assignee_uid || S.me.id)}</select></div></div>
-      <label class="lbl">Клиент</label><select class="field" id="tf-client">${clientOptions(t.client_id)}</select>
-      ${t.booking_id ? `<div class="muted small" style="margin-top:8px">🏠 Бронь: ${esc(t.booking ? t.booking.label : "#" + t.booking_id)}</div>` : ""}
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="tf-go">Сохранить</button></div>`);
-    $("tf-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const body = { title: val("tf-title"), due: val("tf-due") || null, assignee_uid: parseInt(val("tf-who"), 10),
+    const today = todayIso(), d0 = (t.due || "").slice(0, 10), h0 = (t.due || "").slice(11, 16).replace("23:59", "");
+    let mode = t.id ? (!d0 ? "none" : d0 === today ? "today" : d0 === addDays(today, 1) ? "tomorrow" : "date") : d0 ? "date" : "today";
+    openSheet(t.id ? "Задача" : "Новая задача", t.booking_id ? esc(t.booking ? t.booking.label : "к брони") : "", `
+      ${nIn("Что сделать", "tf-title", t.title, `placeholder="Встретить гостя"`)}
+      ${nSeg([["today", "Сегодня"], ["tomorrow", "Завтра"], ["date", "Дата"], ["none", "Без срока"]], mode, "when", 1, "tf-when")}
+      <div id="tf-dbox">${nFl("Дата", `<input id="tf-date" type="date" value="${esc(d0 || today)}" />`)}</div>
+      ${nF2(`<div id="tf-tbox">${nFl("Время", `<input id="tf-time" type="time" value="${esc(h0)}" />`)}</div>`, nSel("Кто", "tf-who", userOptions(t.assignee_uid || S.me.id)))}
+      ${nSel("Гость", "tf-client", clientOptions(t.client_id))}
+      ${nBt(t.id ? "Сохранить" : "Добавить", `id="tf-go"`)}`);
+    const show = () => { $("tf-dbox").classList.toggle("hidden", mode !== "date"); $("tf-tbox").classList.toggle("hidden", mode === "none"); $("tf-when").querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.when === mode)); };
+    show();
+    $("tf-when").addEventListener("click", (e) => { const b = e.target.closest("[data-when]"); if (b) { mode = b.dataset.when; show(); } });
+    $("tf-go").addEventListener("click", (e) => { if (!val("tf-title")) { toast("Напишите, что сделать"); $("tf-title").focus(); return; } busy(e.currentTarget, async () => {
+      const date = mode === "today" ? today : mode === "tomorrow" ? addDays(today, 1) : val("tf-date") || today;
+      const body = { title: val("tf-title"), due: mode === "none" ? null : `${date}T${val("tf-time") || "23:59"}`, assignee_uid: parseInt(val("tf-who"), 10),
         client_id: val("tf-client") ? parseInt(val("tf-client"), 10) : null, deal_id: t.deal_id || null, booking_id: t.booking_id || null };
       if (t.id) await patch(`/tasks/${t.id}`, body); else await post("/tasks", body);
       closeModal(); toast("Сохранено"); if (after) after();
-    }));
+    }); });
   }
-
   // ---- bookings: chessboard (default) and the day list ---------------------------------
   const addDays = (s, n) => { const d = new Date(s + "T00:00"); d.setDate(d.getDate() + n); return iso(d); };
   const dayDiff = (a, b) => Math.round((new Date(b + "T00:00") - new Date(a + "T00:00")) / 86400000);
@@ -814,34 +749,26 @@
     if (!st.start || !st.span || st.v !== 2) { st.start = addDays(todayIso(), -14); st.span = 75; st.sx = null; st.v = 2; }
     S.cache.bk = st;
     const tools = (blocks) => `<div class="cz-tools">
-        <div class="seg"><button data-view="chess" class="${st.view === "chess" ? "is-on" : ""}">Шахматка</button><button data-view="day" class="${st.view === "day" ? "is-on" : ""}">День</button></div>
-        ${st.view === "chess" ? `${blocks.length > 1 ? `<div class="seg"><button data-flt="" class="${!st.flt ? "is-on" : ""}">Все</button>${blocks.map((b) => `<button data-flt="${esc(b)}" class="${st.flt === b ? "is-on" : ""}">Блок ${esc(b)}</button>`).join("")}</div>` : ""}`
-          : `<input class="field" type="date" id="bk-date" value="${st.date}" style="width:auto" />`}
-        <span style="display:inline-flex;gap:6px">${st.view === "day" ? `<button class="btn" data-step="-1" aria-label="Назад">‹</button>` : ""}<button class="btn" id="bk-today">Сегодня</button>${st.view === "day" ? `<button class="btn" data-step="1" aria-label="Вперёд">›</button>` : ""}</span>
-        <button class="btn sm" id="bk-sync" title="Обновить брони из RealtyCalendar">↻ RC</button></div>`;
+        <div class="seg"><button data-view="chess" class="is-on">Шахматка</button><button data-view="day">День</button></div>
+        ${blocks.length > 1 ? `<div class="seg"><button data-flt="" class="${!st.flt ? "is-on" : ""}">Все</button>${blocks.map((b) => `<button data-flt="${esc(b)}" class="${st.flt === b ? "is-on" : ""}">Блок ${esc(b)}</button>`).join("")}</div>` : ""}
+        <button class="btn" id="bk-today">Сегодня</button><button class="n-rb" id="bk-sync" aria-label="Обновить" title="Обновить брони из RealtyCalendar">${uic("sync")}</button></div>`;
     let dayData = { arrivals: [], departures: [] };
     if (st.view === "day") {
       const d = await get(`/bookings/day?date=${st.date}`);
       if (stale(seq)) return;
       dayData = d;
-      const PAY = { paid: ["Оплачено", "green"], prepaid: ["Предоплата", "orange"], unpaid: ["Не оплачено", "red"], unconfirmed: ["Не подтверждена", ""] };
-      const CONTACT = { contacted: ["✓ связь есть", "green"], incoming: ["✉ гость писал, без ответа", "orange"], none: ["○ связи не было", "red"] };
-      const payTag = (b) => { const p = PAY[b.pay] || PAY.unpaid; const part = b.pay === "prepaid" && Number(b.amount) ? ` ${money(b.paid)} из ${money(b.amount)}` : ""; return `<span class="tag ${p[1]}">${p[0]}${part}</span>`; };
-      const contactTag = (b) => { const c = CONTACT[b.contact] || CONTACT.none; return `<span class="tag ${c[1]}" style="font-weight:500">${c[0]}</span>`; };
-      const taskTag = (b) => { const t = b.tasks; if (!t) return `<span class="tag" style="font-weight:500">☐ без задач</span>`; const total = t.open + t.done; return `<span class="tag ${t.overdue ? "red" : t.open ? "blue" : "green"}" style="font-weight:500" title="Задачи по брони">${t.open ? "☐" : "☑"} ${t.done}/${total}${t.overdue ? " · просрочено " + t.overdue : ""}</span>`; };
-      const timeBadge = (b, kind) => { const t = kind === "in" ? b.arrival_time : b.departure_time; return `<button class="bk__time ${t ? "" : "unset"}" data-time="${b.id}" data-kind="${kind}" title="${t ? "Изменить время" : "Время не указано — нажмите, чтобы задать (уйдёт в календарь)"}">${kind === "in" ? "⏰ заезд" : "⏰ выезд"} ${esc((t || (kind === "in" ? S.times[0] : S.times[1])).slice(0, 5))}${t ? "" : "?"}</button>`; };
-      const bkCard = (b, kind) => `<div class="bk pay-${esc(b.pay || "unpaid")} contact-${esc(b.contact || "none")}"><div class="bk__top"><span class="bk__apt">${esc(b.apartment)}</span>${kind ? timeBadge(b, kind) : ""}<span class="bk__amt">${money(b.amount)}</span></div>
-        <div class="bk__sub">${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))} · ${plural(b.nights || nights(b.checkin, b.checkout) || 0, "ночь", "ночи", "ночей")}</div>
-        <div class="bk__guest">${b.client_id ? `<a href="#clients/${b.client_id}">${esc(b.guest || "Гость")}</a>` : `<b>${esc(b.guest || "Гость")}</b>`}${b.phone ? ` · +${esc(b.phone)}` : ""} <span class="muted small">· ${esc(b.source)}</span></div>
-        <div class="bk__tags">${payTag(b)}${Number(b.debt) > 0 ? `<span class="tag red">долг ${money(b.debt)}</span>` : ""}${contactTag(b)}${taskTag(b)}</div>
-        ${b.notes ? `<div class="bk__notes">${esc(b.notes)}</div>` : ""}
-        <div class="bk__links"><a href="#" data-bopen="${b.id}">Открыть бронь</a><a href="#" data-write="${b.id}" data-chat="${b.chat_id || ""}">Написать</a><a href="#" data-bdeal="${b.id}">${b.deal_id ? "Сделка" : "+ Сделка"}</a></div></div>`;
-      const planHtml = d.plan && d.plan.length ? `<div class="card plan"><div class="card__title">План подготовки · что готовить первым</div>
-        <div class="muted small" style="margin:-4px 0 8px">По времени заезда. Жёлтым — в квартире сегодня ещё выезд, уборка между гостями; красным — меньше 3 часов на уборку.</div>
-        ${d.plan.map((p, i) => `<div class="plan__row ${p.turnover ? (p.tight ? "tight" : "turn") : ""}"><b class="plan__n">${i + 1}</b><b class="plan__t">${esc(p.arrival_time)}${p.time_set ? "" : "?"}</b><span class="plan__apt"><a href="#" data-bopen="${p.booking_id}">${esc(p.apartment)}</a></span><span class="muted small">${esc(p.guest || "Гость")} · ${plural(p.nights || 0, "ночь", "ночи", "ночей")}</span><span class="plan__note">${p.turnover ? `выезд в ${esc(p.departure_time)} → ${p.gap_min >= 60 ? Math.floor(p.gap_min / 60) + " ч " : ""}${p.gap_min % 60 ? (p.gap_min % 60) + " мин" : ""} на уборку` : "квартира свободна с ночи"}</span></div>`).join("")}</div>` : "";
-      $("main").innerHTML = `<div class="cz-head"><div><h1>Брони дня</h1><p>${esc(dLong(st.date))} · живут ${d.staying.length}</p></div>${tools([])}</div>${planHtml}<div class="bk-cols" style="margin-top:16px">
-        <div class="card"><div class="card__title">Заезды · ${d.arrivals.length}</div>${d.arrivals.map((b) => bkCard(b, "in")).join("") || `<div class="muted">Нет заездов</div>`}</div>
-        <div class="card"><div class="card__title">Выезды · ${d.departures.length}</div>${d.departures.map((b) => bkCard(b, "out")).join("") || `<div class="muted">Нет выездов</div>`}</div></div>`;
+      const tm = (b, kind) => { const t = kind === "in" ? b.arrival_time : b.departure_time; return `<button class="n-tm ${t ? "" : "q"}" data-time="${b.id}" data-kind="${kind}" title="${t ? "Изменить время" : "Обычное время, гость своё не назвал — нажмите, чтобы указать"}">${esc((t || S.times[kind === "in" ? 0 : 1]).slice(0, 5))}</button>`; };
+      const row = (b, kind) => { const n = b.nights || nights(b.checkin, b.checkout) || 0, tk = b.tasks;
+        return nRow(tm(b, kind) + nAp(b.apartment), esc(b.guest || "Гость"), [plural(n, "ночь", "ночи", "ночей"), b.contact === "none" ? "связи не было" : b.contact === "incoming" ? "ждёт ответа" : "", tk && tk.overdue ? "задача просрочена" : "", !(b.contact === "none" || b.contact === "incoming") ? esc(b.source || "") : ""].filter(Boolean).join(" · "), `${payChip(b.pay)}${Number(b.debt) > 0 ? `<small class="bad">долг ${usd(b.debt)}</small>` : b.amount ? `<small>${usd(b.amount)}</small>` : ""}`).replace('<span class="m">', `<span class="m wrap" role="button" tabindex="0" data-bopen="${b.id}">`); };
+      const gapT = (m) => m >= 60 ? `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ""}` : `${m} мин`;
+      const plan = d.plan || [], isT = st.date === todayIso();
+      const wd = new Date(st.date + "T00:00").toLocaleDateString("ru-RU", { weekday: "short" });
+      $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar"><div style="flex:1">${nSeg([["chess", "Шахматка"], ["day", "День"]], "day", "view")}</div>${nRb("bk-sync", "sync", "Обновить брони")}</div>
+        <div class="n-bar n-step"><button class="n-rb back" data-step="-1" aria-label="Назад">‹</button><label class="n-date"><b>${isT ? "Сегодня, " : ""}${esc(dLong(st.date).replace(/ \d{4}.*$/, ""))}${isT ? "" : `<small> ${esc(wd)}</small>`}</b><input type="date" id="bk-date" value="${st.date}" /></label><button class="n-rb back" data-step="1" aria-label="Вперёд">›</button></div>
+        ${isT ? "" : `<div style="text-align:center">${nLnk("Вернуться к сегодня", `id="bk-today"`)}</div>`}
+        <div class="card n-t3">${nT3([[d.arrivals.length, "заезды"], [d.departures.length, "выезды"], [d.staying.length, "живут"]])}</div>
+        ${plan.length ? nCard("Готовить первыми", plan.map((p) => nRow(nIc("broom", p.turnover ? (p.tight ? "re" : "or") : "gr"), esc(p.apartment), p.turnover ? `выезд ${esc(p.departure_time)} → заезд ${esc(p.arrival_time)}` : "свободна с ночи", nChip(p.turnover ? gapT(p.gap_min) : `к ${esc(p.arrival_time)}`, p.turnover ? (p.tight ? "dn" : "mid") : ""), `data-bopen="${p.booking_id}"`)).join("")) : ""}
+        ${nCard("Заезды", d.arrivals.map((b) => row(b, "in")).join("") || nEmpty("Заездов нет"))}${nCard("Выезды", d.departures.map((b) => row(b, "out")).join("") || nEmpty("Выездов нет"))}</div>`;
     } else {
       const g = await get(`/bookings/grid?start=${st.start}&days=${st.span}`);
       if (stale(seq)) return;
@@ -859,7 +786,7 @@
         if (cz && ti >= 0 && ti < st.span) { cz.scrollTo({ left: Math.max(0, (ti - 1) * (S.czW || 46)), behavior: "smooth" }); return; }
         st.start = addDays(todayIso(), -14); st.span = 75; st.sx = null; navigate(); return;
       }
-      if (e.target.id === "bk-sync") { busy(e.target, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }); return; }
+      const sy = e.target.closest("#bk-sync"); if (sy) { sy.classList.add("spin"); busy(sy, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }).then(() => sy.classList.remove("spin")); return; }
       const w = e.target.closest("[data-write]"); if (w) { e.preventDefault(); writeTo(parseInt(w.dataset.write, 10), parseInt(w.dataset.chat, 10) || 0); return; }
       const dc = e.target.closest("[data-docs]"); if (dc) { e.preventDefault(); docsFor(parseInt(dc.dataset.docs, 10)); return; }
       const bd = e.target.closest("[data-bdeal]"); if (bd) { e.preventDefault(); try { await loadPipelines(); const d = await post(`/bookings/${bd.dataset.bdeal}/deal`); openDeal(d.id); } catch (err) { toast(err.message); } return; }
@@ -873,10 +800,7 @@
     function quickTime(bid, kind) {
       const b = (dayData.arrivals.concat(dayData.departures)).find((x) => x.id === bid) || {};
       const cur = kind === "in" ? b.arrival_time : b.departure_time;
-      modal(`<h2>${kind === "in" ? "Время заезда" : "Время выезда"} · ${esc(b.apartment || "")}</h2>
-        <p class="muted small">${esc(b.guest || "Гость")} · ${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}. Время уйдёт в RealtyCalendar и обновит план подготовки.</p>
-        <input class="field" id="qt-time" type="time" value="${esc((cur || (kind === "in" ? S.times[0] : S.times[1])).slice(0, 5))}" />
-        <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="qt-go">Сохранить в календарь</button></div>`);
+      openSheet(kind === "in" ? "Время заезда" : "Время выезда", `${esc(b.guest || "Гость")} · ${dRange(b.checkin, b.checkout)}`, `${nFl("Время", `<input id="qt-time" type="time" value="${esc((cur || (kind === "in" ? S.times[0] : S.times[1])).slice(0, 5))}" />`)}${nBt("Сохранить", `id="qt-go"`)}`, nAp(b.apartment));
       $("qt-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { await patch(`/bookings/${bid}`, { [kind === "in" ? "arrival_time" : "departure_time"]: val("qt-time") }); toast("Время обновлено"); closeModal(); navigate(); }));
     }
   };
@@ -997,18 +921,14 @@
   function chessPop(bid, bar) {
     const b = ((S.grid || {}).bookings || []).find((x) => x.id === bid); if (!b) return;
     closePop(); bar.classList.add("sel");
-    const CONTACT = { contacted: "связь есть", incoming: "гость писал, ответа нет", none: "связи не было" };
     const n = b.nights || dayDiff(b.checkin, b.checkout);
     const debt = Number(b.debt) > 0 && b.pay !== "paid";
-    const html = `<div class="hd"><div class="th ${aptCls(b.apartment)}" style="width:56px;height:36px">${esc(b.apartment)}</div><div><b>${esc(b.guest || "Гость")}</b><small>${esc(b.source || "")} · № ${b.id}</small></div>${payBadge(b.pay)}</div>
-      <dl class="pkv"><dt>Даты</dt><dd>${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))} · ${plural(n, "ночь", "ночи", "ночей")}</dd>
-        <dt>Сумма</dt><dd>${usd2(b.amount)}${Number(b.paid) > 0 && b.pay !== "paid" ? ` · оплачено ${usd2(b.paid)}` : ""}</dd>
-        ${debt ? `<dt>Долг</dt><dd class="bad">${usd2(b.debt)}</dd>` : ""}
-        <dt>Заезд / выезд</dt><dd>${esc((b.arrival_time || S.times[0]).slice(0, 5))}${b.arrival_time ? "" : "?"} / ${esc((b.departure_time || S.times[1]).slice(0, 5))}${b.departure_time ? "" : "?"}</dd>
-        ${b.phone ? `<dt>Телефон</dt><dd>+${esc(b.phone)}</dd>` : ""}
-        <dt>Чат</dt><dd>${CONTACT[b.contact] || "—"}</dd>
-        ${b.notes ? `<dt>Заметка</dt><dd class="muted">${esc(b.notes.length > 120 ? b.notes.slice(0, 120) + "…" : b.notes)}</dd>` : ""}</dl>
-      <div class="btns"><button class="btn dark" data-bopen="${b.id}">Открыть бронь</button><button class="btn" data-write="${b.id}" data-chat="${b.chat_id || ""}">Написать</button><button class="btn" data-docs="${b.id}">📄 Документы</button></div>`;
+    const t1 = (b.arrival_time || S.times[0]).slice(0, 5), t2 = (b.departure_time || S.times[1]).slice(0, 5);
+    const html = `<div class="ns" style="gap:12px"><div class="n-hh">${nAp(b.apartment)}<div class="m"><h2>${esc(b.guest || "Гость")}</h2><small>${dRange(b.checkin, b.checkout)} · ${plural(n, "ночь", "ночи", "ночей")}</small></div></div>
+      <div class="n-chips">${payChip(b.pay)}${debt ? nChip("долг " + usd(b.debt), "dn") : ""}${b.contact === "none" ? nChip("связи не было", "mid") : b.contact === "incoming" ? nChip("ждёт ответа", "mid") : ""}</div>
+      ${kv([["Сумма", usd2(b.amount)], ["Заезд и выезд", `${esc(t1)} / ${esc(t2)}`], ["Источник", esc(b.source || "—")], b.phone ? ["Телефон", `<a href="tel:+${esc(b.phone)}">+${esc(b.phone)}</a>`] : null])}
+      ${b.notes ? `<div class="n-note">${esc(b.notes.length > 120 ? b.notes.slice(0, 120) + "…" : b.notes)}</div>` : ""}
+      ${nBts(nBt("Открыть", `data-bopen="${b.id}"`), nBt("Написать", `data-write="${b.id}" data-chat="${b.chat_id || ""}"`, "g"))}${nLnk("Документы", `data-docs="${b.id}"`)}</div>`;
     if (window.innerWidth <= 760) {
       sheet(`<div class="bsheet">${html}</div>`);
       $("sheet-card").onclick = (e) => {
@@ -1032,8 +952,9 @@
   let tgAgain = {}; // telegram login: account id → «другой номер» was pressed (the rest of the step comes from the server)
   const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
   const waEvents = (w) => w.events && w.events.length ? w.events.slice().reverse().map((e) => `${esc(dtShort(e.at))} — ${esc(e.text)}${e.times > 1 ? ` <b>×${e.times}</b>` : ""}`).join("<br>") : "";
-  ROUTES.channels = async () => {
+  ROUTES.channels = async (key) => {
     clearInterval(chTimer); clearInterval(qrTimer);
+    if (!key) { location.replace("#connections"); return; }
     const seq = S.navSeq;
     const admin = S.me.role === "admin";
     const render = async () => {
@@ -1041,117 +962,79 @@
       const d = await get("/channels");
       if (S.route !== "channels" || stale(seq)) { clearInterval(chTimer); return; }
       const selPrev = $("bk-sel") ? $("bk-sel").value : null; // the selectors textarea survives a repaint
-      const wz = d.wazzup;
-      const fb = d.facebook || { configured: false, chats: 0 };
+      const wz = d.wazzup || {}, fb = d.facebook || { configured: false, chats: 0 };
       const w = d.whatsapp, wc = d.whatsapp_cloud, ig = d.instagram, tg = d.telegram, gb = d.telegram_guest_bot, mw = d.meta_webhook;
       const ok = w.status === "connected";
-      const num = w.me ? "+" + (w.me.id || "").split("@")[0].split(":")[0] : "";
-      const state = (good, text) => `<div class="small ${good === true ? "ok" : good === false ? "bad" : "muted"}">${text}</div>`;
-      const waAcc = (a) => {
-        const on = a.status === "connected";
-        const anum = a.me ? "+" + (a.me.id || "").split("@")[0].split(":")[0] : "";
-        const txt = on ? "Подключён" : a.status === "offline" ? "Мост не запущен" : a.qr && a.status === "qr" ? "Отсканируйте QR-код телефоном этого номера" : a.linked ? "Переподключается… " + esc(a.error || "") : "Готовлю QR-код…";
-        return `<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <div><b>${esc(a.label || "WhatsApp №" + a.id)}</b>${anum ? ` <span class="muted">${esc(anum)}</span>` : ""}${a.me && a.me.name ? ` <span class="muted">· ${esc(a.me.name)}</span>` : ""}${state(on ? true : a.linked ? false : null, txt)}${on || a.chats ? `<div class="muted small">Чатов: ${a.chats || 0}</div>` : ""}</div>
-            ${admin ? `<button class="btn sm ${on ? "danger" : ""}" data-wa-off="${esc(a.id)}">${on || a.linked ? "Выйти" : "Отменить"}</button>` : ""}</div>
-          ${admin && !on && !a.linked ? `<ol class="muted small" style="margin:8px 0 0 18px"><li>На телефоне с этим номером: WhatsApp → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" data-qr="${esc(a.id)}" data-st="${esc(a.status || "")}" src="${esc(a.qr || BLANK)}" alt="QR"${a.qr && a.status === "qr" ? "" : ' style="opacity:.25"'} />` : ""}
-          ${admin && !on && a.events && a.events.length ? `<details class="small" style="margin-top:6px"${a.code && a.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" data-ev="${esc(a.id)}" style="margin-top:6px">${waEvents(a)}</div></details>` : ""}</div>`;
-      };
-      const cfgRow = (name, hint) => `<div class="muted small">${name}: <span class="mono">${esc(hint)}</span></div>`;
-      const tgForm = (a) => {
-        if (a.authorized) return "";
-        if (!admin) return `<div class="muted small">Вход выполняет администратор.</div>`;
-        const id = esc(a.id), row = (lbl, input, btn) => `<div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">${lbl}</label>${input}</div><div>${btn}</div></div>`;
-        if (a.password_needed) return row("Пароль двухэтапной защиты", `<input class="field" id="tg-pass-${id}" type="password" autocomplete="off" />`, `<button class="btn primary" data-tg="pass" data-acc="${id}">Войти</button>`);
-        if (a.pending_phone && !tgAgain[a.id]) return row(`Код из Telegram (${esc(a.pending_phone)})`, `<input class="field" id="tg-code-${id}" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" />`, `<button class="btn primary" data-tg="sign" data-acc="${id}">Войти</button> <button class="btn link" data-tg="again" data-acc="${id}">другой номер</button>`);
-        return row("Номер телефона аккаунта", `<input class="field" id="tg-phone-${id}" type="tel" placeholder="+998 90 123 45 67" />`, `<button class="btn primary" data-tg="send" data-acc="${id}">Получить код</button>`);
-      };
-      const tgWho = (a) => a.me ? (a.me.phone ? "+" + a.me.phone : a.me.username ? "@" + a.me.username : a.me.name || "") : "";
-      const tgAcc = (a) => `<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <div><b>${esc(a.label)}</b>${a.me ? ` <span class="muted">${esc(tgWho(a))}</span>${a.me.name && tgWho(a) !== a.me.name ? ` <span class="muted">· ${esc(a.me.name)}</span>` : ""}` : ""}${state(a.authorized && !a.error ? true : a.error ? false : null, a.authorized ? "Подключён" + (a.error ? " · " + esc(a.error) : "") : a.error ? esc(a.error) : a.password_needed ? "Код принят, нужен пароль" : a.pending_phone && !tgAgain[a.id] ? "Код отправлен в Telegram этого аккаунта" : "Введите номер этого аккаунта — код придёт в его Telegram")}${a.authorized || a.chats ? `<div class="muted small">Чатов: ${a.chats || 0}</div>` : ""}</div>
-            ${admin ? `<button class="btn sm ${a.authorized ? "danger" : ""}" data-tg="off" data-acc="${esc(a.id)}">${a.authorized ? "Выйти" : a.chats ? "Убрать" : "Отменить"}</button>` : ""}</div>${tgForm(a)}</div>`;
-      const wzChan = (c) => `<span class="tag ${c.state === "active" ? "green" : "orange"}">${esc(c.transport || "")}${c.plainId ? " · " + esc(c.plainId) : ""}${c.state && c.state !== "active" ? " · " + esc(c.state_text || c.state) : ""}</span>`;
-      const bk = d.booking_ext || {};
-      const bkBlock = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <div><h3>Booking.com — расширение для Chrome</h3>${state(bk.alive ? (bk.session && bk.session !== "ok" && bk.session !== "expired" ? false : true) : (bk.last_ping ? false : null), bk.alive ? (bk.session && bk.session !== "ok" ? `⚠️ ${esc(bk.session_text)}` : `Расширение на связи · версия ${esc(bk.version || "")} · непрочитанных в экстранете: ${bk.unread || 0}`) : bk.last_ping ? `Нет связи с ${esc(dtShort(bk.last_ping))} — откройте экстранет в Chrome` : "Расширение ещё не подключалось")}
-            <div class="muted small">Сообщения гостей Booking.com читаются из открытой вкладки экстранета на офисном компьютере и приходят сюда как канал Booking.com. Ответы из CRM расширение отправляет в экстранете. Чатов: ${bk.chats || 0}${bk.pending ? ` · в очереди на отправку: ${bk.pending}` : ""}.</div>
-            ${bk.errors && bk.errors.length ? `<div class="small bad" style="margin-top:4px">Последняя ошибка: ${esc(bk.errors[0])}</div>` : ""}</div></div>
-          ${admin ? `<details class="small" style="margin-top:8px"><summary>Установка и ключ</summary><ol class="muted" style="margin:6px 0 0 18px">
-            <li>В папке программы есть папка <b>booking-ext</b>. В Chrome откройте <span class="mono">chrome://extensions</span>, включите «Режим разработчика», нажмите «Загрузить распакованное расширение» и выберите папку booking-ext.</li>
-            <li>Нажмите на значок расширения → «Настройки»: адрес CRM <span class="mono">${esc((bk.hook_url || "").replace(/\/api\/inbox\/ext$/, "") || location.origin)}</span>, ключ <span class="mono">${esc(bk.token || "")}</span>.</li>
-            <li>Откройте в Chrome экстранет Booking.com → Сообщения и оставьте вкладку открытой. Статус выше станет зелёным в течение минуты. Пока страницей никто не пользуется, расширение само открывает неотвеченные разговоры по очереди и читает их.</li>
-            <li>«Время сессии истекло» в экстранете расширение закрывает само (нажимает «Обновить страницу»), а в простое перезагружает вкладку каждые 20 минут, чтобы сессия не протухала. Если Booking выкинул на страницу входа, владельцу приходит Telegram-сообщение: войти нужно руками.</li>
-            <li>После каждого обновления CRM: chrome://extensions → ⟳ на карточке расширения, иначе Chrome работает со старой версией (нужна 1.9+).</li>
-            <li>Если сообщения не читаются: в меню расширения нажмите «Снимок страницы» и пришлите файл разработчику — селекторы ниже подстроятся без переустановки.</li></ol>
-            ${(() => { const cu = bk.catchup, cl = bk.catchup_last; return `<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" id="bk-catchup" ${cu ? "disabled" : ""}>Догрузить пропущенное</button>
-              <span class="muted small">${cu ? `Идёт догрузка (${esc(cu.why || "")}): с ${esc(dtShort(cu.since))}, перечитано тредов — ${cu.found || 0}. Расширение листает весь список и открывает всё, чего нет в CRM.` : `После сбоев (истёкшая сессия, страница входа, закрытая вкладка, перезапуск CRM) расширение само перечитывает весь список и забирает пропущенные сообщения${cl ? `; последняя догрузка ${esc(dtShort(cl.finished))}: ${cl.found || 0} тредов` : ""}. Кнопка запускает то же за последние 7 дней.`}</span></div>`; })()}
-            ${(() => { const im = bk.import || {}; return `<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm ${im.on ? "" : "primary"}" id="bk-import">${im.on ? "Остановить импорт" : "Импортировать историю переписок"}</button>
-              <span class="muted small">${im.on ? `Идёт импорт: прочитано чатов — ${im.done_chats || 0}. Расширение листает весь список и каждый тред до начала, пока компьютером никто не пользуется.` : im.finished ? `Импорт завершён ${esc(dtShort(im.finished))}, прочитано чатов: ${im.done_chats || 0}.` : "Заберёт все прошлые переписки из экстранета. Старые сообщения приходят без уведомлений; треды с красной точкой (без ответа) остаются непрочитанными."}</span></div>`; })()}
-            ${bk.debug ? `<details style="margin-top:8px"><summary class="muted small">Что расширение видит в открытом разговоре (разбор страницы${bk.debug_at ? ", " + esc(dtShort(bk.debug_at)) : ""})</summary><pre class="mono small" style="white-space:pre-wrap;max-height:260px;overflow:auto;background:#F3F4F6;padding:8px;border-radius:8px">${esc(bk.debug)}</pre></details>` : ""}
-            <label class="lbl" style="margin-top:8px">Селекторы страницы (JSON, для настройки)</label><textarea class="field mono" id="bk-sel" rows="6">${esc(JSON.stringify(bk.selectors || {}, null, 1))}</textarea>
-            <div style="margin-top:6px"><button class="btn sm" id="bk-sel-save">Сохранить селекторы</button></div></details>` : ""}</div>`;
-      $("main").innerHTML = `<div class="page-head"><h1>Каналы</h1></div><div class="page-sub">Откуда приходят сообщения в «Сообщения». Все каналы попадают в один список чатов, карточка клиента создаётся сама.</div>
-        ${bkBlock}
-        <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <div><h3>Wazzup — WhatsApp по API</h3>${state(wz.configured ? (wz.ok && wz.webhook_ok !== false) : null, !wz.configured ? "Не настроен" : !wz.ok ? "Ошибка: " + esc(wz.error || "") : wz.webhook_ok === false ? "Ключ работает, вебхук не подключён: " + esc(wz.webhook_error || "") : wz.webhook_ok ? "Подключён · вебхук зарегистрирован" : "Подключён · проверяю вебхук…")}
-            <div class="muted small">Основной канал WhatsApp: номер живёт в Wazzup, CRM получает входящие и отвечает через их API. Чатов: ${wz.chats || 0}.</div>
-            ${wz.channels && wz.channels.length ? `<div style="margin-top:6px">${wz.channels.map(wzChan).join(" ")}</div>` : ""}
-            ${wz.send_error ? `<div class="small" style="margin-top:6px;color:var(--red)">Последняя ошибка отправки (${esc(dtShort(wz.send_error.at))}): ${esc(wz.send_error.text)}</div>` : ""}</div>
-          ${wz.configured && admin ? `<button class="btn" id="wz-hook">Подключить вебхук заново</button>` : ""}</div>
-          ${wz.configured ? `<div class="muted small" style="margin-top:8px">Адрес вебхука: <span class="mono">${esc(wz.webhook_url || "")}</span></div>` : `<details class="small" style="margin-top:8px"><summary>Как подключить</summary><ol class="muted" style="margin:6px 0 0 18px"><li>Wazzup → Настройки → Интеграция с CRM → скопировать <b>Ключ API</b>.</li><li>В <code>.env</code>: <span class="mono">WAZZUP_API_KEY=…</span>, затем <code>restart_all.bat</code>.</li><li>Вебхук зарегистрируется сам (нужен https-адрес WEBAPP_URL).</li></ol></details>`}
-        </div>
-        <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <div><h3>WhatsApp напрямую (QR) ${num ? `<span class="muted">${esc(num)}</span>` : ""}</h3>${state(ok ? true : wz.configured && !w.direct ? null : false, ok ? (w.direct ? "Подключён · все ответы WhatsApp уходят напрямую, Wazzup не нужен" : wz.configured ? "Подключён · ответы пока идут через Wazzup" : "Подключён") : w.direct && w.status === "offline" ? "Включено, но мост не запущен (окно «Nova WhatsApp» на компьютере-сервере) — пока отвечаем через Wazzup, если он есть" : w.direct ? "Включено — отсканируйте QR-код ниже" : wz.configured ? "Не используется — WhatsApp идёт через Wazzup" : w.status === "offline" ? "Мост не запущен (окно «Nova WhatsApp»)" : w.status === "qr" || w.status === "logged_out" ? "Не привязан — отсканируйте QR-код" : "Подключение… " + esc(w.error || ""))}
-            <div class="muted small">Как WhatsApp Web: бесплатно, телефон работает как обычно. Чатов: ${w.chats}</div></div>
-          <div class="row-actions" style="justify-content:flex-end">${admin && wz.configured ? `<button class="btn ${w.direct ? "" : "primary"}" id="wa-direct">${w.direct ? "Вернуть ответы через Wazzup" : "Отвечать напрямую, без Wazzup"}</button>` : ""}${ok && admin ? `<button class="btn danger" id="wa-off">Выйти</button>` : ""}</div></div>
-          ${w.direct && wz.configured ? `<div class="muted small" style="margin-top:8px">Компьютер-сервер с окном «Nova WhatsApp» должен быть включён. Когда ответы пошли напрямую — подписку Wazzup можно отключить.</div>` : ""}
-          ${w.qr && admin && (w.direct || !wz.configured) ? `<ol class="muted small" style="margin:14px 0 0 18px"><li>WhatsApp на рабочем телефоне → Настройки → Связанные устройства</li><li>Привязка устройства → навести камеру на код</li></ol><img class="qr" id="wa-qr" data-qr="main" src="${esc(w.qr)}" alt="QR"${w.status === "qr" ? "" : ' style="opacity:.25"'} /><div class="muted small" style="text-align:center">Код обновляется сам каждые ~20 секунд — сканируйте тот, что на экране сейчас</div>` : ""}
-          ${!ok && w.status !== "offline" && !admin ? `<div class="muted small" style="margin-top:10px">QR-код видит администратор.</div>` : ""}
-          ${!ok && admin && w.events && w.events.length ? `<details class="small" style="margin-top:10px"${w.code && w.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" id="wa-events" data-ev="main" style="margin-top:6px">${waEvents(w)}</div></details>` : ""}
-          ${w.status === "offline" && !wz.configured ? `<div class="muted small" style="margin-top:10px">На компьютере с ботом запустите <b>restart_all.bat</b>. Нужен Node.js (README, раздел «Чаты»).</div>` : ""}
-          ${w.multi && (admin || (w.accounts || []).length) ? `<div style="margin-top:14px;border-top:1px solid var(--line2);padding-top:12px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>Другие номера WhatsApp</b>${admin ? `<button class="btn sm primary" id="wa-add">+ Добавить номер</button>` : ""}</div>
-            ${(w.accounts || []).length ? w.accounts.map(waAcc).join("") : `<div class="muted small" style="margin-top:4px">Можно подключить ещё номера WhatsApp или WhatsApp Business — каждый своим QR-кодом. Чаты всех номеров приходят сюда, ответ уходит с того номера, на который написал гость.</div>`}
-          </div>` : ""}
-        </div>
-        <div class="card"><h3>WhatsApp Business — официальный Cloud API ${wc.phone ? `<span class="muted">${esc(wc.phone)}</span>` : ""}</h3>
-          ${state(wc.configured ? wc.ok : null, !wc.configured ? "Не настроен" : wc.ok ? `Подключён${wc.name ? " · " + esc(wc.name) : ""}${wc.quality ? " · качество " + esc(wc.quality) : ""}` : "Ошибка: " + esc(wc.error || ""))}
-          <div class="muted small">Официальное подключение к Meta без телефона и QR. Ответы гостю в течение 24 часов после его сообщения бесплатны; написать первым можно только шаблоном — это платно по тарифу Meta. Нужен подтверждённый аккаунт разработчика Meta, и номер переводится в API. Чатов: ${wc.chats}.</div>
-          ${wc.configured ? "" : `<details class="small" style="margin-top:8px"><summary>Как подключить</summary><ol class="muted" style="margin:6px 0 0 18px"><li>developers.facebook.com → создать приложение (Business) → добавить WhatsApp.</li><li>Привязать номер (не тот, что на QR-бридже — у номера может быть только один способ).</li><li>Скопировать <b>Phone number ID</b> и постоянный токен (System User → Generate token, права whatsapp_business_messaging).</li><li>В <code>.env</code>: ${esc("WA_CLOUD_TOKEN=…, WA_CLOUD_PHONE_ID=…, META_VERIFY_TOKEN=любое слово, META_APP_SECRET=App secret")}.</li><li>Webhooks → WhatsApp → Callback URL: <span class="mono">${esc(mw.url || "")}</span>, Verify token — как в .env, подписаться на <b>messages</b>.</li><li><code>restart_all.bat</code>.</li></ol><div class="muted" style="margin-top:6px">Ограничение Meta: писать гостю первым или спустя 24 часа после его последнего сообщения можно только утверждённым шаблоном.</div></details>`}
-        </div>
-        <div class="card"><h3>Facebook · Messenger страницы ${fb.page ? `<span class="muted">${esc(fb.page)}</span>` : ""}</h3>
-          ${state(fb.configured ? (fb.ok && fb.subscribed !== false) : null, !fb.configured ? "Не настроен" : !fb.ok ? "Ошибка: " + esc(fb.error || "") : fb.subscribed === false ? "Токен рабочий, но страница не подписана на сообщения — нажмите «Подписать страницу»" : `Подключён${fb.shared_token ? " · токен общий с Instagram" : ""}`)}
-          <div class="muted small">Сообщения, которые люди пишут странице в Facebook / Messenger, попадают в «Сообщения» с синим значком, ответы уходят обратно от имени страницы. Чатов: ${fb.chats}. Ответить можно в течение 24 часов после последнего сообщения человека — это правило Meta.</div>
-          ${fb.configured && fb.ok && admin ? `<div style="margin-top:8px"><button class="btn sm" id="fb-sub">${fb.subscribed ? "Подписать страницу заново" : "Подписать страницу"}</button></div>` : ""}
-          ${admin ? `<div style="margin-top:8px"><button class="btn sm" data-meta>${fb.configured ? "Настроить Instagram и Facebook" : "Подключить — пошаговый мастер"}</button></div>` : ""}</div>
-        <div class="card"><h3>Instagram Direct ${ig.username ? `<span class="muted">@${esc(ig.username)}</span>` : ""}</h3>
-          ${state(ig.configured ? ig.ok : null, !ig.configured ? "Не настроен" : ig.ok ? `Подключён${ig.page ? " · страница " + esc(ig.page) : ""}` : "Ошибка: " + esc(ig.error || ""))}
-          <div class="muted small">Сообщения из Direct бизнес-аккаунта попадают в «Сообщения», ответы уходят обратно. Чатов: ${ig.chats}.</div>
-          ${admin ? `<div style="margin-top:8px"><button class="btn sm" data-meta>${ig.configured ? "Настроить Instagram и Facebook" : "Подключить — пошаговый мастер"}</button></div>` : ""}
-        </div>
-        <div class="card"><h3>Telegram — аккаунт компании ${tg.me ? `<span class="muted">${esc(tgWho(tg))}</span>` : ""}</h3>
-          ${state(tg.configured ? (tg.authorized && !tg.error ? true : false) : null, !tg.configured ? (tg.session_saved && tg.chats ? "Отключён: сервер не видит ключи Telegram (API ID / API hash). Вход сохранён — введите ключи ниже, и Telegram подключится без кода" : "Не настроен") : tg.authorized ? "Подключён" + (tg.error ? " · " + esc(tg.error) : "") : tg.error ? esc(tg.error) : "Не выполнен вход")}
-          <div class="muted small">Как в Wazzup: личные чаты аккаунта (например, рабочего номера) видны всей команде. Чатов: ${tg.chats}.</div>
-          ${tg.configured ? tgForm({ ...tg, id: "main" }) : !admin ? `<div class="muted small" style="margin-top:8px">Подключает администратор.</div>` : `<ol class="muted small" style="margin:10px 0 0 18px"><li>Откройте <b>my.telegram.org</b> → войдите номером рабочего Telegram (код придёт в Telegram) → <b>API development tools</b>.</li><li>Если приложение уже есть — просто скопируйте <b>App api_id</b> и <b>App api_hash</b>. Если нет — заполните название (любое, например Nova CRM) и нажмите Create.</li><li>Вставьте их сюда и нажмите «Подключить». Править .env и перезапускать сервер не нужно.</li></ol>
-          <div class="form-row" style="margin-top:10px;align-items:end"><div><label class="lbl">API ID</label><input class="field" id="tg-api-id" inputmode="numeric" autocomplete="off" placeholder="12345678" /></div><div><label class="lbl">API hash</label><input class="field mono" id="tg-api-hash" autocomplete="off" placeholder="32 знака" /></div><div><button class="btn primary" id="tg-keys">Подключить</button></div></div>`}
-          ${tg.authorized && admin ? `<div class="row-actions" style="justify-content:flex-start"><button class="btn danger" data-tg="off" data-acc="main">Выйти из аккаунта</button></div>` : ""}
-          ${tg.configured && (admin && tg.authorized || (tg.accounts || []).length) ? `<div style="margin-top:14px;border-top:1px solid var(--line2);padding-top:12px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>Другие аккаунты Telegram</b>${admin ? `<button class="btn sm primary" data-tg="add">+ Добавить аккаунт</button>` : ""}</div>
-            ${(tg.accounts || []).length ? tg.accounts.map(tgAcc).join("") : `<div class="muted small" style="margin-top:4px">Можно подключить ещё аккаунты — каждый по своему номеру и коду. Чаты всех аккаунтов приходят сюда, ответ уходит с того, на который написал гость.</div>`}
-          </div>` : ""}
-        </div>
-        <div class="card"><h3>Telegram-бот для гостей ${gb.me && gb.me.username ? `<span class="muted">@${esc(gb.me.username)}</span>` : ""}</h3>
-          ${state(gb.configured ? gb.ok : null, !gb.configured ? "Не настроен" : gb.ok ? "Работает" : "Ошибка: " + esc(gb.error || "запуск…"))}
-          <div class="muted small">Отдельный бот, которому пишут гости (ссылку можно давать в объявлениях). Чатов: ${gb.chats}.${gb.configured ? "" : " Создать в @BotFather и вписать <span class=\"mono\">TG_GUEST_BOT_TOKEN</span> в .env (не тот же токен, что у рабочего бота)."}</div></div>
-        <div class="card"><h3>Рабочий Telegram-бот</h3>${state(d.telegram_bot.configured, d.telegram_bot.configured ? "Настроен" : "BOT_TOKEN не задан")}
-          <div class="muted small">Уведомления о новых сообщениях из всех каналов (${d.telegram_bot.notify_targets.length ? "чатов: " + d.telegram_bot.notify_targets.length : "выключены"}); ответ на уведомление уходит гостю.</div></div>
-        <div class="card"><h3>Booking.com · Airbnb</h3><div class="muted small">Брони приходят через RealtyCalendar («Интеграции»). Сообщения гостей — в приложениях площадок.</div></div>`;
+      const num = (a) => a.me ? "+" + (a.me.id || "").split("@")[0].split(":")[0] : "";
+      const chats = (n) => n ? plural(n, "чат", "чата", "чатов") : "";
+      const stc = (g, t) => nChip(esc(t), g === true ? "up" : g === false ? "dn" : g === "o" ? "mid" : "");
+      const steps = (...l) => `<ol class="n-steps">${l.map((x) => `<li>${x}</li>`).join("")}</ol>`;
+      const fold = (t, body, open) => `<div class="card"><details ${open ? "open" : ""}><summary>${t}</summary><div class="n-fold">${body}</div></details></div>`;
+      const errLine = (t) => t ? `<div class="gx-note tip">${esc(t)}</div>` : "";
+      const qrBox = (a) => `<div class="n-qr"><img data-qr="${esc(a.id)}" data-st="${esc(a.status || "")}" ${a.id === "main" ? `id="wa-qr"` : ""} src="${esc(a.qr || BLANK)}" alt="QR-код"${a.qr && a.status === "qr" ? "" : ' style="opacity:.25"'} /></div>${steps("На телефоне: WhatsApp → Настройки → Связанные устройства", "«Привязка устройства» и навести камеру на код")}`;
+      const evs = (a) => a.events && a.events.length ? `<details class="small"${a.code && a.code !== 515 ? " open" : ""}><summary>Что отвечает WhatsApp</summary><div class="muted" data-ev="${esc(a.id)}" style="padding-top:6px">${waEvents(a)}</div></details>` : "";
+      let html = "";
+      if (key === "wa") {
+        const wzOn = wz.configured, showQr = !ok && w.qr && admin && (w.direct || !wzOn);
+        const mainSt = ok ? [true, "работает"] : w.status === "offline" ? [wzOn && !w.direct ? null : false, "мост выключен"] : w.status === "qr" || w.status === "logged_out" ? ["o", "ждёт QR"] : ["o", "подключается"];
+        html = nCard("Номера", nRow(nLogo("wa"), num(w) ? esc(num(w)) : "Основной номер", [ok && wzOn && !w.direct ? "ответы идут через Wazzup" : "", chats(w.chats)].filter(Boolean).join(" · "), stc(mainSt[0], mainSt[1]) )
+            + (ok && admin ? nOp("in", "re", "Отключить основной номер", "", `id="wa-off"`, "", "red") : "")
+            + (w.accounts || []).map((a) => { const on = a.status === "connected"; return nRow(nLogo("wa"), num(a) ? esc(num(a)) : esc(a.label || "WhatsApp №" + a.id), [esc(a.label || ""), chats(a.chats)].filter(Boolean).join(" · "), `${stc(on ? true : a.linked ? "o" : null, on ? "работает" : a.linked ? "подключается" : "ждёт QR")}${admin ? `<button class="n-lnk" style="color:var(--red);padding:0" data-wa-off="${esc(a.id)}">${on || a.linked ? "Отключить" : "Отменить"}</button>` : ""}`); }).join(""))
+          + (showQr ? gCard("Отсканируйте код", qrBox({ ...w, id: "main" }) + evs({ ...w, id: "main" })) : !ok && admin && w.events && w.events.length ? gCard("", evs({ ...w, id: "main" })) : "")
+          + (w.accounts || []).filter((a) => admin && a.status !== "connected" && !a.linked).map((a) => gCard(esc(a.label || "WhatsApp №" + a.id), qrBox(a) + evs(a))).join("")
+          + (!ok && w.status === "offline" && !wzOn ? `<div class="gx-note tip">Мост WhatsApp на сервере не запущен. Обычно он поднимается сам за минуту.</div>` : "")
+          + (!ok && !admin && w.status !== "offline" ? `<div class="n-note">QR-код видит администратор.</div>` : "")
+          + (w.multi && admin ? nBt("+ Добавить номер", `id="wa-add"`) : "")
+          + (wzOn && admin ? gCard("", `<label class="n-line"><span><b>Отвечать напрямую</b><small>без Wazzup, бесплатно</small></span><button class="n-sw ${w.direct ? "on" : ""}" id="wa-direct" role="switch" aria-checked="${!!w.direct}" aria-label="Отвечать напрямую"></button></label>`) : "")
+          + (wzOn ? nCard("Wazzup", (wz.channels || []).map((c) => nRow(nDot(c.state === "active" ? "g" : "o"), esc(c.plainId || c.transport || "Канал"), esc(c.transport || ""), c.state && c.state !== "active" ? stc("o", c.state_text || c.state) : stc(true, "работает"))).join("") + `<div style="padding:8px 0 12px">${!wz.ok ? errLine("Ошибка ключа: " + (wz.error || "")) : wz.webhook_ok === false ? errLine("Входящие не приходят: " + (wz.webhook_error || "")) : ""}${wz.send_error ? errLine(`Не отправилось ${dtShort(wz.send_error.at)}: ${wz.send_error.text}`) : ""}${admin ? nLnk("Подключить входящие заново", `id="wz-hook"`) : ""}</div>`)
+            : fold("Подключить через Wazzup", steps("Wazzup → Настройки → Интеграция с CRM → скопировать «Ключ API»", "На сервере в <code>.env</code>: <code>WAZZUP_API_KEY=…</code> и перезапустить")));
+      } else if (key === "tg") {
+        const who = (a) => a.me ? (a.me.phone ? "+" + a.me.phone : a.me.username ? "@" + a.me.username : a.me.name || "") : "";
+        const form = (a) => {
+          if (a.authorized) return "";
+          if (!admin) return `<div class="n-note">Вход выполняет администратор.</div>`;
+          const id = esc(a.id);
+          if (a.password_needed) return nFs(nFl("Пароль двухэтапной защиты", `<input id="tg-pass-${id}" type="password" autocomplete="off" />`), nBt("Войти", `data-tg="pass" data-acc="${id}"`));
+          if (a.pending_phone && !tgAgain[a.id]) return nFs(nFl(`Код из Telegram, ${esc(a.pending_phone)}`, `<input id="tg-code-${id}" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" />`), nBts(nBt("Войти", `data-tg="sign" data-acc="${id}"`), nBt("Другой номер", `data-tg="again" data-acc="${id}"`, "g")));
+          return nFs(nFl("Номер телефона", `<input id="tg-phone-${id}" type="tel" placeholder="+998 90 123 45 67" />`), nBt("Получить код", `data-tg="send" data-acc="${id}"`));
+        };
+        const row = (a, name) => nRow(nLogo("tg"), esc(who(a) || name), [who(a) ? esc((a.me && a.me.name) || name) : "", chats(a.chats)].filter(Boolean).join(" · "), `${a.authorized && !a.error ? stc(true, "работает") : stc("o", a.authorized ? "ошибка" : "нужен вход")}${admin && (a.authorized || a.id !== "main") ? `<button class="n-lnk" style="color:var(--red);padding:0" data-tg="off" data-acc="${esc(a.id)}">${a.authorized ? "Выйти" : a.chats ? "Убрать" : "Отменить"}</button>` : ""}`);
+        const all = [{ ...tg, id: "main", label: "Основной аккаунт" }, ...(tg.accounts || [])];
+        html = !tg.configured ? (tg.session_saved && tg.chats ? `<div class="gx-note tip">Вход сохранён, но сервер не видит ключи. Введите их, и Telegram подключится без кода.</div>` : "")
+            + (admin ? gCard("Ключи Telegram", steps(`Откройте <a href="https://my.telegram.org" target="_blank" rel="noopener">my.telegram.org</a> и войдите рабочим номером`, "API development tools → скопируйте api_id и api_hash") + nFs(nIn("API ID", "tg-api-id", "", `inputmode="numeric" placeholder="12345678"`), nIn("API hash", "tg-api-hash", "", `placeholder="32 знака"`), nBt("Подключить", `id="tg-keys"`))) : `<div class="n-note">Подключает администратор.</div>`)
+          : nCard("Аккаунты", all.map((a) => row(a, a.label)).join("")) + all.filter((a) => a.error).map((a) => errLine(a.error)).join("") + all.filter((a) => !a.authorized).map((a) => gCard(`Вход · ${esc(a.label)}`, form(a))).join("")
+            + (admin && tg.authorized ? nBt("+ Добавить аккаунт", `data-tg="add"`) : "");
+      } else if (key === "bk") {
+        const bk = d.booking_ext || {}, cu = bk.catchup, cl = bk.catchup_last, im = bk.import || {};
+        const good = bk.alive ? (bk.session && bk.session !== "ok" && bk.session !== "expired" ? "o" : true) : bk.last_ping ? false : null;
+        html = nCard("", nRow(nLogo("bk"), "Chrome", bk.alive ? [`версия ${esc(bk.version || "")}`, chats(bk.chats)].filter(Boolean).join(" · ") : bk.last_ping ? `было на связи ${esc(dtShort(bk.last_ping))}` : "", stc(good, bk.alive ? (good === true ? "работает" : "нужен вход") : bk.last_ping ? "нет связи" : "не подключено"))
+            + (bk.alive ? kv([["Непрочитанных", bk.unread || 0], bk.pending ? ["Ждут отправки", bk.pending] : null]) : ""))
+          + (bk.alive && good === "o" ? errLine(bk.session_text) : !bk.alive && bk.last_ping ? `<div class="gx-note tip">Откройте в Chrome вкладку Booking.com → Сообщения и оставьте её открытой.</div>` : "")
+          + (bk.errors && bk.errors.length ? errLine("Последняя ошибка: " + bk.errors[0]) : "")
+          + (admin ? nCard("", nOp("sync", "", "Догрузить пропущенное", cu ? `идёт, перечитано ${cu.found || 0}` : cl ? `последний раз ${esc(dtShort(cl.finished))}` : "за последние 7 дней", `id="bk-catchup" ${cu ? "disabled" : ""}`) + nOp("down", "sky", im.on ? "Остановить импорт истории" : "Импортировать всю историю", im.on ? `прочитано чатов: ${im.done_chats || 0}` : im.finished ? `готово ${esc(dtShort(im.finished))}, чатов: ${im.done_chats || 0}` : "займёт от 10 минут до часа", `id="bk-import" data-on="${im.on ? 1 : ""}"`))
+          + fold("Как установить", steps("В Chrome откройте <code>chrome://extensions</code> и включите «Режим разработчика»", "«Загрузить распакованное расширение» → папка <b>booking-ext</b>", `Значок расширения → Настройки. Адрес <code>${esc((bk.hook_url || "").replace(/\/api\/inbox\/ext$/, "") || location.origin)}</code>, ключ <code>${esc(bk.token || "")}</code>`, "Откройте Booking.com → Сообщения и не закрывайте вкладку", "После обновления CRM нажмите ⟳ на карточке расширения"), !bk.last_ping)
+          + fold("Для разработчика", `${bk.debug ? `<pre class="mono small n-pre">${esc(bk.debug)}</pre>` : ""}${nTa("Селекторы страницы, JSON", "bk-sel", JSON.stringify(bk.selectors || {}, null, 1), `rows="6" class="mono"`)}<div style="margin-top:8px">${nBt("Сохранить селекторы", `id="bk-sel-save"`, "g")}</div>`) : "");
+      } else if (key === "meta") {
+        html = nCard("", nRow(nLogo("ig"), ig.username ? "@" + esc(ig.username) : "Instagram", chats(ig.chats) || "сообщения Директа", stc(ig.configured ? ig.ok : null, !ig.configured ? "не подключён" : ig.ok ? "работает" : "ошибка")) + nRow(nLogo("fb"), esc(fb.page || "Facebook"), chats(fb.chats) || "сообщения странице", stc(fb.configured ? (!fb.ok ? false : fb.subscribed === false ? "o" : true) : null, !fb.configured ? "не подключён" : !fb.ok ? "ошибка" : fb.subscribed === false ? "не подписана" : "работает")))
+          + (ig.configured && !ig.ok ? errLine(ig.error) : "") + (fb.configured && !fb.ok ? errLine(fb.error) : "")
+          + (admin ? nBts(nBt(fb.configured || ig.configured ? "Настроить" : "Подключить", "data-meta"), fb.configured && fb.ok ? nBt(fb.subscribed ? "Подписать заново" : "Подписать страницу", `id="fb-sub"`, "g") : "") : "")
+          + `<div class="n-note">Ответить гостю можно в течение 24 часов после его сообщения. Это правило Meta.</div>`;
+      } else if (key === "cloud") {
+        html = nCard("", nRow(nLogo("wac"), esc(wc.phone || "WhatsApp Cloud API"), [esc(wc.name || ""), chats(wc.chats)].filter(Boolean).join(" · ") || "подключение Meta", stc(wc.configured ? wc.ok : null, !wc.configured ? "не подключён" : wc.ok ? "работает" : "ошибка"))) + (wc.configured && !wc.ok ? errLine(wc.error) : "")
+          + fold("Как подключить", steps("developers.facebook.com → приложение типа Business → продукт WhatsApp", "Привязать номер, который не используется по QR", "Скопировать Phone number ID и постоянный токен", `На сервере в <code>.env</code>: <code>WA_CLOUD_TOKEN</code>, <code>WA_CLOUD_PHONE_ID</code>, <code>META_VERIFY_TOKEN</code>, <code>META_APP_SECRET</code>`, `Webhooks → WhatsApp → адрес <code>${esc(mw.url || "")}</code>, подписаться на messages`), !wc.configured)
+          + `<div class="n-note">Написать первым или спустя 24 часа можно только платным шаблоном. Это правило Meta.</div>`;
+      } else {
+        html = nCard("", nRow(nLogo("tgbot"), gb.me && gb.me.username ? "@" + esc(gb.me.username) : "Бот для гостей", chats(gb.chats) || "отвечаете из CRM", stc(gb.configured ? gb.ok : null, !gb.configured ? "не настроен" : gb.ok ? "работает" : "ошибка")) + nRow(nLogo("tgbot"), "Рабочий бот", d.telegram_bot.notify_targets.length ? `уведомляет чатов: ${d.telegram_bot.notify_targets.length}` : "уведомления выключены", stc(d.telegram_bot.configured, d.telegram_bot.configured ? "работает" : "не настроен")))
+          + (gb.configured && !gb.ok ? errLine(gb.error || "запускается") : "")
+          + (gb.configured ? "" : fold("Как подключить бота для гостей", steps("Создайте бота в @BotFather", "На сервере в <code>.env</code>: <code>TG_GUEST_BOT_TOKEN=…</code>, не тот же, что у рабочего бота")));
+      }
+      $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack("#connections")}<h2 class="n-hideph">${SUBT["channels/" + key] || ""}</h2></div>${html}</div>`;
       if (selPrev !== null && $("bk-sel")) $("bk-sel").value = selPrev;
       const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
-      on("bk-catchup", (e) => busy(e.target, async () => { const r = await post("/channels/booking_ext/catchup", { days: 7 }); toast(`Догрузка запущена с ${dtShort(r.since)} — расширение начнёт в течение минуты`); navigate(); }));
-      on("bk-import", async (e) => { const start = e.target.textContent.startsWith("Импорт"); if (start && !confirm("Запустить импорт всей истории Booking? Это займёт от 10 минут до часа, компьютер с экстранетом должен быть свободен.")) return; try { await post("/channels/booking_ext/import", { on: start }); toast(start ? "Импорт запущен" : "Импорт остановлен"); navigate(); } catch (err) { toast(err.message); } });
+      on("bk-catchup", (e) => busy(e.currentTarget, async () => { const r = await post("/channels/booking_ext/catchup", { days: 7 }); toast(`Догрузка запущена с ${dtShort(r.since)} — расширение начнёт в течение минуты`); navigate(); }));
+      on("bk-import", async (e) => { const start = !$("bk-import").dataset.on; if (start && !confirm("Запустить импорт всей истории Booking? Это займёт от 10 минут до часа, компьютер с экстранетом должен быть свободен.")) return; try { await post("/channels/booking_ext/import", { on: start }); toast(start ? "Импорт запущен" : "Импорт остановлен"); navigate(); } catch (err) { toast(err.message); } });
       on("bk-sel-save", async () => { try { await post("/channels/booking_ext/selectors", { text: $("bk-sel").value }); toast("Селекторы сохранены — расширение подхватит их в течение минуты"); } catch (err) { toast(err.message); } });
-      on("wa-direct", (e) => busy(e.target, async () => { const r = await post("/channels/whatsapp/direct", { on: !w.direct }); toast(r.direct ? (r.status === "connected" ? "Готово: WhatsApp отвечает напрямую" : "Включено — отсканируйте QR-код телефоном") : "Ответы снова идут через Wazzup"); navigate(); }));
+      on("wa-direct", (e) => busy(e.currentTarget, async () => { const r = await post("/channels/whatsapp/direct", { on: !w.direct }); toast(r.direct ? (r.status === "connected" ? "Готово: WhatsApp отвечает напрямую" : "Включено — отсканируйте QR-код телефоном") : "Ответы снова идут через Wazzup"); navigate(); }));
       on("wz-hook", async (e) => { e.target.disabled = true; try { const r = await post("/channels/wazzup/webhook"); toast("Вебхук подключён: " + r.url); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
       $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
       on("fb-sub", (e) => busy(e.target, async () => { const r = await post("/channels/facebook/subscribe"); toast(r.subscribed ? "Страница подписана: сообщения Messenger будут приходить в CRM" : "Запрос отправлен, но подписка не подтверждена — проверьте права токена"); render(); }));
@@ -1210,407 +1093,340 @@
   };
 
   // ---- integrations -------------------------------------------------------------
-  const ratesLine = (r) => !r ? "" : r.rows ? `Тарифы из шахматки: ${r.apartments} кв. по ${esc(dShort(r.to))} · обновлено ${r.synced ? esc(dtShort(r.synced)) : "—"} · ИИ считает стоимость по ним`
-    : r.endpoint === null && r.probe && r.probe.length ? "Тарифы не загружены: календарь не отдал цены — нажмите «Загрузить тарифы», чтобы увидеть подробности" : "Тарифы ещё не загружены — ИИ не сможет называть цены";
-  ROUTES.integrations = async (argTab) => {
-    const seq = S.navSeq;
-    const [d, company, email, push] = await Promise.all([get("/integrations"),
-      get("/company").catch(() => ({ name: "", phone: "", email: "", website: "", address: "", inn: "", bank: "", note: "", currency: "USD" })),
-      get("/email").catch(() => ({ configured: false, log: [] })),
-      get("/push").catch(() => ({ delay: 2, escalate: 10, push: true, telegram: true, mine: 0, total: 0 }))]);  // one round trip instead of four
-    d.company = company; d.email = email; d.push = push;
+  const ratesLine = (r) => !r ? "" : r.rows ? `${r.apartments} кв. по ${esc(dShort(r.to))}, обновлено ${r.synced ? esc(dtShort(r.synced)) : "—"}` : "ещё не загружены, ИИ не назовёт цену";
+  const INT = ["rc", "mail", "server", "req", "flow", "notif", "ai"];
+  ROUTES.integrations = async (tab) => {
+    if (!INT.includes(tab)) { location.replace("#connections"); return; }
+    const seq = S.navSeq, admin = S.me.role === "admin", ro = admin ? "" : "disabled";
+    const page = (back, ...a) => { $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack(back)}<h2 class="n-hideph">${SUBT["integrations/" + tab]}</h2></div>${a.filter(Boolean).join("")}</div>`; };
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    const saver = (id, key, okText) => on(id, "change", async (e) => { const v = e.target.checked; try { await post("/integrations/settings", { [key]: v }); toast(okText ? okText(v) : "Сохранено"); } catch (err) { e.target.checked = !v; toast(err.message); } });
+    if (tab === "ai") { page("#settings", `<div id="ai-tab" class="n-stack"><div class="card">${nEmpty("Загрузка…")}</div></div>`); return renderAiTab(); }
+    if (tab === "server") {
+      page("#connections", `<div class="card" id="up-card"><div class="ch"><h3>Работа</h3></div><div id="up-body" class="muted">Загрузка…</div></div>`, `<div class="card" id="upd-card"><div class="ch"><h3>Обновления</h3></div><div id="upd-body" class="muted">Загрузка…</div></div>`, nCard("", nOp("lock", "", "Закрыть код CRM", "чтобы его видели только вы", `id="repo-close"`)));
+      on("repo-close", "click", () => repoWizard());
+    }
+    if (tab === "mail") {
+      const m = await get("/email").catch(() => ({ configured: false, log: [] })); if (stale(seq)) return;
+      page("#connections", nCard("", nRow(nIc("mail", "or"), esc(m.from || "Почта"), m.configured ? esc(m.host || "") : "письма гостям с документами", nChip(m.configured ? "работает" : "не подключена", m.configured ? "up" : ""))),
+        m.configured ? gCard("Проверка", nFs(nIn("Адрес для пробного письма", "em-test", "", `type="email"`), nBt("Отправить", `id="em-test-go"`))) : gCard("Как подключить", `<div class="n-note">На сервере в <code>.env</code> заполните SMTP_HOST, SMTP_PORT, SMTP_USER и SMTP_PASSWORD. Для Gmail нужен «пароль приложения».</div>`),
+        m.log && m.log.length ? nCard("Отправленные", m.log.map((l) => nRow(nDot(l.status === "sent" ? "g" : "r"), esc(l.subject || "Без темы"), l.status === "sent" ? esc(l.to_addr) : esc((l.error || "").slice(0, 120)), `<small>${esc(dtShort(l.at))}</small>`)).join("")) : "");
+      on("em-test-go", "click", (e) => busy(e.currentTarget, async () => { await post("/email", { to: val("em-test"), subject: "Nova Home CRM — тест", text: "Письмо из CRM работает." }); toast("Письмо отправлено"); navigate(); }));
+      return;
+    }
+    if (tab === "req") {
+      const c = Object.assign({ name: "", phone: "", email: "", website: "", address: "", inn: "", bank: "", note: "", currency: "USD" }, await get("/company").catch(() => ({}))); if (stale(seq)) return;
+      const f = (t, k, at) => nIn(t, "co-" + k, c[k] || "", `${at || ""} ${ro}`);
+      page("#settings", gCard("Компания", nFs(f("Название", "name"), f("Юридическое лицо", "legal"), f("Телефон", "phone", `type="tel"`), nF2(f("Почта", "email", `type="email"`), f("Сайт", "website")), f("ИНН, регистрация", "inn"), f("Адрес", "address"))),
+        gCard("В документах", nFs(nF2(f("Бренд в шапке", "brand"), f("Подпись под ним", "tagline")), f("Объект", "property"), nF2(f("Подписант", "signer"), f("Должность", "signer_title")), nF2(nSel("Валюта", "co-currency", [["USD", "USD $"], ["UZS", "UZS"], ["EUR", "EUR"]].map(([v, t]) => `<option value="${v}" ${c.currency === v ? "selected" : ""}>${t}</option>`).join(""), ro), nFl("Цвет", `<input type="color" id="co-accent" value="${esc(/^#[0-9a-f]{6}$/i.test(c.accent || "") ? c.accent : "#8B7D5A")}" ${ro} />`)))),
+        gCard("Для счёта", nFs(nTa("Банковские реквизиты", "co-bank", c.bank, `rows="4" ${ro}`), nTa("Примечание внизу", "co-note", c.note, `rows="3" ${ro}`))), admin ? nBt("Сохранить", `id="co-save"`) : "");
+      on("co-save", "click", (e) => busy(e.currentTarget, async () => { const b = {}; ["brand", "tagline", "accent", "legal", "property", "signer", "signer_title", "name", "phone", "email", "website", "address", "inn", "currency", "bank", "note"].forEach((k) => { b[k] = val("co-" + k); }); await post("/company", b); toast("Реквизиты сохранены"); }));
+      return;
+    }
+    if (tab !== "server") {
+    const [d, push, tgm] = await Promise.all([get("/integrations"), tab === "notif" ? get("/push").catch(() => ({ delay: 2, escalate: 10, push: true, telegram: true, mine: 0, total: 0 })) : null, tab === "notif" ? get("/me/telegram").catch(() => null) : null]);
     if (stale(seq)) return;
-    const rc = d.realtycalendar;
-    $("main").innerHTML = `<div class="page-head"><h1>Интеграции</h1></div>
-      <div class="seg itabs" id="itabs"><button data-itab="conn">Подключения</button><button data-itab="req">Реквизиты</button><button data-itab="flow">Сценарий заезда</button><button data-itab="notif">Уведомления</button><button data-itab="ai">ИИ-ассистент</button></div>
-      <div class="itab" data-tab="ai" hidden><div id="ai-tab"><div class="card"><div class="muted">Загрузка…</div></div></div></div>
-      <div class="itab" data-tab="conn" hidden>
-      <div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
-        <div><h3>RealtyCalendar</h3><div class="small ${rc.configured ? "ok" : "warn"}">${rc.configured ? "Подключён" : "RC_TOKEN не задан — демо-данные"}</div>
-          <div class="muted small">Броней: ${rc.bookings} · объектов: ${rc.apartments} · каждые ${rc.interval_min} мин · последняя синхронизация: ${rc.last_sync ? esc(dtShort(rc.last_sync)) : "—"}</div>
-          <div class="small ${rc.rates && rc.rates.rows ? "ok" : "warn"}" id="i-rates-line">${ratesLine(rc.rates)}</div></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="i-sync">Синхронизировать сейчас</button>${S.me.role === "admin" ? `<button class="btn" id="i-rates" title="Выгрузить цены за ночь из шахматки на 180 дней вперёд: по ним ИИ-ассистент называет стоимость">Загрузить тарифы</button><button class="btn" id="i-leads" title="Пройти по всем чатам: телефоны и @username из чатов, визиток и текста сообщений — в карточки клиентов; для Telegram заново запросить профили">Собрать контакты из переписок</button><button class="btn" id="i-probe" title="Если в шахматке CRM нет прошлых броней: перебрать статусы броней в RealtyCalendar, найти те, что API скрывает по умолчанию, и запросить их">Проверить статусы RC</button>` : ""}</div></div>
-        <div class="muted small" style="margin-top:10px">Запись в календарь: из карточки брони («Изменить бронь») уходят гость, телефон, сумма, даты, время, заметка. ${rc.push_log && rc.push_log.length ? `Последние записи:` : "Записей пока не было."}</div>
-        ${rc.push_log && rc.push_log.length ? `<table class="table" style="margin-top:6px"><thead><tr><th>Когда</th><th>Бронь</th><th>Что</th><th>Результат</th></tr></thead><tbody>${rc.push_log.map((l) => `<tr><td class="muted small">${esc(dtShort(l.at))}</td><td>#${l.booking_id}</td><td class="small">${esc(l.changes)}</td><td class="${l.status === "ok" ? "ok" : "bad"} small" style="cursor:pointer" title="Нажмите, чтобы показать ответ календаря целиком" onclick="this.textContent=this.dataset.full" data-full="${esc(l.response || "")}">${l.status === "ok" ? "принято" : esc((l.response || "").slice(0, 160)) + ((l.response || "").length > 160 ? "…" : "")}</td></tr>`).join("")}</tbody></table>` : ""}</div>
-      <div class="card"><h3>Email из CRM</h3><div class="small ${d.email.configured ? "ok" : "warn"}">${d.email.configured ? `Настроен: ${esc(d.email.from || "")} через ${esc(d.email.host || "")}` : "Не настроен — заполните SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD в .env (для Gmail — «пароль приложения») и перезапустите сервер"}</div>
-        <div class="muted small" style="margin-top:4px">Письма с PDF-счётом, квитанцией или подтверждением уходят из карточки брони и из карточки клиента.</div>
-        ${d.email.configured ? `<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input class="field" id="em-test" type="email" placeholder="Адрес для тестового письма" style="flex:1;min-width:200px" /><button class="btn" id="em-test-go">Отправить тест</button></div>` : ""}
-        ${d.email.log && d.email.log.length ? `<table class="table" style="margin-top:8px"><thead><tr><th>Когда</th><th>Кому</th><th>Тема</th><th>Статус</th></tr></thead><tbody>${d.email.log.map((l) => `<tr><td class="muted small">${esc(dtShort(l.at))}</td><td class="small">${esc(l.to_addr)}</td><td class="small">${esc(l.subject || "")}</td><td class="${l.status === "sent" ? "ok" : "bad"} small">${l.status === "sent" ? "отправлено" : esc((l.error || "").slice(0, 120))}</td></tr>`).join("")}</tbody></table>` : ""}</div>
-      ${S.me.role === "admin" ? `<div class="card" id="upd-card"><h3>Обновления</h3><div class="small" id="upd-body">Загрузка…</div></div>` : ""}
-      ${S.me.role === "admin" ? `<div class="card" id="up-card"><h3>Работа сервера</h3><div class="muted small" id="up-body">Загрузка…</div></div>` : ""}
-      <div class="card"><h3>Карточка гостя → RealtyCalendar</h3><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="i-rcc" ${d.settings.rc_sync_clients ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> При изменении гостя в CRM или в чате отправлять данные в его текущие и будущие брони: имя, телефон, email, доп. телефон — в поля гостя; статус, язык, Instagram, Telegram, город, особенности — блоком «--- CRM ---» в примечание к брони</label></div>
-      <div class="card"><h3>Telegram Mini App</h3><div class="small ${d.telegram.configured ? "ok" : "bad"}">${d.telegram.configured ? "Бот настроен" : "BOT_TOKEN не задан"}</div><div class="muted small">${esc(d.telegram.webapp_url || "")}</div></div>
-      <div class="card"><h3>Healthchecks.io</h3><div class="small ${d.healthchecks.configured ? "ok" : "muted"}">${d.healthchecks.configured ? "Подключён" : "Не настроен — уведомления о выключенном компьютере не придут"}</div></div>
-      </div>
-      <div class="itab" data-tab="req" hidden>
-      <div class="card"><h3>Реквизиты компании (для счетов и подтверждений)</h3>
-        <div class="form-row c3"><div><label class="lbl">Бренд (шапка)</label><input class="field" id="co-brand" value="${esc(d.company.brand || "")}" /></div><div><label class="lbl">Подпись под брендом</label><input class="field" id="co-tagline" value="${esc(d.company.tagline || "")}" /></div><div><label class="lbl">Цвет акцента</label><input class="field" id="co-accent" value="${esc(d.company.accent || "#8B7D5A")}" /></div></div>
-        <div class="form-row"><div><label class="lbl">Название</label><input class="field" id="co-name" value="${esc(d.company.name)}" /></div><div><label class="lbl">Юр. лицо</label><input class="field" id="co-legal" value="${esc(d.company.legal || "")}" /></div></div>
-        <div class="form-row c3"><div><label class="lbl">Объект (в подтверждении)</label><input class="field" id="co-property" value="${esc(d.company.property || "")}" /></div><div><label class="lbl">Подписант</label><input class="field" id="co-signer" value="${esc(d.company.signer || "")}" /></div><div><label class="lbl">Должность</label><input class="field" id="co-signer_title" value="${esc(d.company.signer_title || "")}" /></div></div>
-        <div class="form-row"><div><label class="lbl">Телефон</label><input class="field" id="co-phone" value="${esc(d.company.phone)}" /></div><div></div></div>
-        <div class="form-row"><div><label class="lbl">Email</label><input class="field" id="co-email" value="${esc(d.company.email)}" /></div><div><label class="lbl">Сайт</label><input class="field" id="co-website" value="${esc(d.company.website)}" /></div></div>
-        <div class="form-row"><div><label class="lbl">Адрес</label><input class="field" id="co-address" value="${esc(d.company.address)}" /></div><div><label class="lbl">ИНН / регистрация</label><input class="field" id="co-inn" value="${esc(d.company.inn)}" /></div></div>
-        <div class="form-row"><div><label class="lbl">Банковские реквизиты (в счёте)</label><textarea class="field" id="co-bank" rows="3">${esc(d.company.bank)}</textarea></div><div><label class="lbl">Примечание внизу документа</label><textarea class="field" id="co-note" rows="3">${esc(d.company.note)}</textarea></div></div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><select class="field" id="co-currency" style="width:auto"><option value="USD" ${d.company.currency === "USD" ? "selected" : ""}>USD $</option><option value="UZS" ${d.company.currency === "UZS" ? "selected" : ""}>UZS</option><option value="EUR" ${d.company.currency === "EUR" ? "selected" : ""}>EUR</option></select><button class="btn" id="co-save" ${S.me.role !== "admin" ? "disabled" : ""}>Сохранить реквизиты</button></div></div>
-      </div>
-      <div class="itab" data-tab="flow" hidden>
-      <div class="card"><h3>Задачи из броней</h3><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="i-auto" ${d.settings.auto_tasks ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Создавать задачи «Заезд» и «Выезд» на день заезда/выезда (выключено: список задач — только то, что добавили люди и ассистент)</label></div>
-      <div class="card"><h3>Время заезда и выезда</h3><div class="muted small">Стандартное время дома. Подставляется везде, где в брони время не указано: план подготовки, чек-листы, напоминания гостю, документы.</div>
-        <div style="display:flex;gap:10px;align-items:end;margin-top:8px;flex-wrap:wrap"><div><label class="lbl">Заезд с</label><input class="field" id="i-ci" type="time" value="${esc(d.settings.checkin_time || "14:00")}" ${S.me.role !== "admin" ? "disabled" : ""} /></div><div><label class="lbl">Выезд до</label><input class="field" id="i-co" type="time" value="${esc(d.settings.checkout_time || "11:00")}" ${S.me.role !== "admin" ? "disabled" : ""} /></div><button class="btn" id="i-times" ${S.me.role !== "admin" ? "disabled" : ""}>Сохранить</button></div></div>
-      <div class="card"><h3>Пропущенные звонки WhatsApp</h3>
-        <div class="muted small">Гость позвонил, никто не ответил — в чате появляется «📞 Пропущенный звонок», чат ждёт ответа, а гостю уходит сообщение на его языке: по-русски — русскоязычным (язык в карточке RU/UZ или номер +7, +998, +996, +992, +993, +994, +375, +374), остальным — по-английски. Не чаще раза в 2 часа на один чат. Автоответ самого приложения WhatsApp Business на телефоне лучше выключить, чтобы гость не получал два сообщения.</div>
-        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="i-mc" ${d.settings.missed_call_reply ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Отвечать на пропущенный звонок автоматически</label>
-        <div style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:10px"><div><label class="lbl">По-русски</label><textarea class="field" id="i-mc-ru" rows="3" ${S.me.role !== "admin" ? "disabled" : ""}>${esc(d.settings.missed_call_ru || "")}</textarea></div><div><label class="lbl">English</label><textarea class="field" id="i-mc-en" rows="3" ${S.me.role !== "admin" ? "disabled" : ""}>${esc(d.settings.missed_call_en || "")}</textarea></div></div>
-        <div style="margin-top:8px"><button class="btn" id="i-mc-save" ${S.me.role !== "admin" ? "disabled" : ""}>Сохранить тексты</button></div></div>
-      <div class="card"><h3>Автосообщения во все каналы гостя</h3><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="i-allch" ${d.settings.auto_all_channels ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Шаблоны этапов и автосообщения уходят во все чаты гостя сразу: WhatsApp, Telegram, Instagram, Booking — все, что привязаны к брони, к его сделке или найдены по его номеру. Выключено — только в один, основной чат</label></div>
-      <div class="card"><h3>Сделки из сообщений</h3><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="i-deal" ${d.settings.auto_deal ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Входящее сообщение от нового контакта создаёт сделку в первом этапе воронки; сообщение по существующей сделке поднимает её наверх</label></div>
-      <div class="card" id="steps-card"><h3>Сообщения и этапы по брони</h3><div class="muted small">Что CRM пишет гостю и какие задачи ставит менеджеру на каждом этапе — настраивается в разделе <a href="#auto">Автосообщения</a>.</div></div>
-      <div class="card" id="apt-card"><h3>Квартиры для ассистента: фото и описание</h3>
-        <div class="muted small">Ассистент отправляет гостю фото квартиры и описывает её по этому описанию.</div>
-        <div class="table-wrap" style="margin-top:8px"><table class="table apt-table" id="apt-table"><thead><tr><th>Квартира</th><th>Фото</th><th>Описание для гостей</th></tr></thead><tbody><tr><td class="muted" colspan="7">Загрузка…</td></tr></tbody></table></div>
-        <div style="margin-top:8px"><button class="btn" id="apt-save" ${S.me.role !== "admin" ? "disabled" : ""}>Сохранить квартиры</button></div></div>
-      </div>
-      <div class="itab" data-tab="notif" hidden>
-      <div class="card"><h3>Уведомления о сообщениях</h3>
-        <div class="muted small">Гость написал → в браузере сразу звук и всплывашка. Если через <b>N минут</b> никто не ответил, на телефоны и компьютеры ответственного (или всех, если ответственного нет) приходит push, и в Telegram владельцу уходит сообщение. Если ответа нет ещё через <b>M минут</b>, push с пометкой ⚠️ приходит всем администраторам. 0 в первом поле — слать сразу.</div>
-        <div style="display:flex;gap:10px;align-items:end;margin-top:8px;flex-wrap:wrap"><div><label class="lbl">Push через, мин</label><input class="field" id="n-delay" type="number" min="0" max="120" value="${esc(d.push.delay)}" style="width:110px" ${S.me.role !== "admin" ? "disabled" : ""} /></div><div><label class="lbl">Эскалация ещё через, мин</label><input class="field" id="n-esc" type="number" min="0" max="240" value="${esc(d.push.escalate)}" style="width:110px" ${S.me.role !== "admin" ? "disabled" : ""} /></div>
-          <label style="display:flex;gap:6px;align-items:center;padding-bottom:10px"><input type="checkbox" id="n-push" ${d.push.push ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Push на устройства</label><label style="display:flex;gap:6px;align-items:center;padding-bottom:10px"><input type="checkbox" id="n-tg" ${d.push.telegram ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Telegram владельцу</label><button class="btn" id="n-save" ${S.me.role !== "admin" ? "disabled" : ""}>Сохранить</button></div>
-        <div class="muted small" style="margin-top:8px">Устройств с включёнными push: ${d.push.total}, из них ваших: ${d.push.mine}. Включить на этом устройстве: ссылка «Уведомления на этом устройстве» под вашим именем в меню. iPhone: сначала добавить CRM на экран «Домой» (Поделиться → На экран «Домой»), затем открыть с экрана и включить. <button class="btn sm" id="n-test">Тест на мои устройства</button></div></div>
-      <div class="card"><h3>Отчёт о заездах для горничных</h3><div class="muted small">Каждое утро список «кто во сколько заезжает» (время из пометок в чатах, иначе из брони, иначе «14:00 (не уточнено)») уходит в рабочие Telegram-чаты. Изменилось время после отправки — список в чате редактируется и приходит строка «🔄 A-207: приедет в 20:30 (было 14:00)». Вечерний план на завтра (22:00) тоже показывает эти времена. Кнопка «Отправить в рабочий чат» есть на Главной.</div>
-        <div style="display:flex;gap:10px;align-items:end;margin-top:8px;flex-wrap:wrap"><div><label class="lbl">Время отправки</label><input class="field" id="rp-time" type="time" value="${esc(d.settings.report_time || "09:00")}" ${S.me.role !== "admin" ? "disabled" : ""} /></div>
-          <div style="flex:1;min-width:220px"><label class="lbl">ID Telegram-чатов через запятую <span class="muted">(пусто — ${esc(d.settings.report_targets_default || "чаты уведомлений бота")})</span></label><input class="field" id="rp-ids" value="${esc(d.settings.report_chat_ids || "")}" placeholder="-1001234567890, 123456789" ${S.me.role !== "admin" ? "disabled" : ""} /></div>
-          <label style="display:flex;gap:6px;align-items:center;padding-bottom:10px"><input type="checkbox" id="rp-auto" ${d.settings.report_auto ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Слать автоматически</label><button class="btn" id="rp-save" ${S.me.role !== "admin" ? "disabled" : ""}>Сохранить</button></div>
-        <div class="muted small" style="margin-top:6px">ID группы: добавьте бота в группу и напишите в ней /id, либо посмотрите в «Пользователи → Telegram». Для WhatsApp-группы используйте «Копировать» на Главной.</div></div>
-      </div>`;
-    // four tabs instead of one 5000-px page; the choice survives a reload within the session
-    const showTab = (name) => {
-      if (!$("main").querySelector(`.itab[data-tab="${name}"]`)) name = "conn";
-      $("main").querySelectorAll(".itab").forEach((el) => { el.hidden = el.dataset.tab !== name; });
-      $("itabs").querySelectorAll("[data-itab]").forEach((b) => b.classList.toggle("is-on", b.dataset.itab === name));
-      try { sessionStorage.setItem("crm_itab", name); } catch (e) { /* ignore */ }
-    };
-    let tab = argTab || "conn"; if (!argTab) { try { tab = sessionStorage.getItem("crm_itab") || "conn"; } catch (e) { /* ignore */ } }
-    showTab(tab);
-    $("itabs").addEventListener("click", (e) => { const b = e.target.closest("[data-itab]"); if (b) showTab(b.dataset.itab); });
-    const lb = $("i-leads"); if (lb) lb.addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/leads/backfill"); const t = r.telegram || {}; toast(`Чатов: ${r.chats}, телефонов найдено в переписках: ${r.phones_found}${t.ok ? `, Telegram-профилей обновлено: ${t.updated} из ${t.checked}` : t.error ? ` · Telegram: ${t.error}` : ""}`); }));
-    $("i-sync").addEventListener("click", (e) => { const btn = e.currentTarget; busy(btn, async () => { btn.textContent = "Синхронизация…"; try { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); } finally { btn.textContent = "Синхронизировать сейчас"; } navigate(); }); });
-    const rb = $("i-rates"); if (rb) rb.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+    const set = d.settings || {};
+    if (tab === "rc") {
+      const rc = d.realtycalendar;
+      page("#connections", nTiles(nTile({ ic: "cal", v: (rc.bookings || 0).toLocaleString("ru-RU"), t: "броней" }), nTile({ ic: "bed", c: "sky", v: rc.apartments || 0, t: "квартир" })),
+        rc.configured ? "" : `<div class="gx-note tip">Нет RC_TOKEN на сервере: показаны демо-данные.</div>`,
+        nCard("", nOp("sync", "", "Обновить брони", rc.last_sync ? `последний раз ${esc(dtShort(rc.last_sync))}, дальше сами каждые ${rc.interval_min} мин` : "", `id="i-sync"`) + (admin ? nOp("money", "gr", "Загрузить цены", `<span id="i-rates-line">${ratesLine(rc.rates)}</span>`, `id="i-rates"`) + nOp("user", "sky", "Собрать контакты из переписок", "телефоны и @username в карточки гостей", `id="i-leads"`) + nOp("search", "or", "Проверить статусы броней", "если не видно прошлых броней", `id="i-probe"`) : "")),
+        gCard("", nLine("Отправлять изменения гостя", "имя, телефон и заметки уходят в его брони", nSw(set.rc_sync_clients, `id="i-rcc" ${ro}`))),
+        rc.push_log && rc.push_log.length ? nCard("Последние записи в календарь", rc.push_log.map((l, i) => nRow(nDot(l.status === "ok" ? "g" : "r"), `Бронь ${l.booking_id}`, esc(l.changes), `<small>${esc(dtShort(l.at))}</small>`, `data-pl="${i}"`)).join("")) : "");
+      onMain((e) => { const b = e.target.closest("[data-pl]"); if (!b) return; const l = rc.push_log[+b.dataset.pl]; openSheet(`Бронь ${l.booking_id}`, esc(dtShort(l.at)), `${nChip(l.status === "ok" ? "принято" : "ошибка", l.status === "ok" ? "up" : "dn")}<div class="n-text">${esc(l.changes)}</div>${l.response ? `<div class="n-text mono small">${esc(l.response)}</div>` : ""}`); });
+      saver("i-rcc", "rc_sync_clients");
+    }
+    if (tab === "flow") {
+      page("#settings", gCard("Обычное время", nFs(nF2(nFl("Заезд с", `<input id="i-ci" type="time" value="${esc(set.checkin_time || "14:00")}" ${ro} />`), nFl("Выезд до", `<input id="i-co" type="time" value="${esc(set.checkout_time || "11:00")}" ${ro} />`)))),
+        gCard("Пропущенный звонок WhatsApp", nLine("Ответить гостю сообщением", "на его языке, не чаще раза в 2 часа", nSw(set.missed_call_reply, `id="i-mc" ${ro}`)) + `<details style="margin-top:10px" ${admin ? "" : "hidden"}><summary>Текст ответа</summary><div class="n-fs" style="padding-top:10px">${nTa("По-русски", "i-mc-ru", set.missed_call_ru, `rows="3"`)}${nTa("English", "i-mc-en", set.missed_call_en, `rows="3"`)}${nBt("Сохранить текст", `id="i-mc-save"`)}</div></details>`),
+        gCard("Само", nLine("Сделка из нового чата", "первое сообщение создаёт сделку", nSw(set.auto_deal, `id="i-deal" ${ro}`)) + nLine("Писать во все чаты гостя", "выключено: только в основной", nSw(set.auto_all_channels, `id="i-allch" ${ro}`))),
+        `<div id="apt-card">${nCard("Квартиры", nEmpty("Загрузка…"))}</div>`, nCard("", nOp("auto", "", "Сообщения по этапам заезда", "что и когда получает гость", `href="#auto"`)));
+      const times = async () => { try { await post("/integrations/settings", { checkin_time: val("i-ci"), checkout_time: val("i-co") }); S.times = [val("i-ci"), val("i-co")]; toast("Время сохранено"); } catch (err) { toast(err.message); } };
+      on("i-ci", "change", times); on("i-co", "change", times);
+      saver("i-deal", "auto_deal"); saver("i-allch", "auto_all_channels"); saver("i-mc", "missed_call_reply", (v) => v ? "Автоответ включён" : "Автоответ выключен");
+      on("i-mc-save", "click", (e) => busy(e.currentTarget, async () => { await post("/integrations/settings", { missed_call_ru: $("i-mc-ru").value, missed_call_en: $("i-mc-en").value }); toast("Сохранено"); }));
+      aptsCard(admin);
+    }
+    if (tab === "notif") {
+      const st = ($("notif-state").textContent || "").replace(/^·\s*/, "").replace(" ✓", "");
+      page("#settings", nCard("Мне", nOp("bell", "", "Это устройство", esc(st || "выключены"), `id="n-dev"`) + nOp("chat", "sky", "Telegram", tgm && tgm.linked ? "что присылать" : "не привязан", `id="n-tgm"`, tgm && tgm.linked ? undefined : nChip("привязать", "mid") + chev)) ,
+        gCard("", nLine("Звук в браузере", "", nSw($("notif-sound").checked, `id="n-sound"`))),
+        admin ? gCard("Чат без ответа", nFs(nF2(nIn("Напомнить, минут", "n-delay", push.delay, `type="number" min="0" max="120" inputmode="numeric"`), nIn("Руководителю, минут", "n-esc", push.escalate, `type="number" min="0" max="240" inputmode="numeric"`))) + `<div style="margin-top:12px">${nLine("На телефоны и компьютеры", `подключено: ${push.total}`, nSw(push.push, `id="n-push"`))}${nLine("Владельцу в Telegram", "", nSw(push.telegram, `id="n-tg"`))}</div>`) : "",
+        admin ? gCard("Утренний список заездов", nLine("Отправлять горничным", "кто и во сколько приезжает", nSw(set.report_auto, `id="rp-auto"`)) + `<div class="n-fs" style="margin-top:12px">${nFl("Время", `<input id="rp-time" type="time" value="${esc(set.report_time || "09:00")}" />`)}${nIn("Номера чатов Telegram", "rp-ids", set.report_chat_ids || "", `placeholder="${esc(set.report_targets_default || "чаты бота")}"`)}</div>`) : "",
+        admin ? nBt("Сохранить", `id="n-save"`) : "", nBt("Проверить на моих устройствах", `id="n-test"`, "g"));
+      on("n-dev", "click", () => { $("notif-allow").click(); setTimeout(() => { if (!stale(seq) && $("n-dev")) $("n-dev").querySelector("small").textContent = ($("notif-state").textContent || "").replace(/^·\s*/, "").replace(" ✓", "") || "выключены"; }, 2500); });
+      on("n-tgm", "click", () => telegramLink()); on("n-sound", "change", () => $("notif-sound").click());
+      on("n-save", "click", (e) => busy(e.currentTarget, async () => { await post("/push/settings", { delay: parseInt(val("n-delay"), 10), escalate: parseInt(val("n-esc"), 10), push: $("n-push").checked, telegram: $("n-tg").checked }); await post("/integrations/settings", { report_time: val("rp-time"), report_chat_ids: val("rp-ids"), report_auto: $("rp-auto").checked }); toast("Сохранено"); }));
+      on("n-test", "click", (e) => busy(e.currentTarget, async () => { const r = await post("/push/test"); toast(r.sent ? `Отправлено на ${plural(r.sent, "устройство", "устройства", "устройств")}` : "У вас нет устройств с уведомлениями"); }));
+    }
+    on("i-leads", "click", (e) => busy(e.currentTarget, async () => { const r = await post("/leads/backfill"); const t = r.telegram || {}; toast(`Чатов: ${r.chats}, телефонов найдено: ${r.phones_found}${t.ok ? `, профилей Telegram: ${t.updated} из ${t.checked}` : t.error ? ` · Telegram: ${t.error}` : ""}`); }));
+    on("i-sync", "click", (e) => busy(e.currentTarget, async () => { toast("Обновляю…"); const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }));
+    on("i-rates", "click", (e) => busy(e.currentTarget, async () => {
       const r = await post("/rc/rates/sync");
-      $("i-rates-line").textContent = ratesLine(r.status); $("i-rates-line").className = "small " + (r.status && r.status.rows ? "ok" : "warn");
-      if (r.ok) { toast(`Тарифы загружены: ${r.rows} цен (${r.endpoint})`); return; }
-      modal(`<h2>Тарифы не загрузились</h2><p class="muted small">Ни один из известных запросов к календарю не вернул цены. Пришлите этот список разработчику: по нему он добавит нужный запрос.</p>
-        <table class="table"><thead><tr><th>Запрос</th><th>Ответ</th><th>Цен</th><th>Примечание</th></tr></thead><tbody>${(r.probe || []).map((d) => `<tr><td class="mono small">${esc(d.name)}</td><td>${esc(d.status == null ? "—" : d.status)}</td><td>${d.rows}</td><td class="muted small">${esc((d.note || "").slice(0, 120))}</td></tr>`).join("")}</tbody></table>
-        <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
+      if ($("i-rates-line")) $("i-rates-line").textContent = ratesLine(r.status);
+      if (r.ok) { toast(`Загружено цен: ${r.rows}`); return; }
+      openSheet("Цены не загрузились", "покажите этот список разработчику", `<div>${(r.probe || []).map((x) => nRow(nDot(x.rows ? "g" : "r"), esc(x.name), esc((x.note || "").slice(0, 120)), `<small>${esc(x.status == null ? "—" : x.status)}</small>`)).join("")}</div>`);
     }));
-    $("i-auto").addEventListener("change", async (e) => { try { await post("/integrations/settings", { auto_tasks: e.target.checked }); toast("Сохранено"); } catch (err) { toast(err.message); } });
-    $("co-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/company", { brand: val("co-brand"), tagline: val("co-tagline"), accent: val("co-accent"), legal: val("co-legal"), property: val("co-property"), signer: val("co-signer"), signer_title: val("co-signer_title"), name: val("co-name"), phone: val("co-phone"), email: val("co-email"), website: val("co-website"), address: val("co-address"), inn: val("co-inn"), bank: $("co-bank").value, note: $("co-note").value, currency: val("co-currency") }); toast("Реквизиты сохранены"); }));
-    const et = $("em-test-go"); if (et) et.addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/email", { to: val("em-test"), subject: "Nova Home CRM — тест", text: "Письмо из CRM работает." }); toast("Тестовое письмо отправлено"); navigate(); }));
-    $("n-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/push/settings", { delay: parseInt(val("n-delay"), 10), escalate: parseInt(val("n-esc"), 10), push: $("n-push").checked, telegram: $("n-tg").checked }); toast("Сохранено"); }));
-    $("n-test").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/push/test"); toast(r.sent ? `Отправлено на ${r.sent} устр.` : "У вас нет устройств с включёнными push"); }));
-    $("i-times").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/integrations/settings", { checkin_time: val("i-ci"), checkout_time: val("i-co") }); S.times = [val("i-ci"), val("i-co")]; toast("Сохранено"); }));
-    $("i-rcc").addEventListener("change", async (e) => { try { await post("/integrations/settings", { rc_sync_clients: e.target.checked }); toast("Сохранено"); } catch (err) { toast(err.message); } });
-    $("rp-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/integrations/settings", { report_time: val("rp-time"), report_chat_ids: val("rp-ids"), report_auto: $("rp-auto").checked }); toast("Сохранено"); }));
-    $("i-mc").addEventListener("change", async (e) => { try { await post("/integrations/settings", { missed_call_reply: e.target.checked }); toast(e.target.checked ? "Автоответ на звонки включён" : "Автоответ на звонки выключен"); } catch (err) { toast(err.message); } });
-    $("i-mc-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/integrations/settings", { missed_call_ru: $("i-mc-ru").value, missed_call_en: $("i-mc-en").value }); toast("Сохранено"); }));
-    $("i-allch").addEventListener("change", async (e) => { try { await post("/integrations/settings", { auto_all_channels: e.target.checked }); toast("Сохранено"); } catch (err) { toast(err.message); } });
+    on("i-probe", "click", (e) => busy(e.currentTarget, async () => {
+      const r = await post("/integrations/rc_probe");
+      openSheet("Статусы броней", `${dShort(r.from)} – ${dShort(r.to)}, загружено ${r.synced}`, `<div class="n-note">CRM запрашивает: ${esc((r.request || []).join(", "))}</div><div>${r.rows.map((x) => nRow(nDot(x.error ? "r" : x.events ? "g" : ""), esc(x.status), x.error ? esc(x.error) : esc(Object.entries(x.seen || {}).map(([k, v]) => `${k}: ${v}`).join(", ")), `<b>${x.events}</b>`)).join("")}</div>`, "", true);
+    }));
+    return;
+    }
     const renderUpd = (u) => {
       if (!$("upd-body")) return;
       const avail = u.remote && u.remote.version;
-      $("upd-body").innerHTML = u.docker
-        ? `<div>Сейчас: <b>v${u.current}</b> · облачный сервер</div><div class="muted small" style="margin-top:4px">Новая версия ставится сама в течение 10 минут после выпуска; если она не запустится за 4 минуты, сервер вернёт предыдущую. Данные, .env и входы WhatsApp/Telegram не трогаются.</div>`
-        : !u.configured
-        ? `<div class="muted">Самообновление выключено: в <code>.env</code> нет <span class="mono">GITHUB_TOKEN</span>. Как получить: github.com › Settings › Developer settings › Personal access tokens › Fine-grained tokens › Generate new token. Repository access: «Only select repositories» › <b>${esc(u.repo)}</b>. Permissions › Repository › <b>Contents: Read-only</b>. Срок — максимальный. Скопировать токен в <code>.env</code>: <span class="mono">GITHUB_TOKEN=…</span> и запустить <code>restart_all.bat</code>.</div>`
-        : `<div>Сейчас: <b>v${u.current}</b>${avail ? ` · на GitHub: <b>v${u.remote.version}</b>${u.available ? ' <span class="tag green">есть обновление</span>' : ' <span class="tag">последняя</span>'}` : ""}${u.error ? ` · <span class="bad">${esc(u.error)}</span>` : ""}</div>
-          <div class="muted small" style="margin-top:4px">${!u.auto ? "Автообновление выключено (UPDATE_AUTO=0)." : u.when === "night" ? `Ночью в ${esc(u.time)} сервер сам ставит новую версию и перезапускается, вам придёт сообщение в Telegram.` : "Новая версия ставится сама в течение 10 минут после выпуска; сервер перезапускается примерно на минуту, вам придёт сообщение в Telegram. Если новая версия не запустится, через 4 минуты автоматически вернётся предыдущая."}${u.skip_version ? ` <span class="bad">v${u.skip_version} не запустилась и была откатана.</span>` : ""} Данные, .env и сессия WhatsApp не трогаются; перед заменой файлов сохраняется копия старой версии.${u.windows ? "" : " Перезапуск после обновления — вручную."}</div>
-          ${u.last ? `<div class="muted small" style="margin-top:4px">Последнее: ${esc(dtShort(u.last.at))} · ${u.last.rollback ? "откат " + esc(u.last.rollback) : `v${u.last.from} → v${u.last.to}, файлов ${u.last.files}`}</div>` : ""}
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" id="upd-check">Проверить</button>${u.available ? `<button class="btn primary sm" id="upd-go">Обновить до v${u.remote.version}</button>` : ""}${u.backups && u.backups.length ? `<button class="btn sm" id="upd-back" title="${esc(u.backups[0])}">Откатить на предыдущую</button>` : ""}</div>
-          ${u.log && u.log.length ? `<details class="small" style="margin-top:6px"><summary class="muted">Журнал</summary><div class="muted" style="white-space:pre-wrap">${esc(u.log.slice().reverse().join("\n"))}</div></details>` : ""}`;
+      $("upd-body").className = "";
+      $("upd-body").innerHTML = u.docker ? kv([["Версия", `v${esc(u.current)}`], ["Новые версии", "ставятся сами"]])
+        : !u.configured ? `<div class="n-note">Чтобы новые версии ставились сами, нужен GITHUB_TOKEN в <code>.env</code>: github.com → Settings → Developer settings → Fine-grained tokens, репозиторий ${esc(u.repo)}, права Contents: Read-only.</div>`
+        : `${kv([["Версия", `v${esc(u.current)}`], avail ? ["На GitHub", `v${esc(u.remote.version)}`] : null, ["Новые версии", !u.auto ? "вручную" : u.when === "night" ? `ночью в ${esc(u.time)}` : "ставятся сами"], u.last ? ["Последнее", `${esc(dtShort(u.last.at))} ${u.last.rollback ? "· откат" : `· v${u.last.to}`}`] : null])}
+          ${u.error ? `<div class="gx-note tip">${esc(u.error)}</div>` : ""}${u.skip_version ? `<div class="gx-note tip">v${u.skip_version} не запустилась и была откачена.</div>` : ""}
+          <div style="margin-top:12px">${nBts(u.available ? nBt(`Обновить до v${u.remote.version}`, `id="upd-go"`) : nBt("Проверить", `id="upd-check"`, "g"), u.backups && u.backups.length ? nBt("Вернуть прошлую", `id="upd-back"`, "g") : "")}</div>
+          ${u.log && u.log.length ? `<details class="small" style="margin-top:10px"><summary>Журнал</summary><div class="muted" style="white-space:pre-wrap;padding-top:6px">${esc(u.log.slice().reverse().join("\n"))}</div></details>` : ""}`;
       const c = $("upd-check"); if (c) c.addEventListener("click", (e) => busy(e.currentTarget, async () => renderUpd(await get("/update?check=1"))));
       const g = $("upd-go"); if (g) g.addEventListener("click", (e) => { if (!confirm(`Обновить сервер до v${u.remote.version}? Он перезапустится, CRM будет недоступна около минуты.`)) return; busy(e.currentTarget, async () => { const r = await post("/update/apply", {}); toast(r.updated ? `Установлена v${r.to}. Сервер перезапускается — обновите страницу через минуту` : (r.reason || "Нечего обновлять")); }); });
       const b = $("upd-back"); if (b) b.addEventListener("click", (e) => { if (!confirm(`Вернуть предыдущую версию (${u.backups[0]})? Сервер перезапустится.`)) return; busy(e.currentTarget, async () => { await post("/update/rollback", {}); toast("Откат выполнен. Сервер перезапускается — обновите страницу через минуту"); }); });
     };
-    if ($("upd-body")) get("/update?check=1").then(renderUpd).catch((err) => { if ($("upd-body")) $("upd-body").textContent = err.message; });
-    if ($("up-body")) get("/uptime").then((u) => {
+    get("/update?check=1").then(renderUpd).catch((err) => { if ($("upd-body")) $("upd-body").textContent = err.message; });
+    get("/uptime").then((u) => {
       if (!$("up-body")) return;
-      const K = { bsod: ["синий экран", "red"], power: ["аварийное выключение", "red"], crash: ["ошибка сервера", "red"], planned: ["плановое", ""], sleep: ["сон", "orange"], unknown: ["выключен", "orange"] };
-      $("up-body").innerHTML = `Работает без перерыва: <b>${esc(u.uptime)}</b> · за 30 дней перерывов: <b>${u.month.count}</b>, всего ${esc(u.month.human)} (доступность ${u.month.availability}%).${u.windows ? "" : ""}
-        ${u.outages.length ? `<div class="table-wrap" style="margin-top:8px"><table class="table"><thead><tr><th>Не работал</th><th>Сколько</th><th>Что это было</th><th>Причина</th></tr></thead><tbody>${u.outages.map((o) => `<tr><td class="small">${esc(dtShort(o.down_from))} – ${esc(dtShort(o.up_at))}</td><td>${o.minutes < 60 ? o.minutes + " мин" : Math.floor(o.minutes / 60) + " ч " + (o.minutes % 60) + " мин"}</td><td><span class="tag ${(K[o.kind] || K.unknown)[1]}">${(K[o.kind] || K.unknown)[0]}</span></td><td class="small" style="white-space:normal">${esc(o.reason || "")}${o.details ? `<details><summary class="muted">журнал</summary><div class="muted" style="white-space:pre-wrap">${esc(o.details.replace(/ \| /g, "\n"))}</div></details>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div style="margin-top:6px">Перерывов пока не зафиксировано. Учёт идёт с момента установки этой версии: при каждом запуске сервер сравнивает время с последней отметкой и записывает причину из журнала Windows.</div>`}`;
+      const K = { bsod: ["синий экран", "r"], power: ["отключение питания", "r"], crash: ["ошибка", "r"], planned: ["плановый", ""], sleep: ["сон", "o"], unknown: ["выключен", "o"] };
+      const len = (m) => m < 60 ? m + " мин" : Math.floor(m / 60) + " ч " + (m % 60) + " мин";
+      $("up-body").className = "";
+      $("up-body").innerHTML = `<div class="n-t3">${nT3([[comma(u.month.availability) + "%", "за 30 дней"], [u.month.count, plural(u.month.count, "перерыв", "перерыва", "перерывов").replace(/^\d+\s*/, "")], [esc(u.uptime), "без остановки"]])}</div>${u.outages.length ? `<div style="margin-top:10px">${u.outages.map((o, i) => { const k = K[o.kind] || K.unknown; return nRow(nDot(k[1]), esc(dtShort(o.down_from)), k[0], `<b>${len(o.minutes)}</b>`, `data-ou="${i}"`); }).join("")}</div>` : ""}`;
+      $("up-body").onclick = (e) => { const b = e.target.closest("[data-ou]"); if (!b) return; const o = u.outages[+b.dataset.ou]; openSheet((K[o.kind] || K.unknown)[0], `${esc(dtShort(o.down_from))} – ${esc(dtShort(o.up_at))}`, `${o.reason ? `<div class="n-text">${esc(o.reason)}</div>` : ""}${o.details ? `<div class="n-text small">${esc(o.details.replace(/ \| /g, "\n"))}</div>` : ""}${!o.reason && !o.details ? nEmpty("Причина неизвестна") : ""}`); };
     }).catch(() => { if ($("up-body")) $("up-body").textContent = "Не удалось загрузить"; });
-    const pr = $("i-probe"); if (pr) pr.addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const r = await post("/integrations/rc_probe");
-      modal(`<h2>Статусы броней в RealtyCalendar</h2><p class="muted small">Запросы за ${esc(dShort(r.from))} – ${esc(dShort(r.to))}. Теперь CRM запрашивает статусы: <b>${esc((r.request || []).join(", "))}</b>. Синхронизировано броней: ${r.synced}.</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Статус в запросе</th><th>Ответ</th><th>Броней</th><th>Статусы в ответе</th></tr></thead><tbody>${r.rows.map((x) => `<tr class="${x.events ? "" : "muted"}"><td>${esc(x.status)}</td><td>${x.error ? `<span class="bad">${esc(x.error)}</span>` : x.http}</td><td>${x.events}</td><td class="small">${esc(Object.entries(x.seen || {}).map(([k, v]) => `${k}: ${v}`).join(", "))}</td></tr>`).join("")}</tbody></table></div>
-        <div class="row-actions"><button class="btn primary" data-close>Закрыть</button></div>`, true);
-    }));
-    $("i-deal").addEventListener("change", async (e) => { try { await post("/integrations/settings", { auto_deal: e.target.checked }); toast("Сохранено"); } catch (err) { toast(err.message); } });
-    renderAiTab();
-    // apartments table: door codes, keys, Wi-Fi
-    (async () => {
-      let ai, photos = []; try { [ai, photos] = await Promise.all([get("/apartments/info"), get("/apartments/photos").catch(() => [])]); } catch (err) { if ($("apt-table")) $("apt-table").querySelector("tbody").innerHTML = `<tr><td colspan="8" class="bad">${esc(err.message)}</td></tr>`; return; }
-      if (!$("apt-table")) return;
-      const nPhotos = (a) => photos.filter((p) => p.apartment === a).length;
-      const ro = S.me.role !== "admin";
-      const F = ["descr"];
-      const label = (r) => r.kind === "all" ? "<b>Все квартиры</b>" : r.kind === "block" ? `<b>Блок ${esc(r.apartment)}</b>` : esc(r.apartment);
-      $("apt-table").querySelector("tbody").innerHTML = ai.items.map((r) => `<tr data-apt="${esc(r.apartment)}"><td>${label(r)}</td><td><button class="btn sm" data-photos="${esc(r.apartment)}" title="Фото квартиры: ассистент отправляет их гостю вместе с предложением">📷 ${nPhotos(r.apartment) || "добавить"}</button></td>${F.map((f) => `<td><input class="field sm" data-f="${f}" value="${esc(r[f] || "")}" placeholder="${f === "descr" ? (r.kind === "apt" ? "студия, 2 гостя, 7 этаж, вид на парк" : "общее для блока") : r.kind === "apt" ? "как у блока" : r.kind === "block" ? "как у всех" : "—"}" ${ro ? "disabled" : ""} ${f === "descr" ? 'style="min-width:180px"' : ""} /></td>`).join("")}</tr>`).join("");
-      $("apt-table").addEventListener("click", (e) => { const b = e.target.closest("[data-photos]"); if (b) photosModal(b.dataset.photos, b); });
-      async function photosModal(apt, btn) {
-        const ro = S.me.role !== "admin";
-        const render = async () => {
-          const all = await get("/apartments/photos"); const mine = all.filter((p) => p.apartment === apt);
-          if (btn) btn.textContent = `📷 ${mine.length || "добавить"}`;
-          $("ph-list").innerHTML = mine.length ? mine.map((p) => `<div style="position:relative;display:inline-block;margin:0 8px 8px 0"><img src="${esc(p.url)}" style="height:110px;border-radius:8px;display:block" alt="" />${ro ? "" : `<button class="btn sm" data-phdel="${p.id}" style="position:absolute;top:4px;right:4px">✕</button>`}</div>`).join("") : `<div class="muted small">Фото пока нет</div>`;
-        };
-        modal(`<h2>Фото · ${esc(apt === "*" ? "все квартиры" : apt.length === 1 ? "блок " + apt : apt)}</h2>
-          <div class="muted small">Ассистент отправляет гостю все фото квартиры (до 30) альбомом, когда предлагает её. Если у квартиры нет своих фото, берутся фото блока. JPG, PNG или WebP до 8 МБ. Порядок — как загружали.</div>
-          <div id="ph-list" style="margin-top:10px"></div>
-          ${ro ? "" : `<input type="file" id="ph-file" accept="image/jpeg,image/png,image/webp" multiple style="margin-top:6px" />`}
-          <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
-        await render();
-        if (ro) return;
-        $("ph-file").addEventListener("change", async (e) => {
-          for (const f of Array.from(e.target.files || [])) {
-            try { const res = await fetch(`${API}/apartments/${encodeURIComponent(apt)}/photos`, { method: "POST", body: f, headers: { "Content-Type": f.type }, credentials: "same-origin" }); if (!res.ok) { const d = await res.json().catch(() => ({})); toast(d.detail || "Ошибка " + res.status); } }
-            catch (err) { toast(err.message); }
-          }
-          e.target.value = ""; await render();
-        });
-        $("ph-list").addEventListener("click", async (e) => { const d = e.target.closest("[data-phdel]"); if (!d || !confirm("Удалить фото?")) return; await del(`/apartments/photos/${d.dataset.phdel}`); await render(); });
-      }
-      $("apt-save").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-        const items = Array.from($("apt-table").querySelectorAll("tr[data-apt]")).map((tr) => { const o = { apartment: tr.dataset.apt }; F.forEach((f) => { o[f] = tr.querySelector(`[data-f="${f}"]`).value.trim(); }); return o; });
-        await post("/apartments/info", { items }); toast("Квартиры сохранены");
-      }));
-    })();
   };
+  // apartments: code, Wi-Fi, description and photos the assistant and the messages use
+  async function aptsCard(admin) {
+    let ai, photos = [];
+    try { [ai, photos] = await Promise.all([get("/apartments/info"), get("/apartments/photos").catch(() => [])]); } catch (err) { if ($("apt-card")) $("apt-card").innerHTML = nCard("Квартиры", nEmpty(esc(err.message))); return; }
+    if (!$("apt-card")) return;
+    const name = (r) => r.kind === "all" ? "Все квартиры" : r.kind === "block" ? `Блок ${esc(r.apartment)}` : esc(r.apartment);
+    const pics = (a) => photos.filter((p) => p.apartment === a);
+    const has = (r, f) => r[f] || ai.items.some((x) => x[f] && (x.kind === "all" || (x.kind === "block" && r.apartment.startsWith(x.apartment))));
+    const row = (r, i) => { const n = pics(r.apartment).length, own = r.kind === "apt"; const miss = own ? [!has(r, "descr") && "описания", !n && !pics(r.apartment[0]).length && "фото"].filter(Boolean) : [];
+      return nRow(own ? nAp(r.apartment) : nIc("home"), own ? (r.descr ? esc(r.descr) : "Описание и фото") : name(r), own ? (miss.length ? "нет " + miss.join(" и ") : n ? plural(n, "фото", "фото", "фото") : "фото блока") : "общее для всех", `${own ? nDot(miss.length ? "o" : "g") : ""}${chev}`, `data-ai="${i}"`); };
+    $("apt-card").innerHTML = nCard("Квартиры", ai.items.map(row).join(""));
+    $("apt-card").onclick = (e) => { const b = e.target.closest("[data-ai]"); if (b) open(ai.items[+b.dataset.ai]); };
+    function open(r) {
+      const ro = admin ? "" : "disabled";
+      openSheet(name(r), r.kind === "apt" ? "" : "если у квартиры пусто, берётся отсюда", `${nFs(nTa("Описание для гостя", "ap-descr", r.descr, `rows="3" placeholder="студия, 2 гостя, 7 этаж, вид на парк" ${ro}`), nF2(nIn("Код двери", "ap-door_code", r.door_code, ro), nIn("Wi-Fi", "ap-wifi", r.wifi, ro)), nF2(nIn("Ключи при заезде", "ap-keys_in", r.keys_in, ro), nIn("Ключи при выезде", "ap-keys_out", r.keys_out, ro)), nIn("Ещё важное", "ap-note", r.note, ro))}
+        <div><div class="n-hd"><span>Фото</span>${admin ? `<label class="n-lnk" style="cursor:pointer">+ Добавить<input type="file" id="ph-file" accept="image/jpeg,image/png,image/webp" multiple hidden /></label>` : ""}</div><div id="ph-list" class="n-ph"></div></div>${admin ? nBt("Сохранить", `id="ap-go"`) : ""}`);
+      const paint = () => { if ($("ph-list")) $("ph-list").innerHTML = pics(r.apartment).map((p) => `<div><img src="${esc(p.url)}" alt="" loading="lazy" />${admin ? `<button data-phdel="${p.id}" aria-label="Удалить фото">${gi("no")}</button>` : ""}</div>`).join("") || `<div class="n-note">Пока нет. ИИ отправляет их гостю вместе с предложением.</div>`; };
+      paint();
+      if (!admin) return;
+      const reload = async () => { photos = await get("/apartments/photos"); paint(); $("apt-card") && ($("apt-card").innerHTML = nCard("Квартиры", ai.items.map(row).join(""))); };
+      $("ph-file").addEventListener("change", async (e) => {
+        for (const f of Array.from(e.target.files || [])) {
+          try { const res = await fetch(`${API}/apartments/${encodeURIComponent(r.apartment)}/photos`, { method: "POST", body: f, headers: { "Content-Type": f.type }, credentials: "same-origin" }); if (!res.ok) { const x = await res.json().catch(() => ({})); toast(x.detail || "Ошибка " + res.status); } } catch (err) { toast(err.message); }
+        }
+        e.target.value = ""; await reload();
+      });
+      $("ph-list").onclick = async (e) => { const x = e.target.closest("[data-phdel]"); if (!x || !confirm("Удалить фото?")) return; try { await del(`/apartments/photos/${x.dataset.phdel}`); await reload(); } catch (err) { toast(err.message); } };
+      // the whole row goes back: the server replaces it, a field left out would be erased
+      $("ap-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { const row1 = { apartment: r.apartment }; ["descr", "door_code", "wifi", "keys_in", "keys_out", "note"].forEach((k) => { row1[k] = val("ap-" + k); }); ai = await post("/apartments/info", { items: [row1] }); closeModal(); toast("Сохранено"); await reload(); }));
+    }
+  }
 
   // ---- AI assistant: settings + stats (Integrations → ИИ-ассистент) ------------------------
   async function renderAiTab() {
     const box = $("ai-tab"); if (!box) return;
     const ro = S.me.role !== "admin";
     let st, cfg;
-    try { [st, cfg] = await Promise.all([get("/ai/stats"), ro ? null : get("/ai/settings")]); } catch (err) { box.innerHTML = `<div class="card"><div class="bad">${esc(err.message)}</div></div>`; return; }
-    const money = (v) => "$" + Number(v || 0).toFixed(2);
-    const MODE = { off: "Выключен — включается в шапке отдельного чата", draft: "Черновики во всех чатах — ИИ предлагает, отправляет менеджер", auto: "Отвечает сам во всех чатах, сложное передаёт человеку" };
-    const su = st.setup || {};
-    const rates = st.rates && st.rates.rows;
-    const row = (ok, text, fix) => `<div class="ai-check ${ok ? "ok" : ""}"><span class="ai-check__i">${ok ? "✓" : "○"}</span><span>${text}${!ok && fix ? ` <span class="muted">— ${fix}</span>` : ""}</span></div>`;
-    const checklist = `
-      ${row(su.key, "Ключ API задан", "раздел «Подключение» ниже")}
-      ${row(rates, rates ? `Тарифы из шахматки: ${st.rates.apartments} кв. до ${esc(dShort(st.rates.to))}` : "Тарифы из шахматки", "Подключения → RealtyCalendar → «Загрузить тарифы»; без них ИИ не называет цены")}
-      ${row(su.knowledge, "База знаний заполнена", "раздел «Что он знает»: предоплата, оплата, регистрация, ЗАГС, парковка")}
-      ${row(su.descr >= Math.min(3, su.apartments || 3), `Описания квартир: ${su.descr || 0} из ${su.apartments || 0}`, "Сценарий заезда → таблица квартир → «Описание для гостей»")}
-      ${row(su.photos > 0, `Фото квартир: ${su.photos || 0} кв.`, "Сценарий заезда → таблица квартир → 📷")}
-      ${row(su.style, "Переписки изучены", "кнопка «Изучить переписки» в разделе «Обучение»")}
-      ${row(su.openai, "Голосовые расшифровываются", "ключ OpenAI в разделе «Подключение»; без него голосовые ИИ не слышит")}`;
-    const sec = (id, title, sub, body, open) => `<details class="card ai-sec" id="${id}" ${open ? "open" : ""}><summary><b>${title}</b><span class="muted small"> — ${sub}</span></summary><div class="ai-sec__body">${body}</div></details>`;
-    const saveBtn = `<div class="row-actions" style="position:static;margin-top:10px"><button class="btn primary" data-ai-save>Сохранить</button></div>`;
-    box.innerHTML = `
-      <div class="card"><h3>ИИ-ассистент</h3>
-        <div class="muted small">Читает переписку, карточку гостя, брони и шахматку; простые вопросы и подбор квартиры закрывает сам, заявку передаёт менеджеру, спорное — человеку. Режим сейчас: <b>${esc(MODE[st.mode] || st.mode)}</b>. Как только в чате пишет человек, ИИ молчит ${esc(cfg ? cfg.ai_pause_hours : "2")} ч.</div>
-        <div class="ai-checks">${checklist}</div>
-        <div class="grid c3" style="margin-top:10px"><div class="stat" style="cursor:default"><b>${money(st.month.cost)}</b><span>в этом месяце из ${money(st.budget)} · сегодня ${money(st.today.cost)}</span></div>
-          <div class="stat" style="cursor:default"><b>${st.month.sent || 0}</b><span>ответил сам · черновиков ${st.month.drafts || 0}</span></div>
-          <div class="stat" style="cursor:default"><b>${st.month.handover || 0}</b><span>передал человеку · ошибок ${st.month.errors || 0}</span></div></div>
-        ${st.budget_left <= 0 && st.enabled ? `<div class="bad small" style="margin-top:6px">Лимит месяца исчерпан: авто-режим работает как черновики до следующего месяца или до повышения лимита.</div>` : ""}</div>
-      ${cfg ? sec("ai-s-conn", "Подключение", "ключи и проверка", `
-        <div class="form-row"><div><label class="lbl">Ключ API Anthropic <span class="muted">— console.anthropic.com → API keys</span></label><input class="field" id="ai-key" type="password" placeholder="${cfg.key_set ? "ключ сохранён — вставьте новый, чтобы заменить" : "sk-ant-…"}" autocomplete="off" /></div>
-          <div><label class="lbl">Ключ OpenAI для голосовых <span class="muted">— platform.openai.com; ≈0,3 ¢ за минуту речи</span></label><input class="field" id="ai-openai" type="password" placeholder="${cfg.openai_key_set ? "ключ сохранён — вставьте новый, чтобы заменить" : "sk-…"}" autocomplete="off" /></div></div>
-        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="ai-transcribe" ${cfg.ai_transcribe === "1" ? "checked" : ""} /> Расшифровывать входящие голосовые в текст (видит команда, читает ассистент)</label>
-        <div class="row-actions" style="position:static;margin-top:10px"><button class="btn primary" data-ai-save>Сохранить</button><button class="btn" id="ai-test">Проверить ключ</button></div>`, !cfg.key_set) : ""}
-      ${cfg ? sec("ai-s-mode", "Режим работы", "где и как отвечает", `
-        <label class="lbl">Режим по умолчанию</label><select class="field" id="ai-mode">${["off", "draft", "auto"].map((m) => `<option value="${m}" ${cfg.ai_mode === m ? "selected" : ""}>${MODE[m]}</option>`).join("")}</select>
-        <div class="muted small" style="margin:6px 0 10px">Для теста оставьте «Выключен» и включите ИИ в шапке одного чата. Кнопка ✨ в чате готовит черновик в любом режиме.</div>
-        <div class="form-row c3"><div><label class="lbl">Дожим через, ч <span class="muted">— гость замолчал после предложения; 0 = не напоминать</span></label><input class="field" id="ai-followup" type="number" min="0" step="0.5" value="${esc(cfg.ai_followup_hours)}" /></div>
-          <div><label class="lbl">Пауза после ответа человека, ч</label><input class="field" id="ai-pause" type="number" min="0" step="0.5" value="${esc(cfg.ai_pause_hours)}" /></div>
-          <div><label class="lbl">Лимит расходов в месяц, $</label><input class="field" id="ai-budget" type="number" min="0" step="1" value="${esc(cfg.ai_budget)}" /></div></div>
-        <div class="form-row c3"><div><label class="lbl">Каналы <span class="muted">— wa, tg, wztg, wz, ig, bk</span></label><input class="field" id="ai-channels" value="${esc(cfg.ai_channels)}" /></div>
-          <div><label class="lbl">Курс доллара, сум <span class="muted">— для цен в сумах</span></label><input class="field" id="ai-usd" type="number" min="1" step="1" value="${esc(cfg.usd_rate)}" /></div>
-          <div><label class="lbl">Глубина обдумывания ответа</label><select class="field" id="ai-effort">${[["low", "быстро и дёшево"], ["medium", "обычно (рекомендуется)"], ["high", "максимально вдумчиво, дороже"]].map(([k, v]) => `<option value="${k}" ${cfg.ai_effort === k ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>
-        ${saveBtn}`, true) : ""}
-      ${cfg ? sec("ai-s-know", "Что он знает", "только отсюда и из CRM он берёт факты", `
-        <label class="lbl">База знаний <span class="muted">— условия, оплата, адрес, частые вопросы</span></label><textarea class="field" id="ai-knowledge" rows="10" placeholder="Обязательно заполните (иначе ассистент передаёт такие вопросы менеджеру):\n1. Предоплата: размер, способ, условия возврата.\n2. Оплата при заселении: наличные (сумы/доллары), Uzcard/Humo, Click/Payme, Visa.\n3. Регистрация иностранцев (E-mehmon): кто оформляет, что нужно, срок, цена.\n4. ЗАГС для местных пар. 5. Парковка. 6. Дети, животные, курение.\n7. Ранний заезд / поздний выезд. 8. Скидки: за какой срок и сколько ассистент может предложить сам.\n9. Документы для командированных. 10. Отзывы, канал с фото, адрес, как добраться, трансфер.\nПример:\nПредоплата: 30% на карту, остальное при заселении.\nРанний заезд: по возможности, бесплатно с 12:00 при свободной квартире.\nТрансфер из аэропорта: 15 $.">${esc(cfg.ai_knowledge)}</textarea>
-        <div class="muted small" style="margin-top:8px">Цены и свободные даты он берёт из шахматки RealtyCalendar (Подключения → «Загрузить тарифы»), описания и фото квартир — из таблицы квартир во вкладке «Сценарий заезда». Сюда их писать не нужно.</div>
-        ${cfg.ai_facts ? `<label class="lbl" style="margin-top:10px">Факты из прошлых переписок <span class="muted">— что команда отвечала гостям; собрано автоматически, проверьте</span></label><textarea class="field" id="ai-facts" rows="6">${esc(cfg.ai_facts)}</textarea>
-        <div class="muted small" style="margin-top:4px">Если всё верно — <a href="#" id="ai-facts-move">перенести в базу знаний</a>; ненужное просто удалите из текста.</div>` : `<textarea id="ai-facts" hidden>${esc(cfg.ai_facts || "")}</textarea>`}
-        ${saveBtn}`, true) : ""}
-      ${cfg ? sec("ai-s-learn", "Обучение", "переписки, стиль, уроки", `
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn" id="ai-learn">Изучить переписки</button><span class="muted small">Читает прошлые ответы команды: примеры «вопрос → ответ» (сейчас ${st.examples}), памятка о стиле по каждому менеджеру и факты для базы знаний. Один раз после установки и раз в месяц.</span></div>
-        <label class="lbl" style="margin-top:10px">Памятка о стиле команды <span class="muted">— написана ИИ по вашим ответам, можно править</span></label><textarea class="field" id="ai-style" rows="5" placeholder="Пока пусто — нажмите «Изучить переписки»">${esc(cfg.ai_style || "")}</textarea>
-        <h4 style="margin:14px 0 4px">Уроки · ${(st.lessons || []).filter((l) => l.active).length}</h4>
-        <div class="muted small">Записываются сами, когда менеджер исправил черновик, ответил после ИИ иначе или поставил 👎. Активные входят в каждый запрос.</div>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input class="field" id="ai-lesson-text" placeholder="Свой урок одной фразой: «Если гость пишет „брат“ — это обращение»" style="flex:1;min-width:240px" /><button class="btn" id="ai-lesson-add">Добавить</button></div>
-        ${(st.lessons || []).length ? `<div class="table-wrap" style="margin-top:8px"><table class="table"><thead><tr><th>Урок</th><th>Откуда</th><th>Когда</th><th></th></tr></thead><tbody>${st.lessons.map((l) => `<tr class="${l.active ? "" : "muted"}"><td class="small" style="white-space:normal;min-width:260px">${esc(l.text)}</td><td class="small">${{ correction: "правка менеджера", dislike: "👎", manual: "вручную" }[l.source] || esc(l.source || "")}${l.chat_id ? ` · <a href="#messages/${l.chat_id}">чат</a>` : ""}</td><td class="muted small">${esc(dtShort(l.at))}</td><td class="small" style="white-space:nowrap"><button class="btn sm" data-lesson="${l.id}" data-act="${l.active ? "off" : "on"}">${l.active ? "Выключить" : "Включить"}</button> <button class="btn sm" data-lesson="${l.id}" data-act="del">Удалить</button></td></tr>`).join("")}</tbody></table></div>` : ""}
-        ${saveBtn}`, true) : ""}
-      ${cfg ? sec("ai-s-adv", "Для продвинутых", "модели, правила, методика продаж — менять не обязательно", `
-        <div class="form-row c3"><div><label class="lbl">Модель ответов</label><select class="field" id="ai-model">${Object.entries(cfg.models).map(([k, v]) => `<option value="${k}" ${cfg.ai_model === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
-          <div><label class="lbl">Модель сортировки, памяти и уроков</label><select class="field" id="ai-model-triage">${Object.entries(cfg.models).map(([k, v]) => `<option value="${k}" ${cfg.ai_model_triage === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
-          <div><label class="lbl">Макс. ответов ИИ подряд без результата</label><input class="field" id="ai-turns" type="number" min="1" max="30" value="${esc(cfg.ai_max_turns)}" /></div></div>
-        <label class="lbl" style="margin-top:8px">Правила <span class="muted">— кто он, язык, честность, когда звать человека</span></label><textarea class="field" id="ai-rules" rows="8">${esc(cfg.ai_rules)}</textarea>
-        <label class="lbl" style="margin-top:8px">Методика продаж <span class="muted">— как вести к брони и отвечать на возражения (docs/AI-SALES-PLAYBOOK.md); <a href="#" id="ai-playbook-reset">вернуть по умолчанию</a></span></label><textarea class="field" id="ai-playbook" rows="8">${esc(cfg.ai_playbook)}</textarea>
-        ${saveBtn}`, false) : ""}
-      ${sec("ai-s-log", "Журнал", `последние действия ИИ · ${st.month.n || 0} за месяц`, st.recent.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Когда</th><th>Чат</th><th>Что</th><th>Результат</th><th>$</th></tr></thead><tbody>${st.recent.map((r) => `<tr><td class="muted small">${esc(dtShort(r.at))}</td><td>${r.chat_id ? `<a href="#messages/${r.chat_id}">${esc(r.chat_name || r.push_name || "#" + r.chat_id)}</a>` : "—"}</td><td class="small">${esc(r.kind)} · ${esc(r.model || "")}</td><td class="small ${r.error ? "bad" : ""}">${esc(r.decision || "")}${r.error ? " · " + esc(r.error) : ""}${r.text ? `<div class="muted" style="max-width:420px;white-space:pre-wrap">${esc(r.text.slice(0, 220))}${r.text.length > 220 ? "…" : ""}</div>` : ""}</td><td class="small">${Number(r.cost || 0).toFixed(4)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="muted">Пока ничего: задайте ключ, включите ИИ в одном чате и напишите в него.</div>`, false)}`;
-    if (!cfg) return;
-    const save = async () => {
-      const body = { ai_mode: val("ai-mode"), ai_model: val("ai-model"), ai_model_triage: val("ai-model-triage"), ai_budget: val("ai-budget"), ai_channels: val("ai-channels"),
-        ai_pause_hours: val("ai-pause"), ai_max_turns: val("ai-turns"), ai_rules: $("ai-rules").value, ai_knowledge: $("ai-knowledge").value, usd_rate: val("ai-usd"), ai_effort: val("ai-effort"),
-        ai_style: $("ai-style").value, ai_transcribe: $("ai-transcribe").checked ? "1" : "0", ai_playbook: $("ai-playbook").value, ai_followup_hours: val("ai-followup"), ai_facts: $("ai-facts").value };
-      if ($("ai-key").value.trim()) body.api_key = $("ai-key").value.trim();
-      if ($("ai-openai").value.trim()) body.openai_key = $("ai-openai").value.trim();
-      const open = Array.from(box.querySelectorAll("details.ai-sec")).filter((d) => d.open).map((d) => d.id);
-      await post("/ai/settings", body); toast("Сохранено"); await renderAiTab();
-      open.forEach((id) => { const d = $(id); if (d) d.open = true; });
+    try { [st, cfg] = await Promise.all([get("/ai/stats"), ro ? null : get("/ai/settings")]); } catch (err) { box.innerHTML = `<div class="card">${nEmpty(esc(err.message))}</div>`; return; }
+    const money = (v) => "$" + comma(Number(v || 0).toFixed(2));
+    const MODE = { off: ["Выкл.", "Молчит. Включить можно в отдельном чате"], draft: ["Черновики", "Предлагает ответ, отправляет менеджер"], auto: ["Сам", "Отвечает сам, сложное передаёт человеку"] };
+    const su = st.setup || {}, rates = st.rates && st.rates.rows;
+    const left = (n) => `осталось ${n}`;
+    // [done, name, what is missing, where to fix]
+    const checks = [
+      [su.key, "Ключ для ИИ", "без него не работает", "keys"], [rates, "Цены из шахматки", "без них не назовёт стоимость", "#integrations/rc"], [su.knowledge, "База знаний", "предоплата, оплата, парковка", "know"],
+      [su.descr >= Math.min(3, su.apartments || 3), "Описания квартир", left(Math.max(0, (su.apartments || 0) - (su.descr || 0))), "#integrations/flow"], [su.photos > 0, "Фото квартир", "нечего отправить гостю", "#integrations/flow"],
+      [su.style, "Стиль команды", "изучите переписки", "learn"], [su.openai, "Голосовые сообщения", "нужен ключ OpenAI", "keys"]];
+    const done = checks.filter((c) => c[0]).length;
+    box.innerHTML = `${nTiles(nTile({ hero: 1, ic: "money", v: money(st.month.cost), t: `из ${money(st.budget)} за месяц` }), nTile({ ic: "chat", c: "gr", v: st.month.sent || 0, t: "ответил сам", chip: st.month.handover ? nChip(`${st.month.handover} передал людям`) : "" }))}
+      ${st.budget_left <= 0 && st.enabled ? `<div class="gx-note tip">Лимит месяца исчерпан: до следующего месяца ИИ готовит только черновики.</div>` : ""}
+      ${gCard("Как работает", `${nSeg(Object.keys(MODE).map((k) => [k, MODE[k][0]]), st.mode, "aim", 1, "ai-mode")}<div class="n-note" style="margin-top:12px" id="ai-mode-note">${(MODE[st.mode] || ["", ""])[1]}</div>`)}
+      ${gCard("Готовность", `<div class="n-ah" style="padding-top:0"><div>Настроено<b>${done} из ${checks.length}</b></div><span class="gx-line"><i style="width:${Math.round(100 * done / checks.length)}%"></i></span></div>${checks.filter((c) => !c[0]).map((c) => nOp("no", "re", c[1], c[2], ro ? "" : c[3][0] === "#" ? `href="${c[3]}"` : `data-ais="${c[3]}"`)).join("")}`)}
+      ${cfg ? nCard("", nOp("bulb", "or", "Что он знает", "условия, оплата, частые вопросы", `data-ais="know"`) + nOp("quote", "sky", "Обучение", `уроков: ${(st.lessons || []).filter((l) => l.active).length}`, `data-ais="learn"`) + nOp("clock", "gr", "Когда отвечать", "паузы, напоминания, каналы", `data-ais="when"`) + nOp("lock", "", "Ключи и бюджет", "", `data-ais="keys"`) + nOp("gear", "", "Правила и продажи", "для опытных", `data-ais="adv"`)) : ""}
+      ${nCard("", nOp("doc", "", "Журнал", `за месяц: ${st.month.n || 0}`, `data-ais="log"`))}`;
+    const again = async () => { closeModal(); await renderAiTab(); };
+    // a sheet saves only its own fields: data-k = the name of the setting
+    const go = nBt("Сохранить", `id="ai-save"`);
+    const form = (title, sub, body) => {
+      openSheet(title, sub, body, "", true);
+      const b = $("ai-save"); if (b) b.addEventListener("click", () => busy(b, async () => { const o = {}; $("modal-card").querySelectorAll("[data-k]").forEach((el) => { const v = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value; if (/key$/.test(el.dataset.k)) { if (v.trim()) o[el.dataset.k] = v.trim(); } else o[el.dataset.k] = v; }); await post("/ai/settings", o); toast("Сохранено"); await again(); }));
     };
-    box.querySelectorAll("[data-ai-save]").forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, save)));
-    const mv = $("ai-facts-move"); if (mv) mv.addEventListener("click", async (e) => { e.preventDefault(); const f = $("ai-facts").value.trim(); if (!f) return; $("ai-knowledge").value = ($("ai-knowledge").value.trim() + "\n\n" + f).trim(); $("ai-facts").value = ""; await save(); });
-    $("ai-playbook-reset").addEventListener("click", async (e) => { e.preventDefault(); if (!confirm("Заменить текст методики на версию по умолчанию?")) return; try { await post("/ai/settings", { ai_playbook: " " }); toast("Методика по умолчанию"); renderAiTab(); } catch (err) { toast(err.message); } });
-    $("ai-test").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/ai/test"); toast(`Ключ работает: ${r.model} ответила «${r.text}» за $${Number(r.cost).toFixed(5)}`); }));
-    $("ai-learn").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/ai/learn"); toast(r.ok ? `Прочитано ответов: ${r.messages}, новых примеров: ${r.imported}, памятка о стиле записана${r.facts && r.facts.ok ? ", факты из переписок собраны" : ""}` : `Примеров: +${r.imported}. Памятка: ${r.error || "не составлена"}`); renderAiTab(); }));
-    $("ai-lesson-add").addEventListener("click", (e) => busy(e.currentTarget, async () => { const t = val("ai-lesson-text"); if (!t) return; await post("/ai/lessons", { text: t }); toast("Урок добавлен"); renderAiTab(); }));
-    box.querySelectorAll("[data-lesson]").forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const id = b.dataset.lesson, act = b.dataset.act;
-      if (act === "del" && !confirm("Удалить урок?")) return;
-      await post(`/ai/lessons/${id}`, act === "del" ? { delete: true } : { active: act === "on" }); renderAiTab();
-    })));
+    const SHEETS = {
+      know: () => {
+        form("Что он знает", "цены и даты берёт из шахматки сам", `${nTa("Условия и частые вопросы", "ai-knowledge", cfg.ai_knowledge, `data-k="ai_knowledge" rows="12" placeholder="Предоплата: 30% на карту, остальное при заселении.\nОплата: наличные, Uzcard, Visa.\nРегистрация иностранцев: …\nПарковка: …\nРанний заезд: …\nТрансфер из аэропорта: 15 $."`)}
+          ${cfg.ai_facts ? nTa("Нашёл в переписках, проверьте", "ai-facts", cfg.ai_facts, `data-k="ai_facts" rows="6"`) + nLnk("Перенести в условия", `id="ai-facts-move"`) : ""}${go}`);
+        const mv = $("ai-facts-move"); if (mv) mv.addEventListener("click", () => { const f = $("ai-facts").value.trim(); if (!f) return; $("ai-knowledge").value = ($("ai-knowledge").value.trim() + "\n\n" + f).trim(); $("ai-facts").value = ""; toast("Перенёс — нажмите «Сохранить»"); });
+      },
+      learn: () => {
+        form("Обучение", "", `${nBt("Изучить переписки", `id="ai-learn"`, "g")}<div class="n-note">Прочитает ответы команды и запомнит стиль. Достаточно раз в месяц.</div>
+          ${nTa("Стиль команды", "ai-style", cfg.ai_style || "", `data-k="ai_style" rows="5" placeholder="появится после изучения"`)}${go}
+          <div><div class="n-hd"><span>Уроки</span></div><div class="n-bar" style="margin:6px 0"><div style="flex:1">${nIn("Новый урок", "ai-lesson-text", "", `placeholder="«Брат» — это обращение"`)}</div>${nRb("ai-lesson-add", "plus", "Добавить урок", "p")}</div>
+          ${(st.lessons || []).map((l) => nRow("", esc(l.text), [{ correction: "правка менеджера", dislike: "не понравился ответ", manual: "добавлен вручную" }[l.source] || esc(l.source || ""), esc(dtShort(l.at))].filter(Boolean).join(" · "), `<span class="n-ch">•••</span>`, `data-lesson="${l.id}"`, l.active ? "" : "off").replace('class="m"', 'class="m wrap"')).join("") || nEmpty("Записываются сами, когда менеджер поправил ответ ИИ")}</div>`);
+        $("ai-learn").addEventListener("click", (e) => busy(e.currentTarget, async () => { toast("Читаю переписки…"); const r = await post("/ai/learn"); toast(r.ok ? `Прочитано ответов: ${r.messages}, новых примеров: ${r.imported}` : `Примеров: +${r.imported}. ${r.error || ""}`); await again(); }));
+        $("ai-lesson-add").addEventListener("click", (e) => busy(e.currentTarget, async () => { const t = val("ai-lesson-text"); if (!t) return; await post("/ai/lessons", { text: t }); toast("Урок добавлен"); await again(); }));
+        $("modal-card").querySelectorAll("[data-lesson]").forEach((b) => b.addEventListener("click", () => {
+          const l = st.lessons.find((x) => String(x.id) === b.dataset.lesson), act = (body) => async () => { try { await post(`/ai/lessons/${l.id}`, body); await renderAiTab(); } catch (err) { toast(err.message); } };
+          menu("Урок", esc(l.text), [{ ic: l.active ? "no" : "ok", t: l.active ? "Выключить" : "Включить", r: "", fn: act({ active: !l.active }) }, l.chat_id && { ic: "chat", c: "gr", t: "Открыть чат", href: `#messages/${l.chat_id}` }, { ic: "trash", red: 1, t: "Удалить", r: "", fn: () => { if (confirm("Удалить урок?")) act({ delete: true })(); } }]);
+        }));
+      },
+      when: () => form("Когда отвечать", "", nFs(nIn("Молчит после ответа человека, часов", "ai-pause", cfg.ai_pause_hours, `data-k="ai_pause_hours" type="number" min="0" step="0.5" inputmode="decimal"`), nIn("Напомнить о себе, если гость замолчал, часов", "ai-followup", cfg.ai_followup_hours, `data-k="ai_followup_hours" type="number" min="0" step="0.5" inputmode="decimal"`),
+        nIn("Ответов подряд без результата, не больше", "ai-turns", cfg.ai_max_turns, `data-k="ai_max_turns" type="number" min="1" max="30" inputmode="numeric"`), nIn("Каналы", "ai-channels", cfg.ai_channels, `data-k="ai_channels" placeholder="wa, tg, wztg, wz, ig, bk"`), nIn("Курс доллара, сум", "ai-usd", cfg.usd_rate, `data-k="usd_rate" type="number" min="1" inputmode="numeric"`)) + `<div class="n-note">0 в напоминании: не напоминать.</div>` + go),
+      keys: () => {
+        form("Ключи и бюджет", "", nFs(nIn("Расход в месяц не больше, $", "ai-budget", cfg.ai_budget, `data-k="ai_budget" type="number" min="0" step="1" inputmode="numeric"`), nFl("Ключ Anthropic", `<input id="ai-key" data-k="api_key" type="password" autocomplete="off" placeholder="${cfg.key_set ? "сохранён, вставьте новый для замены" : "sk-ant-…"}" />`), nFl("Ключ OpenAI для голосовых", `<input id="ai-openai" data-k="openai_key" type="password" autocomplete="off" placeholder="${cfg.openai_key_set ? "сохранён, вставьте новый для замены" : "sk-…"}" />`))
+          + nLine("Расшифровывать голосовые", "", nSw(cfg.ai_transcribe === "1", `id="ai-transcribe" data-k="ai_transcribe"`)) + go + nBt("Проверить ключ", `id="ai-test"`, "g"));
+        $("ai-test").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/ai/test"); toast(`Ключ работает: ${r.model}, $${Number(r.cost).toFixed(5)}`); }));
+      },
+      adv: () => {
+        const models = (cur) => Object.entries(cfg.models).map(([k, v]) => `<option value="${k}" ${cur === k ? "selected" : ""}>${esc(v)}</option>`).join("");
+        form("Правила и продажи", "менять не обязательно", nFs(nSel("Модель ответов", "ai-model", models(cfg.ai_model), `data-k="ai_model"`), nSel("Модель для сортировки и памяти", "ai-model-triage", models(cfg.ai_model_triage), `data-k="ai_model_triage"`), nSel("Обдумывание", "ai-effort", [["low", "быстро и дёшево"], ["medium", "обычно"], ["high", "вдумчиво, дороже"]].map(([k, v]) => `<option value="${k}" ${cfg.ai_effort === k ? "selected" : ""}>${v}</option>`).join(""), `data-k="ai_effort"`),
+          nTa("Правила", "ai-rules", cfg.ai_rules, `data-k="ai_rules" rows="8"`), nTa("Как продавать", "ai-playbook", cfg.ai_playbook, `data-k="ai_playbook" rows="8"`)) + go + nLnk("Вернуть обычный текст «Как продавать»", `id="ai-playbook-reset"`));
+        $("ai-playbook-reset").addEventListener("click", async () => { if (!confirm("Заменить текст на обычный?")) return; try { await post("/ai/settings", { ai_playbook: " " }); toast("Готово"); await again(); } catch (err) { toast(err.message); } });
+      },
+      log: () => openSheet("Журнал", `ошибок за месяц: ${st.month.errors || 0}`, st.recent.length ? `<div>${st.recent.map((r) => nRow(nDot(r.error ? "r" : "g"), esc(r.chat_name || r.push_name || (r.chat_id ? "#" + r.chat_id : r.kind)), esc((r.error || r.text || r.decision || "").slice(0, 160)), `<small>${esc(dtShort(r.at))}</small><small>$${Number(r.cost || 0).toFixed(4)}</small>`, r.chat_id ? `href="#messages/${r.chat_id}"` : "").replace('class="m"', 'class="m wrap"')).join("")}</div>` : nEmpty("Пока пусто"), "", true),
+    };
+    box.onclick = async (e) => {
+      const b = e.target.closest("[data-ais]"); if (b) { if (b.dataset.ais === "log" || cfg) SHEETS[b.dataset.ais](); return; }
+      const m = e.target.closest("[data-aim]"); if (!m) return;
+      if (ro) { toast("Режим меняет администратор"); return; }
+      if (m.classList.contains("is-on")) return;
+      if (m.dataset.aim === "auto" && !confirm("ИИ начнёт сам отвечать гостям во всех чатах. Включить?")) return;
+      try { await post("/ai/settings", { ai_mode: m.dataset.aim }); toast("Сохранено"); await renderAiTab(); } catch (err) { toast(err.message); }
+    };
   }
 
   // ---- quick commands ------------------------------------------------------------
+  // variables of a template: a tap puts one where the cursor is
+  const VARS = ["имя", "объект", "заезд", "выезд", "время заезда", "время выезда", "ночей", "сумма", "долг"];
+  const nVars = (ta, more) => `<div class="n-vars" data-vars="${ta}">${VARS.concat(more || []).map((v) => `<button type="button" data-var="{${v}}">${v}</button>`).join("")}</div>`;
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-var]"); if (!b) return;
+    const box = b.closest("[data-vars]"), ta = box && $(box.dataset.vars); if (!ta) return;
+    const at = ta.selectionStart == null ? ta.value.length : ta.selectionStart, to = ta.selectionEnd == null ? at : ta.selectionEnd;
+    ta.value = ta.value.slice(0, at) + b.dataset.var + ta.value.slice(to); ta.focus(); ta.setSelectionRange(at + b.dataset.var.length, at + b.dataset.var.length); ta.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   ROUTES.commands = async () => {
     const seq = S.navSeq;
     const list = await get("/commands");
     if (stale(seq)) return;
-    const q = (S.cache.cmdQ || "").toLowerCase();
-    const shown = list.filter((t) => !q || (t.command || "").includes(q.replace(/^\//, "")) || (t.title || "").toLowerCase().includes(q) || (t.text || "").toLowerCase().includes(q));
-    $("main").innerHTML = `<div class="page-head"><h1>Быстрые команды</h1></div>
-      <div class="page-sub">В чате наберите / и начало команды — например /wifi — выберите стрелками и нажмите Enter. Готовый текст подставится в сообщение.</div>
-      <div class="grid cmd-grid">
-        <div><div class="toolbar"><input class="field grow" id="cmd-q" placeholder="Найти команду: /wifi, пароль, адрес…" value="${esc(S.cache.cmdQ || "")}" /><button class="btn primary" id="cmd-add">Новая команда</button></div>
-          <div class="list">${shown.map((t) => `<div class="list__row"><span class="mono">${t.command ? "/" + esc(t.command) : "—"}</span><div><b>${esc(t.title)}</b><small>${esc(t.text)}</small></div><div class="actions"><button data-edit="${t.id}">Изменить</button><button data-del="${t.id}" class="muted">Удалить</button></div></div>`).join("") || `<div class="empty">Команд нет</div>`}</div></div>
-        <div class="card"><div class="card__title">Переменные</div><div class="muted small">Пишите их в тексте — при вставке заменятся на данные гостя из брони:</div>
-          <div style="margin-top:10px"><span class="chip">{имя}</span><div class="muted small">имя гостя</div></div>
-          <div style="margin-top:8px"><span class="chip">{объект}</span><div class="muted small">квартира из текущей или ближайшей брони</div></div>
-          <div style="margin-top:8px"><span class="chip">{заезд}</span><div class="muted small">дата заезда, например «20 октября»</div></div>
-          <div style="margin-top:8px"><span class="chip">{выезд}</span><div class="muted small">дата выезда</div></div>
-          <div style="margin-top:8px"><span class="chip">{время заезда}</span> <span class="chip">{время выезда}</span><div class="muted small">время из брони в шахматке, например «14:00» и «11:00»</div></div>
-          <div style="margin-top:8px"><span class="chip">{заезд время}</span><div class="muted small">«20 октября в 14:00»</div></div>
-          <div style="margin-top:8px"><span class="chip">{выезд время}</span><div class="muted small">«23 октября до 11:00»</div></div>
-          <div style="margin-top:8px"><span class="chip">{ночей}</span> <span class="chip">{сумма}</span> <span class="chip">{долг}</span> <span class="chip">{оплачено}</span> <span class="chip">{телефон}</span></div>
-          <div class="muted small" style="margin-top:10px">Данные берутся из брони, привязанной к чату, или из ближайшей брони по номеру телефона. Если брони нет, переменная останется в тексте — допишите вручную перед отправкой.</div></div></div>`;
-    keepFocus("cmd-q");
-    let tm;
-    $("cmd-q").addEventListener("input", (e) => { clearTimeout(tm); tm = setTimeout(() => { S.cache.cmdQ = e.target.value.trim(); navigate(); }, 250); });
+    const rows = () => { const q = (S.cache.cmdQ || "").toLowerCase();
+      const shown = list.filter((t) => !q || (t.command || "").includes(q.replace(/^\//, "")) || (t.title || "").toLowerCase().includes(q) || (t.text || "").toLowerCase().includes(q));
+      return shown.map((t) => nRow("", esc(t.title || (t.command ? "/" + t.command : "Без названия")), esc((t.text || "").replace(/\s+/g, " ")), t.command ? nChip("/" + esc(t.command), "mid") : "", `data-edit="${t.id}"`)).join("") || nEmpty(q ? "Ничего не нашлось" : "Пока нет команд"); };
+    $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack("#settings")}${nQ("cmd-q", "Найти команду", S.cache.cmdQ || "")}${nRb("cmd-add", "plus", "Новая команда", "p")}</div>
+      <div class="card n-list" id="cmd-list">${rows()}</div><div class="n-note">В чате наберите / и начало команды.</div></div>`;
+    $("cmd-q").addEventListener("input", (e) => { S.cache.cmdQ = e.target.value.trim(); $("cmd-list").innerHTML = rows(); });
     $("cmd-add").addEventListener("click", () => cmdForm(null));
-    onMain(async (e) => {
-      const ed = e.target.closest("[data-edit]"); if (ed) { cmdForm(list.find((t) => t.id === parseInt(ed.dataset.edit, 10))); return; }
-      const dl = e.target.closest("[data-del]"); if (dl && confirm("Удалить команду?")) busy(dl, async () => { await del(`/commands/${dl.dataset.del}`); navigate(); });
-    });
+    onMain((e) => { const ed = e.target.closest("[data-edit]"); if (ed) cmdForm(list.find((t) => t.id === parseInt(ed.dataset.edit, 10))); });
   };
   function cmdForm(t) {
     t = t || { command: "", title: "", text: "" };
-    modal(`<h2>${t.id ? "Команда" : "Новая команда"}</h2>
-      <div class="form-row"><div><label class="lbl">Команда <span class="muted">(без /, латиница или кириллица)</span></label><input class="field" id="cm-cmd" value="${esc(t.command || "")}" placeholder="wifi" /></div>
-        <div><label class="lbl">Название</label><input class="field" id="cm-title" value="${esc(t.title || "")}" placeholder="Пароль от Wi-Fi" /></div></div>
-      <label class="lbl">Текст сообщения</label><textarea class="field" id="cm-text" rows="5">${esc(t.text || "")}</textarea>
-      <div class="muted small" style="margin-top:6px">Переменные: {имя} {объект} {заезд} {выезд} {время заезда} {время выезда} {заезд время} {выезд время} {ночей} {сумма} {долг}</div>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cm-go">Сохранить</button></div>`);
+    openSheet(t.id ? "Команда" : "Новая команда", "", `${nFs(nF2(nIn("Название", "cm-title", t.title || "", `placeholder="Пароль Wi-Fi"`), nIn("Команда, без /", "cm-cmd", t.command || "", `placeholder="wifi" autocapitalize="off"`)), nTa("Сообщение", "cm-text", t.text || "", `rows="7"`))}
+      <div><div class="n-note" style="margin-bottom:6px">Подставятся из брони гостя:</div>${nVars("cm-text", ["заезд время", "выезд время", "оплачено", "телефон"])}</div>
+      ${nBt("Сохранить", `id="cm-go"`)}${t.id ? `<button class="n-lnk" style="color:var(--red);align-self:center" id="cm-del">Удалить</button>` : ""}`);
     $("cm-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
       const body = { command: val("cm-cmd"), title: val("cm-title"), text: $("cm-text").value.trim() };
       if (t.id) await put(`/commands/${t.id}`, body); else await post("/commands", body);
       closeModal(); navigate();
     }));
+    const dl = $("cm-del"); if (dl) dl.addEventListener("click", () => { if (confirm("Удалить команду?")) busy(dl, async () => { await del(`/commands/${t.id}`); closeModal(); navigate(); }); });
   }
 
   // ---- card fields ---------------------------------------------------------------
   const TYPES = { text: "Текст", number: "Число", date: "Дата", select: "Список", checkbox: "Галочка" };
   ROUTES.fields = async () => {
     const seq = S.navSeq;
-    S.fields = await get("/fields");
-    const st = await get("/clients/statuses"); S.statuses = st.items;
+    const [fl, st] = await Promise.all([get("/fields"), get("/clients/statuses")]);
+    S.fields = fl; S.statuses = st.items;
     if (stale(seq)) return;
-    const group = (entity, title, hint) => `<div class="card__title" style="margin:${entity === "client" ? 0 : 18}px 0 8px">${title}</div><div class="list">${fieldsFor(entity).map((f, i) => `<div class="list__row"><span class="tag">${TYPES[f.type] || f.type}</span><div><b>${esc(f.name)}</b>${f.type === "select" ? `<small>${esc(f.options.join(", "))}</small>` : ""}</div>
-        <div class="actions">${i > 0 ? `<button data-up="${f.id}">↑</button>` : ""}<button data-edit="${f.id}">Изменить</button><button data-del="${f.id}" class="muted">Удалить</button></div></div>`).join("") || `<div class="empty">${hint}</div>`}</div>`;
-    $("main").innerHTML = `<div class="page-head"><h1>Поля карточек</h1><button class="btn primary" id="fl-add">Добавить поле</button></div>
-      <div class="page-sub">Свои поля в карточке контакта и сделки — как в amoCRM. Стандартные (имя, телефон, источник, сумма, даты…) есть всегда.</div>
-      ${group("client", "Контакт", "Полей контакта нет. Примеры: паспорт, язык, откуда узнал, предпочтения.")}
-      ${group("deal", "Сделка", "Полей сделки нет. Примеры: цель поездки, количество детей, откуда запрос, депозит внесён.")}
-      <div class="card" style="margin-top:18px"><div class="card__title">Статусы клиентов</div>
-        <div class="muted small">Кто этот человек для вас: без брони, тёплый, постоянник… Статус ставится в чате, в карточке клиента и в списке клиентов. Одна строка — один статус: <span class="mono">Название | #цвет</span>. Новому контакту из сообщений автоматически ставится первый статус в списке.</div>
-        <textarea class="field mono" id="st-text" rows="8" style="margin-top:8px">${esc(st.text)}</textarea>
-        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap"><button class="btn" id="st-save">Сохранить статусы</button><button class="btn link" id="st-reset">Вернуть стандартные</button><span class="muted small">Сейчас: ${st.items.map((s) => `${statusTag(s.name)} ${s.n}`).join(" ")}${st.none ? ` · без статуса ${st.none}` : ""}</span></div></div>`;
-    $("st-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/clients/statuses", { text: $("st-text").value }); S.statuses = r.items; toast(`Сохранено: ${r.items.length} статусов`); navigate(); }));
-    $("st-reset").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post("/clients/statuses", { text: st.default }); S.statuses = r.items; toast("Стандартные статусы восстановлены"); navigate(); }));
-    $("fl-add").addEventListener("click", () => fieldForm(null));
-    onMain(async (e) => {
-      const ed = e.target.closest("[data-edit]"); if (ed) { fieldForm(S.fields.find((f) => f.id === parseInt(ed.dataset.edit, 10))); return; }
-      const dl = e.target.closest("[data-del]"); if (dl && confirm("Удалить поле? Значения в карточках пропадут.")) { busy(dl, async () => { await del(`/fields/${dl.dataset.del}`); navigate(); }); return; }
-      const up = e.target.closest("[data-up]");
-      if (up) { const f = S.fields.find((x) => x.id === parseInt(up.dataset.up, 10)); const same = fieldsFor(f.entity || "client").map((x) => x.id); const i = same.indexOf(f.id); [same[i - 1], same[i]] = [same[i], same[i - 1]]; const other = S.fields.filter((x) => (x.entity || "client") !== (f.entity || "client")).map((x) => x.id); busy(up, async () => { await post("/fields/order", { ids: same.concat(other) }); navigate(); }); }
+    const plus = (at, t) => `<button class="n-rb" ${at} aria-label="${t}">${uic("plus")}</button>`;
+    const group = (entity, title) => nCard(title, fieldsFor(entity).map((f) => nRow("", esc(f.name), f.type === "select" ? esc(f.options.join(", ")) : "", `<small>${TYPES[f.type] || f.type}</small>${chev}`, `data-edit="${f.id}"`)).join("") || nEmpty("Пока нет"), plus(`data-addf="${entity}"`, "Добавить поле"));
+    $("main").innerHTML = `<div class="gx nx"><div class="n-bar">${nBack("#settings")}<h2 class="n-hideph">Поля и статусы</h2></div><div class="n-set2"><div>
+      ${nCard("Статусы гостей", st.items.map((s, i) => nRow(`<span class="n-dot" style="background:${esc(s.color || "#9A9FB5")}"></span>`, esc(s.name), i ? "" : "ставится новым", `<small>${s.n || ""}</small>${chev}`, `data-st="${i}"`)).join(""), plus(`id="st-add"`, "Добавить статус"))}
+      <button class="n-lnk" style="align-self:center" id="st-reset">Вернуть обычные статусы</button></div><div>
+      ${group("client", "Поля гостя")}${group("deal", "Поля сделки")}</div></div></div>`;
+    const save = async (items) => { const r = await post("/clients/statuses", { text: items.map((s) => `${s.name.replace(/\|/g, " ").trim()} | ${s.color}`).join("\n") }); S.statuses = r.items; closeModal(); navigate(); };
+    const stForm = (i) => {
+      const s = i < 0 ? { name: "", color: "#5B47E0" } : st.items[i], all = () => st.items.map((x) => ({ name: x.name, color: x.color || "#9A9FB5" }));
+      openSheet(i < 0 ? "Новый статус" : "Статус", i < 0 || !s.n ? "" : `гостей: ${s.n}`, `${nFs(nIn("Название", "sg-name", s.name), nFl("Цвет", `<input type="color" id="sg-color" value="${esc(/^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : "#9A9FB5")}" />`))}${nBt("Сохранить", `id="sg-go"`)}
+        ${i < 0 ? "" : nBts(i ? nBt("Выше", `id="sg-up"`, "g") : "", nBt("Удалить", `id="sg-del"`, "red"))}`);
+      $("sg-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { const n = val("sg-name"); if (!n) throw new Error("Введите название"); const l = all(), v = { name: n, color: $("sg-color").value }; if (i < 0) l.push(v); else l[i] = v; await save(l); }));
+      const up = $("sg-up"); if (up) up.addEventListener("click", () => busy(up, async () => { const l = all(); [l[i - 1], l[i]] = [l[i], l[i - 1]]; await save(l); }));
+      const dl = $("sg-del"); if (dl) dl.addEventListener("click", () => { if (confirm("Удалить статус?")) busy(dl, async () => save(all().filter((_, k) => k !== i))); });
+    };
+    $("st-add").addEventListener("click", () => stForm(-1));
+    $("st-reset").addEventListener("click", (e) => { if (confirm("Заменить список обычными статусами?")) busy(e.currentTarget, async () => { const r = await post("/clients/statuses", { text: st.default }); S.statuses = r.items; toast("Готово"); navigate(); }); });
+    onMain((e) => {
+      const s = e.target.closest("[data-st]"); if (s) return stForm(+s.dataset.st);
+      const a = e.target.closest("[data-addf]"); if (a) return fieldForm({ name: "", type: "text", options: [], entity: a.dataset.addf });
+      const ed = e.target.closest("[data-edit]"); if (ed) fieldForm(S.fields.find((f) => f.id === parseInt(ed.dataset.edit, 10)));
     });
   };
   function fieldForm(f) {
-    f = f || { name: "", type: "text", options: [], entity: "client" };
-    modal(`<h2>${f.id ? "Поле" : "Новое поле"}</h2>
-      <div class="form-row"><div><label class="lbl">Где</label><select class="field" id="ff-entity"><option value="client" ${(f.entity || "client") === "client" ? "selected" : ""}>Контакт</option><option value="deal" ${f.entity === "deal" ? "selected" : ""}>Сделка</option></select></div>
-        <div><label class="lbl">Тип</label><select class="field" id="ff-type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${k === f.type ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>
-      <label class="lbl">Название</label><input class="field" id="ff-name" value="${esc(f.name)}" />
-      <div id="ff-opts-row" class="${f.type === "select" ? "" : "hidden"}"><label class="lbl">Варианты (по одному в строке)</label><textarea class="field" id="ff-opts">${esc(f.options.join("\n"))}</textarea></div>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="ff-go">Сохранить</button></div>`);
+    const same = f.id ? fieldsFor(f.entity || "client").map((x) => x.id) : [], i = same.indexOf(f.id);
+    openSheet(f.id ? "Поле" : "Новое поле", f.entity === "deal" ? "в карточке сделки" : "в карточке гостя", `${nFs(nIn("Название", "ff-name", f.name), nSel("Тип", "ff-type", Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${k === f.type ? "selected" : ""}>${v}</option>`).join("")),
+        `<div id="ff-opts-row" class="${f.type === "select" ? "" : "hidden"}">${nTa("Варианты, по одному в строке", "ff-opts", f.options.join("\n"), `rows="5"`)}</div>`)}
+      ${nBt("Сохранить", `id="ff-go"`)}${f.id ? nBts(i > 0 ? nBt("Выше", `id="ff-up"`, "g") : "", nBt("Удалить", `id="ff-del"`, "red")) : ""}`);
     $("ff-type").addEventListener("change", (e) => $("ff-opts-row").classList.toggle("hidden", e.target.value !== "select"));
     $("ff-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const body = { name: val("ff-name"), type: val("ff-type"), options: $("ff-opts").value.split("\n"), entity: val("ff-entity") };
+      const body = { name: val("ff-name"), type: val("ff-type"), options: $("ff-opts").value.split("\n"), entity: f.entity || "client" };
       if (f.id) await put(`/fields/${f.id}`, body); else await post("/fields", body);
       closeModal(); navigate();
     }));
+    const up = $("ff-up"); if (up) up.addEventListener("click", () => busy(up, async () => { [same[i - 1], same[i]] = [same[i], same[i - 1]]; const other = S.fields.filter((x) => (x.entity || "client") !== (f.entity || "client")).map((x) => x.id); await post("/fields/order", { ids: same.concat(other) }); closeModal(); navigate(); }));
+    const dl = $("ff-del"); if (dl) dl.addEventListener("click", () => { if (confirm("Удалить поле? Значения в карточках пропадут.")) busy(dl, async () => { await del(`/fields/${f.id}`); closeModal(); navigate(); }); });
   }
 
   // ---- pipelines -------------------------------------------------------------------
+  const STAGE = { open: "обычный", won: "успех", lost: "отказ" }, ACT = { message: "Сообщение гостю", notify: "Уведомление в Telegram" };
   ROUTES.pipelines = async () => {
     const seq = S.navSeq;
     S.pipelines = await get("/pipelines");
-    try { S.flow = (await get("/integrations")).settings.booking_flow; } catch (e) { S.flow = true; }
+    let set = {}; try { set = (await get("/integrations")).settings || {}; } catch (e) { /* a manager */ }
+    S.flow = set.booking_flow !== false;
     if (stale(seq)) return;
-    $("main").innerHTML = `<div class="page-head"><h1>Воронки</h1><button class="btn primary" id="pp-add">Новая воронка</button></div>
-      <div class="page-sub">Этапы, по которым движется сделка. Этап с типом «успех» или «отказ» закрывает сделку.</div>
-      <div class="card"><div class="card__title">Сценарий брони</div>
-        <div class="small">Каждый чат — лид: входящее сообщение создаёт сделку в «Новый запрос». Как только к сделке привязана бронь из календаря, она двигается сама: <b>Ожидает оплаты</b> (не оплачена) → <b>Забронировано</b> (есть предоплата или оплата) → <b>Заселён</b> (день заезда) → <b>Выехал</b> (после выезда). Отказ — «Отказ», но гость остаётся в базе: задача «вернуться к гостю» создаётся автоматически. После выезда задачи «попросить отзыв» и «повторное касание» тоже создаются сами — круг не закрывается. Что именно делать на каждом этапе (сообщение, задача, уведомление) настраивается кнопкой ⚡ в этапе.</div>
-        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="pp-flow" ${S.flow !== false ? "checked" : ""} ${S.me.role !== "admin" ? "disabled" : ""} /> Двигать сделки по броням автоматически</label></div>
-      ${S.pipelines.map((p) => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3>${esc(p.name)}</h3><div><button class="btn sm" data-edit="${p.id}">Изменить</button> ${S.pipelines.length > 1 ? `<button class="btn sm danger" data-del="${p.id}">Удалить</button>` : ""}</div></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${p.stages.map((s) => `<span class="tag" style="background:${esc(s.color || "#eee")}22;color:${esc(s.color || "#555")}">${esc(s.name)}${s.kind !== "open" ? " · " + (s.kind === "won" ? "успех" : "отказ") : ""}${(s.actions || []).length ? ` ⚡${s.actions.length}` : ""}</span>`).join("")}</div>
-        <div class="muted small" style="margin-top:8px">⚡ — автодействия при переходе сделки на этап: сообщение гостю, задача ответственному, уведомление в Telegram.</div></div>`).join("")}`;
-    $("pp-add").addEventListener("click", () => pipelineForm(null));
-    $("pp-flow").addEventListener("change", async (e) => { try { await post("/integrations/settings", { booking_flow: e.target.checked }); S.flow = e.target.checked; toast("Сохранено"); } catch (err) { toast(err.message); } });
-    onMain(async (e) => {
-      const ed = e.target.closest("[data-edit]"); if (ed) { pipelineForm(S.pipelines.find((p) => p.id === parseInt(ed.dataset.edit, 10))); return; }
-      const dl = e.target.closest("[data-del]"); if (dl && confirm("Удалить воронку?")) busy(dl, async () => { await del(`/pipelines/${dl.dataset.del}`); navigate(); });
+    const ro = S.me.role === "admin" ? "" : "disabled";
+    $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack("#settings")}<h2 class="n-hideph">Этапы сделок</h2><span class="grow"></span>${nRb("pp-menu", "more", "Ещё")}</div>
+      ${S.pipelines.map((p) => nCard(esc(p.name), p.stages.map((s, i) => nRow(`<span class="n-dot" style="background:${esc(s.color || "#9A9FB5")}"></span>`, esc(s.name), (s.actions || []).map((a) => ACT[a.kind] || a.kind).join(", "), `${s.kind === "open" ? "" : nChip(STAGE[s.kind], s.kind === "won" ? "up" : "dn")}${chev}`, `data-stage="${p.id}:${i}"`)).join(""), `<button class="n-rb" data-stage="${p.id}:-1" aria-label="Добавить этап">${uic("plus")}</button>`)).join("")}
+      ${gCard("", nLine("Двигать сделку по брони", "оплата, заезд и выезд меняют этап сами", nSw(S.flow, `id="pp-flow" ${ro}`)) + nLine("Создавать сделку из чата", "первое сообщение гостя", nSw(set.auto_deal, `id="pp-deal" ${ro}`)))}</div>`;
+    const sw = (id, key) => $(id).addEventListener("change", async (e) => { const v = e.target.checked; try { await post("/integrations/settings", { [key]: v }); toast("Сохранено"); } catch (err) { e.target.checked = !v; toast(err.message); } });
+    sw("pp-flow", "booking_flow"); sw("pp-deal", "auto_deal");
+    onMain((e) => {
+      const b = e.target.closest("[data-stage]"); if (b) { const [pid, i] = b.dataset.stage.split(":").map(Number); return stageForm(S.pipelines.find((p) => p.id === pid), i); }
+      if (e.target.closest("#pp-menu")) menu("Этапы сделок", "", S.pipelines.map((p) => ({ ic: "pen", t: S.pipelines.length > 1 ? `Изменить «${esc(p.name)}»` : "Переименовать", fn: () => pipelineForm(p) })).concat([{ ic: "plus", c: "gr", t: "Новая воронка", s: "ещё один набор этапов", fn: () => pipelineForm(null) }]));
     });
   };
   function pipelineForm(p) {
-    p = p || { name: "", stages: [{ name: "Новый запрос", color: "#5B8DEF", kind: "open" }, { name: "В работе", color: "#E08A2B", kind: "open" }, { name: "Успех", color: "#2EAD6B", kind: "won" }, { name: "Отказ", color: "#D9534F", kind: "lost" }] };
-    const KINDS = { message: "Сообщение гостю", task: "Задача ответственному", notify: "Уведомление в Telegram" };
-    const actRow = (a, i, j) => `<div class="act-row" data-j="${j}"><select class="field" data-a="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${a.kind === k ? "selected" : ""}>${v}</option>`).join("")}</select>
-      <input class="field" data-a="text" value="${esc(a.text || "")}" placeholder="${a.kind === "task" ? "Текст задачи, напр. «Отправить реквизиты»" : "Текст ({имя} {объект} {заезд} {выезд} {сумма})"}" />
-      <span class="act-task ${a.kind === "task" ? "" : "hidden"}">через <input class="field" data-a="days" type="number" min="0" value="${a.days || 0}" style="width:60px" /> дн. в <input class="field" data-a="at_time" type="time" value="${esc(a.at_time || "10:00")}" style="width:110px" /></span>
-      <button data-rma="${i}:${j}" title="Убрать">✕</button></div>`;
-    const stageRow = (s, i) => `<div class="stage-row" data-i="${i}"><span class="muted">${i + 1}</span><input class="field" value="${esc(s.name)}" data-k="name" data-id="${s.id || ""}" /><select class="field" data-k="kind"><option value="open" ${s.kind === "open" ? "selected" : ""}>обычный</option><option value="won" ${s.kind === "won" ? "selected" : ""}>успех</option><option value="lost" ${s.kind === "lost" ? "selected" : ""}>отказ</option></select><input type="color" value="${esc(s.color || "#5B8DEF")}" data-k="color" /><button data-rm="${i}" title="Убрать">✕</button>
-      <div class="stage-acts">${(s.actions || []).map((a, j) => actRow(a, i, j)).join("")}<button class="btn link sm" data-adda="${i}">⚡ + автодействие</button></div></div>`;
-    modal(`<h2>${p.id ? "Воронка" : "Новая воронка"}</h2><label class="lbl">Название</label><input class="field" id="pp-name" value="${esc(p.name)}" />
-      <label class="lbl">Этапы</label><div id="pp-stages">${p.stages.map(stageRow).join("")}</div><button class="btn sm" id="pp-more">+ Этап</button>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="pp-go">Сохранить</button></div>`, true);
-    const read = () => Array.from($("pp-stages").querySelectorAll(".stage-row")).map((r) => ({ id: r.querySelector("[data-k=name]").dataset.id ? parseInt(r.querySelector("[data-k=name]").dataset.id, 10) : null, name: r.querySelector("[data-k=name]").value, kind: r.querySelector("[data-k=kind]").value, color: r.querySelector("[data-k=color]").value,
-      actions: Array.from(r.querySelectorAll(".act-row")).map((a) => ({ kind: a.querySelector("[data-a=kind]").value, text: a.querySelector("[data-a=text]").value, days: a.querySelector("[data-a=days]").value, at_time: a.querySelector("[data-a=at_time]").value })) }));
-    const rerender = (st) => { $("pp-stages").innerHTML = st.map(stageRow).join(""); };
-    $("pp-more").addEventListener("click", () => { const st = read(); st.push({ name: "", color: "#8E6CC6", kind: "open", actions: [] }); rerender(st); });
-    $("pp-stages").addEventListener("click", (e) => {
-      const rm = e.target.closest("[data-rm]"); if (rm) { const st = read(); st.splice(parseInt(rm.dataset.rm, 10), 1); rerender(st); return; }
-      const ad = e.target.closest("[data-adda]"); if (ad) { const st = read(); st[parseInt(ad.dataset.adda, 10)].actions.push({ kind: "message", text: "", days: 0, at_time: "10:00" }); rerender(st); return; }
-      const ra = e.target.closest("[data-rma]"); if (ra) { const [i, j] = ra.dataset.rma.split(":").map(Number); const st = read(); st[i].actions.splice(j, 1); rerender(st); }
-    });
-    $("pp-stages").addEventListener("change", (e) => { if (e.target.dataset.a === "kind") { const row = e.target.closest(".act-row"); row.querySelector(".act-task").classList.toggle("hidden", e.target.value !== "task"); row.querySelector("[data-a=text]").placeholder = e.target.value === "task" ? "Текст задачи, напр. «Отправить реквизиты»" : "Текст ({имя} {объект} {заезд} {выезд} {сумма})"; } });
-    $("pp-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const body = { name: val("pp-name"), stages: read() };
-      if (p.id) await put(`/pipelines/${p.id}`, body); else await post("/pipelines", body);
-      closeModal(); navigate();
-    }));
+    const base = [["Новый запрос", "#5B8DEF", "open"], ["В работе", "#E08A2B", "open"], ["Успех", "#2EAD6B", "won"], ["Отказ", "#D9534F", "lost"]].map(([name, color, kind]) => ({ name, color, kind, actions: [] }));
+    openSheet(p ? "Воронка" : "Новая воронка", "", nFs(nIn("Название", "pp-name", p ? p.name : "")) + nBt("Сохранить", `id="pp-go"`) + (p && S.pipelines.length > 1 ? `<button class="n-lnk" style="color:var(--red);align-self:center" id="pp-del">Удалить</button>` : ""));
+    $("pp-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { const body = { name: val("pp-name"), stages: p ? p.stages : base }; if (p) await put(`/pipelines/${p.id}`, body); else await post("/pipelines", body); closeModal(); navigate(); }));
+    const dl = $("pp-del"); if (dl) dl.addEventListener("click", () => { if (confirm("Удалить воронку?")) busy(dl, async () => { await del(`/pipelines/${p.id}`); closeModal(); navigate(); }); });
+  }
+  // one stage: its name, colour, meaning and what happens when a deal comes to it
+  function stageForm(p, i) {
+    const s = i < 0 ? { name: "", color: "#8E6CC6", kind: "open", actions: [] } : JSON.parse(JSON.stringify(p.stages[i])); s.actions = s.actions || [];
+    const opts = (o, cur) => Object.entries(o).map(([k, v]) => `<option value="${k}" ${cur === k ? "selected" : ""}>${v}</option>`).join("");
+    const act = (a, j) => `<div class="n-act" data-j="${j}"><div class="n-bar" style="margin:0"><div style="flex:1">${nFl("Что сделать", `<select data-a="kind">${opts(ACT, a.kind)}</select>`)}</div><button class="n-rb" data-rma="${j}" aria-label="Убрать">${gi("trash")}</button></div>
+      ${nFl("Текст", `<textarea data-a="text" rows="3">${esc(a.text || "")}</textarea>`)}</div>`;
+    const read = () => { s.name = val("sg-name"); s.kind = val("sg-kind"); s.color = $("sg-color").value; s.actions = Array.from($("modal-card").querySelectorAll(".n-act")).map((r) => { const v = (k) => r.querySelector(`[data-a=${k}]`).value; return { kind: v("kind"), text: v("text") }; }); };
+    const save = async (stages) => { await put(`/pipelines/${p.id}`, { name: p.name, stages }); closeModal(); navigate(); };
+    const draw = () => {
+      openSheet(i < 0 ? "Новый этап" : "Этап", esc(p.name), `${nFs(nIn("Название", "sg-name", s.name), nF2(nSel("Значение", "sg-kind", opts(STAGE, s.kind)), nFl("Цвет", `<input type="color" id="sg-color" value="${esc(s.color || "#8E6CC6")}" />`)))}
+        <div><div class="n-hd"><span>Когда сделка сюда попала</span></div><div class="n-stack">${s.actions.map(act).join("")}${nBt("+ Действие", `id="sg-act"`, "g")}</div></div>
+        ${nBt("Сохранить", `id="sg-go"`)}${i < 0 ? "" : `<button class="n-lnk" style="color:var(--red);align-self:center" id="sg-del">Удалить этап</button>`}`, "", true);
+      $("sg-act").addEventListener("click", () => { read(); s.actions.push({ kind: "message", text: "" }); draw(); });
+      $("modal-card").querySelectorAll("[data-rma]").forEach((b) => b.addEventListener("click", () => { read(); s.actions.splice(+b.dataset.rma, 1); draw(); }));
+      $("modal-card").querySelectorAll("[data-a=kind]").forEach((x) => x.addEventListener("change", () => { read(); draw(); }));
+      $("sg-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { read(); if (!s.name) throw new Error("Введите название"); const l = p.stages.slice(); if (i < 0) { const at = l.findIndex((x) => x.kind !== "open"); l.splice(at < 0 ? l.length : at, 0, s); } else l[i] = s; await save(l); }));
+      const dl = $("sg-del"); if (dl) dl.addEventListener("click", () => { if (confirm("Удалить этап?")) busy(dl, async () => save(p.stages.filter((_, k) => k !== i))); });
+    };
+    draw();
   }
 
   // ---- users ------------------------------------------------------------------------
@@ -1618,115 +1434,102 @@
     const seq = S.navSeq;
     S.users = await get("/users");
     if (stale(seq)) return;
-    $("main").innerHTML = `<div class="page-head"><h1>Пользователи</h1><button class="btn primary" id="u-add">Добавить</button></div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>Имя</th><th>Email</th><th>Роль</th><th>Статус</th><th></th></tr></thead><tbody>
-      ${S.users.map((u) => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${u.role === "admin" ? "Администратор" : "Менеджер"}</td><td class="${u.active ? "ok" : "bad"}">${u.active ? "Активен" : "Заблокирован"}</td>
-        <td class="actions"><button data-edit="${u.id}">Изменить</button>${u.id !== S.me.id ? `<button data-block="${u.id}" data-to="${u.active ? 0 : 1}">${u.active ? "Заблокировать" : "Разблокировать"}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+    $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack("#settings")}<h2 class="n-hideph">Сотрудники</h2></div>
+      <div class="card n-list">${S.users.map((u) => nRow(nAv(u.name, "x"), esc(u.name), esc(u.email), `${u.active ? "" : nChip("закрыт", "dn")}<small>${u.role === "admin" ? "админ" : "менеджер"}</small>${chev}`, `data-edit="${u.id}"`, u.active ? "" : "off")).join("")}</div>${nBt("+ Добавить сотрудника", `id="u-add"`)}</div>`;
     $("u-add").addEventListener("click", () => userForm(null));
-    onMain(async (e) => {
-      const ed = e.target.closest("[data-edit]"); if (ed) { userForm(S.users.find((u) => u.id === parseInt(ed.dataset.edit, 10))); return; }
-      const bl = e.target.closest("[data-block]"); if (bl) busy(bl, async () => { await patch(`/users/${bl.dataset.block}`, { active: bl.dataset.to === "1" }); navigate(); });
-    });
+    onMain((e) => { const ed = e.target.closest("[data-edit]"); if (ed) userForm(S.users.find((u) => u.id === parseInt(ed.dataset.edit, 10))); });
   };
   function userForm(u) {
     u = u || { name: "", email: "", role: "manager" };
-    modal(`<h2>${u.id ? "Пользователь" : "Новый пользователь"}</h2>
-      <div class="form-row"><div><label class="lbl">Имя</label><input class="field" id="uf-name" value="${esc(u.name)}" /></div><div><label class="lbl">Email</label><input class="field" id="uf-email" type="email" value="${esc(u.email)}" /></div></div>
-      <div class="form-row"><div><label class="lbl">${u.id ? "Новый пароль (пусто — не менять)" : "Пароль"}</label><input class="field" id="uf-pass" type="password" autocomplete="new-password" /></div>
-        <div><label class="lbl">Роль</label><select class="field" id="uf-role" ${u.id === S.me.id ? "disabled" : ""}><option value="manager" ${u.role === "manager" ? "selected" : ""}>Менеджер</option><option value="admin" ${u.role === "admin" ? "selected" : ""}>Администратор</option></select></div></div>
-      <div class="muted small" style="margin-top:8px">Менеджер видит всё, кроме настроек (пользователи, воронки, поля). Администратор — всё.</div>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="uf-go">Сохранить</button></div>`);
+    const me = u.id === S.me.id;
+    openSheet(u.id ? esc(u.name) : "Новый сотрудник", "", `${nFs(nIn("Имя", "uf-name", u.name), nIn("E-mail для входа", "uf-email", u.email, `type="email" autocapitalize="off"`), nFl(u.id ? "Новый пароль, если нужно сменить" : "Пароль", `<input id="uf-pass" type="password" autocomplete="new-password" />`),
+        nSel("Доступ", "uf-role", `<option value="manager" ${u.role === "manager" ? "selected" : ""}>Менеджер, без настроек команды</option><option value="admin" ${u.role === "admin" ? "selected" : ""}>Администратор, всё</option>`, me ? "disabled" : ""))}
+      ${nBt("Сохранить", `id="uf-go"`)}${u.id && !me ? nBt(u.active ? "Закрыть доступ" : "Открыть доступ", `id="uf-block"`, u.active ? "red" : "g") : ""}`, u.id ? nAv(u.name, "x") : "");
     $("uf-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
       const body = { name: val("uf-name"), email: val("uf-email"), role: val("uf-role") };
       if ($("uf-pass").value) body.password = $("uf-pass").value;
       if (u.id) await patch(`/users/${u.id}`, body); else await post("/users", body);
       closeModal(); navigate();
     }));
+    const bl = $("uf-block"); if (bl) bl.addEventListener("click", () => { if (u.active && !confirm(`Закрыть доступ: ${u.name}?`)) return; busy(bl, async () => { await patch(`/users/${u.id}`, { active: !u.active }); closeModal(); navigate(); }); });
   }
 
-
   // ---- booking hub: contacts, linked chats, quick message -------------------------
-  async function openBooking(id) {
+  async function openBooking(id, section) {
     let b;
     try { b = await get(`/bookings/${id}/card`); await loadStatuses(); } catch (err) { toast(err.message); return; }
     if (b.features) S.features = Object.assign({}, S.features, b.features);
-    b.chats = b.chats || []; b.auto_log = b.auto_log || [];
-    const h = b.history;
+    b.chats = b.chats || []; b.auto_log = b.auto_log || []; b.tasks = b.tasks || [];
+    if (section === "docs") return bookingDocs(b);
+    if (section === "tasks") return bookingTasks(b);
+    if (section === "chats") return bookingChats(b);
+    const n = b.nights || nights(b.checkin, b.checkout) || 0, t = todayIso(), h = b.history, cl = b.client;
+    const done = b.tasks.filter((x) => x.status === "done").length, late = b.tasks.filter((x) => x.status === "open" && x.due && x.due < nowLocal()).length;
     const cands = !b.chats.length ? (b.chat_candidates || []) : [];
-    const phone = window.innerWidth <= 760;
-    const chatPill = (c) => `<span class="chat-pill"><i class="ch ${esc(c.channel)}"></i><a href="#messages/${c.id}" data-close>${esc(c.title)}</a><span class="muted">${esc(c.channel_name)}${c.pinned ? "" : c.by === "name" ? " · по имени" : " · по номеру"}</span>${c.pinned ? `<button data-unlink="${c.id}" title="Отвязать">✕</button>` : `<button data-pin="${c.id}" title="Закрепить за бронью">📌</button>`}</span>`;
-    const candRow = (c) => `<div class="small" style="padding:4px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><i class="ch chat-pill" style="padding:2px 8px;margin:0"><span class="ch ${esc(c.channel)}"></span>${esc(c.channel_name)}</i> <span>${esc(c.title)}</span> <span class="muted">${esc((c.last_text || "").slice(0, 40))}${c.last_at ? " · " + esc(dtShort(c.last_at)) : ""}</span> <button class="btn sm" data-pin="${c.id}">Закрепить</button></div>`;
-    modal(`<h2>${esc(b.apartment)} · ${esc(dShort(b.checkin))} – ${esc(dShort(b.checkout))}</h2>
-      <div style="margin-bottom:6px">${({ paid: '<span class="tag green">Оплачено</span>', prepaid: `<span class="tag orange">Предоплата ${money(b.paid)} из ${money(b.amount)}</span>`, unpaid: '<span class="tag red">Не оплачено</span>', unconfirmed: '<span class="tag">Не подтверждена</span>' })[b.pay] || ""} ${({ contacted: '<span class="tag green">✓ связь есть</span>', incoming: '<span class="tag orange">✉ гость писал, без ответа</span>', none: '<span class="tag red">○ связи не было</span>' })[b.contact] || ""}</div>
-      <div class="muted small" style="margin-bottom:10px">${plural(b.nights || nights(b.checkin, b.checkout) || 0, "ночь", "ночи", "ночей")} · ${esc(b.source)} · ${money(b.amount)}${Number(b.debt) > 0 ? ` · <span class="bad">долг ${money(b.debt)}</span>` : ""}${b.arrival_time ? " · заезд " + esc(b.arrival_time) : ""}${b.departure_time ? " · выезд " + esc(b.departure_time) : ""}${b.notes ? `<div>${esc(b.notes)}</div>` : ""}</div>
-      <div class="grid c2">
-        <div>
-          <div class="card__title">Гость</div>
-          <div><b>${esc(b.guest || "Гость")}</b>${b.phone ? ` · <a href="tel:+${esc(b.phone)}">+${esc(b.phone)}</a>` : ""}${b.client ? ` · <a href="#clients/${b.client.id}" data-close>карточка</a> ${statusTag(b.client.status)}` : ""}</div>
-          ${h ? `<div class="hist"><div><b>${h.visits}</b><span>визитов</span></div><div><b>${h.nights}</b><span>ночей</span></div><div><b>${money(h.amount)}</b><span>всего</span></div><div><b>${h.upcoming}</b><span>будущих</span></div></div><div class="muted small">Квартиры: ${esc(h.apartments.join(", "))}${h.first ? " · с " + esc(dShort(h.first)) : ""}</div>` : `<div class="muted small">Истории нет${b.phone ? "" : " — у брони нет телефона"}</div>`}
-          <label class="lbl">Особенности гостя (видны в чате и в карточке)</label>
-          <textarea class="field" id="bk-notes" rows="3" ${b.client ? "" : "disabled"}>${esc(b.client ? b.client.notes || "" : "")}</textarea>
-          ${b.client ? "" : `<div class="muted small" style="margin-top:4px">Нет телефона — заметки доступны после привязки чата</div>`}
-          <div style="margin-top:6px"><button class="btn sm" id="bk-notes-save" ${b.client ? "" : `disabled title="Нет карточки гостя — привяжите чат"`}>Сохранить</button> <button class="btn sm" id="bk-edit">Изменить бронь</button> ${b.deal ? `<button class="btn sm" data-dealopen="${b.deal.id}">Сделка: ${esc(b.deal.title)}</button>` : `<button class="btn sm" id="bk-deal">+ Сделка</button>`}</div>
-          <div class="muted small" style="margin-top:4px">«Изменить бронь» — гость, телефон, сумма, даты, время, заметка уходят в RealtyCalendar. Особенности гостя и свои поля хранятся только в CRM.</div>
-        </div>
-        <div>
-          <div class="card__title">Чаты по этой брони</div>
-          <div id="bk-chats">${b.chats.length ? b.chats.map(chatPill).join("") : `<div class="muted small">Чатов нет${b.phone ? "" : " — у брони нет телефона"}</div>`}</div>
-          ${cands.length ? `<div class="muted small" style="margin-top:8px;font-weight:600">Похожие чаты по имени</div>${cands.map(candRow).join("")}` : ""}
-          <div style="display:flex;gap:6px;margin-top:6px"><input class="field" id="bk-find" placeholder="Привязать чат: имя или номер" /><button class="btn sm" id="bk-find-go">Найти</button></div>
-          <div id="bk-found"></div>
-          ${b.phone ? `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn sm" id="bk-wa"><i class="ch wa"></i> Написать в WhatsApp</button><button class="btn sm" id="bk-tg"><i class="ch tg"></i> Написать в Telegram</button>${b.client && b.client.email ? `<button class="btn sm" id="bk-mail" ${S.features.smtp === false ? `disabled title="SMTP не настроен — Интеграции"` : ""}>✉ Email</button>` : ""}</div>` : ""}
-          <div style="margin-top:10px"><button class="btn primary sm" id="bk-senddocs" ${(b.chats || []).length || cands.length ? "" : "disabled title=\"Сначала привяжите чат гостя\""}>📄 Отправить документы в чат</button> <span class="muted small">квитанция, подтверждение, счёт — PDF в WhatsApp / Telegram гостя</span></div>
-          <div class="card__title" style="margin-top:14px">Написать гостю</div>
-          ${b.chats.length ? `<select class="field" id="bk-to">${b.chats.map((c) => `<option value="${c.id}">${esc(c.channel_name)} · ${esc(c.title)}</option>`).join("")}</select>
-          <textarea class="field" id="bk-msg" rows="3" placeholder="Текст (переменные {имя} {объект} {заезд время} {выезд время} подставятся)" style="margin-top:6px"></textarea>
-          <div style="display:flex;gap:6px;margin-top:6px;align-items:center"><select class="field" id="bk-tpl" style="width:auto"><option value="">Шаблон…</option></select><span style="flex:1"></span><button class="btn primary sm" id="bk-send">Отправить</button></div>` : `<div class="muted small">Привяжите чат, чтобы написать гостю</div>`}
-          ${b.auto_log.length ? `<div class="card__title" style="margin-top:14px">Автосообщения</div>${b.auto_log.map((l) => `<div class="small"><span class="${l.status === "sent" ? "ok" : l.status === "failed" ? "bad" : "muted"}">${l.status === "sent" ? "✓" : l.status === "failed" ? "✕" : "–"}</span> ${esc(l.rule_name)} · ${esc(dtShort(l.at))}${l.error ? ` <span class="muted">${esc(l.error)}</span>` : ""}</div>`).join("")}` : ""}
-        </div>
-      </div>
-      <details class="bk-sec" ${phone ? "" : "open"}><summary>Задачи по брони</summary><div class="bk-tasks" id="bk-tasks"></div></details>
-      <details class="bk-sec" ${phone ? "" : "open"}><summary>Документы</summary><div class="bk-tasks" id="bk-docs"></div></details>
-      <div class="row-actions"><button class="btn primary" data-close>Закрыть</button></div>`, true);
-    renderBookingTasks(b);
-    renderBookingDocs(b);
-    const fillVars = (t) => C.fillVars(t, { name: b.guest, apartment: b.apartment, checkin: b.checkin, checkout: b.checkout, arrival_time: b.arrival_time,
-      departure_time: b.departure_time, nights: b.nights, amount: b.amount, debt: b.debt, paid: b.paid, phone: b.phone, times: S.times });
-    if ($("bk-tpl")) {
-      get("/commands").then((list) => { if (!$("bk-tpl")) return; $("bk-tpl").innerHTML += list.map((t) => `<option value="${t.id}">${esc(t.command ? "/" + t.command + " " : "")}${esc(t.title)}</option>`).join(""); $("bk-tpl").dataset.list = JSON.stringify(list); }).catch(() => {});
-      $("bk-tpl").addEventListener("change", (e) => { const t = JSON.parse(e.target.dataset.list || "[]").find((x) => String(x.id) === e.target.value); if (t) $("bk-msg").value = fillVars(t.text); });
-      $("bk-send").addEventListener("click", (e) => {
-        const to = $("bk-to").value, text = $("bk-msg").value.trim();
-        if (!to) { toast("Привяжите чат"); return; } if (!text) { toast("Введите текст"); return; }
-        busy(e.currentTarget, async () => { await api(`/../inbox/chats/${to}/send`, { method: "POST", json: { text } }); toast("Отправлено"); $("bk-msg").value = ""; });
-      });
-    }
-    $("bk-notes-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await put(`/clients/${b.client.id}`, { name: b.client.name, phone: b.client.phone, email: b.client.email, source: b.client.source, fields: b.client.fields, notes: $("bk-notes").value, booking_id: b.id }); toast(r.rc_push ? "Сохранено · уходит в примечание брони в RealtyCalendar" : "Сохранено"); }));
-    $("bk-edit").addEventListener("click", () => bookingForm(b));
-    const bd = $("bk-deal"); if (bd) bd.addEventListener("click", (e) => busy(e.currentTarget, async () => { await loadPipelines(); const d = await post(`/bookings/${id}/deal`); openDeal(d.id); }));
-    const wa = $("bk-wa"); if (wa) wa.addEventListener("click", async () => { if (!b.client) { toast("У брони нет карточки гостя"); return; } await openClientChat(b.client.id, "wa"); });
-    const tg = $("bk-tg"); if (tg) tg.addEventListener("click", async () => { if (!b.client) { toast("У брони нет карточки гостя"); return; } await openClientChat(b.client.id, "tg"); });
-    const sd = $("bk-senddocs"); if (sd) sd.addEventListener("click", () => docsToChatForm(b, [...(b.chats || []), ...cands.filter((c) => !(b.chats || []).some((x) => x.id === c.id)).map((c) => Object.assign({}, c, { pinned: false }))]));
-    const bm = $("bk-mail"); if (bm) bm.addEventListener("click", () => emailForm({ to: b.client.email, booking_id: b.id, client_id: b.client.id, subject: `Nova Home · ${b.apartment} · ${dShort(b.checkin)}–${dShort(b.checkout)}`, text: "", after: () => openBooking(id) }));
-    const find = () => {
-      const q = $("bk-find").value.trim(); if (!q) return;
-      busy($("bk-find-go"), async () => {
-        const list = await get(`/chats/search?q=${encodeURIComponent(q)}`);
-        $("bk-found").innerHTML = list.length ? list.filter((c) => !b.chats.some((x) => x.id === c.id)).map(candRow).join("") || `<div class="muted small">Все найденные уже привязаны</div>` : `<div class="muted small">Не найдено</div>`;
-      });
-    };
-    $("bk-find-go").addEventListener("click", find);
-    $("bk-find").addEventListener("keydown", (e) => { if (e.key === "Enter") find(); });
-    // one handler per open (assignment, not addEventListener): re-opening the card
-    // used to stack handlers, so one click linked the chat N times and the card flickered
+    const notConfirmed = b.chats.some((c) => !c.pinned);
+    openSheet(esc(b.guest || "Гость"), `${dRange(b.checkin, b.checkout)} · ${plural(n, "ночь", "ночи", "ночей")}`, `
+      <div class="n-chips">${payChip(b.pay)}${Number(b.debt) > 0 ? nChip("долг " + usd(b.debt), "dn") : ""}${b.checkin <= t && b.checkout > t ? nChip("живёт сейчас") : ""}${b.contact === "none" ? nChip("связи не было", "mid") : b.contact === "incoming" ? nChip("ждёт ответа", "mid") : ""}${cl && cl.status ? statusTag(cl.status) : ""}</div>
+      ${nActs([["chat", "Чат", `id="bk-chat"`], ["phone", "Звонок", b.phone ? `href="tel:+${esc(b.phone)}"` : `id="bk-nophone"`, !b.phone], ["doc", "Документы", `id="bk-docs"`], ["pen", "Изменить", `id="bk-edit"`]])}
+      ${kv([["Сумма", usd2(b.amount) + (b.pay === "prepaid" ? ` <small>внесено ${usd2(b.paid)}</small>` : "")], ["Заезд", esc((b.arrival_time || S.times[0]).slice(0, 5))], ["Выезд", esc((b.departure_time || S.times[1]).slice(0, 5))], ["Источник", esc(b.source || "—")], b.phone ? ["Телефон", `<a href="tel:+${esc(b.phone)}">+${esc(b.phone)}</a>`] : null])}
+      ${b.notes ? `<div class="n-text">${esc(b.notes)}</div>` : ""}
+      <div>${cl ? nOp("user", "", "Карточка гостя", h ? plural(h.visits, "визит", "визита", "визитов") + (h.upcoming ? ` · впереди ${h.upcoming}` : "") : "", `id="bk-client"`) : ""}
+        ${cl ? nOp("quote", "gr", "Особенности гостя", cl.notes ? esc(cl.notes.slice(0, 80)) : "видны в чате и в карточке", `id="bk-notes"`) : ""}
+        ${nOp("task", "or", "Задачи", b.tasks.length ? `${done} из ${b.tasks.length} сделано` : "нет", `id="bk-tasks"`, late ? nChip(`${late} просрочено`, "dn") + chev : undefined)}
+        ${nOp("chat", "gr", "Привязанные чаты", b.chats.length ? esc([...new Set(b.chats.map((c) => c.channel_name))].join(", ")) : cands.length ? "есть похожие по имени" : "нет", `id="bk-chats"`, notConfirmed || cands.length ? nChip("проверьте", "mid") + chev : undefined)}
+        ${nOp("deal", "sky", b.deal ? "Сделка" : "Создать сделку", b.deal ? esc(b.deal.title) : "", `id="bk-deal"`)}
+        ${b.auto_log.length ? nOp("auto", "", "Автосообщения", `отправлено ${b.auto_log.filter((l) => l.status === "sent").length} из ${b.auto_log.length}`, `id="bk-auto"`) : ""}</div>`, nAp(b.apartment));
+    const on = (x, fn) => { const el = $(x); if (el) el.addEventListener("click", (e) => fn(e.currentTarget)); };
+    on("bk-chat", () => { if (b.chats.length) bookingWrite(b); else bookingChats(b); });
+    on("bk-nophone", () => toast("У брони нет телефона — добавьте через «Изменить»"));
+    on("bk-docs", () => bookingDocs(b)); on("bk-tasks", () => bookingTasks(b)); on("bk-chats", () => bookingChats(b)); on("bk-edit", () => bookingForm(b));
+    on("bk-client", () => { closeModal(); location.hash = `#clients/${cl.id}`; });
+    on("bk-deal", (el) => busy(el, async () => { await loadPipelines(); const d = b.deal || await post(`/bookings/${id}/deal`); openDeal(d.id); }));
+    on("bk-auto", () => { subSheet(b, "Автосообщения", `<div>${b.auto_log.map((l) => nRow(nDot(l.status === "sent" ? "g" : l.status === "failed" ? "r" : ""), esc(l.rule_name), esc(l.error || "") || esc(dtShort(l.at)), l.error ? `<small>${esc(dtShort(l.at))}</small>` : "").replace('class="m"', 'class="m wrap"')).join("")}</div>`); });
+    on("bk-notes", () => {
+      subSheet(b, "Особенности гостя", `${nTa("Заметка", "bn-text", cl.notes || "", `rows="5" placeholder="Аллергия, поздний заезд, любит этаж повыше…"`)}<div class="n-note">Видны в чате и уходят в примечание брони в календаре.</div>${nBt("Сохранить", `id="bn-go"`)}`);
+      on("bn-go", (el) => busy(el, async () => { const r = await put(`/clients/${cl.id}`, { name: cl.name, phone: cl.phone, email: cl.email, source: cl.source, fields: cl.fields, notes: $("bn-text").value, booking_id: b.id }); toast(r.rc_push ? "Сохранено · уходит в RealtyCalendar" : "Сохранено"); openBooking(id); }));
+    });
+  }
+  // a sheet opened from the booking card: «‹» leads back to the card
+  function subSheet(b, title, body) {
+    openSheet(title, `${esc(b.apartment)} · ${esc(b.guest || "Гость")} · ${dRange(b.checkin, b.checkout)}`, body, `<button class="n-rb f back" id="bk-back" aria-label="Назад к брони">‹</button>`);
+    $("bk-back").addEventListener("click", () => openBooking(b.id));
+  }
+  // write to the guest without leaving the booking: text or a template
+  function bookingWrite(b) {
+    subSheet(b, "Написать гостю", `${b.chats.length > 1 ? nSel("Куда", "bk-to", b.chats.map((c) => `<option value="${c.id}">${esc(c.channel_name)} · ${esc(c.title)}</option>`).join("")) : `<input type="hidden" id="bk-to" value="${b.chats[0].id}" />`}
+      ${nTa("Сообщение", "bk-msg", "", `rows="5" placeholder="Текст"`)}${nSel("Готовый текст", "bk-tpl", `<option value="">не выбран</option>`)}
+      ${nBts(nBt("Отправить", `id="bk-send"`), nBt("Открыть чат", `id="bk-open"`, "g"))}`);
+    let list = [];
+    get("/commands").then((l) => { list = l; if ($("bk-tpl")) $("bk-tpl").innerHTML += l.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join(""); }).catch(() => {});
+    $("bk-tpl").addEventListener("change", (e) => { const t = list.find((x) => String(x.id) === e.target.value); if (t) $("bk-msg").value = C.fillVars(t.text, { name: b.guest, apartment: b.apartment, checkin: b.checkin, checkout: b.checkout, arrival_time: b.arrival_time, departure_time: b.departure_time, nights: b.nights, amount: b.amount, debt: b.debt, paid: b.paid, phone: b.phone, times: S.times }); });
+    $("bk-open").addEventListener("click", () => { const to = val("bk-to"); closeModal(); location.hash = `#messages/${to}`; });
+    $("bk-send").addEventListener("click", (e) => { const text = $("bk-msg").value.trim(); if (!text) { toast("Введите текст"); return; } busy(e.currentTarget, async () => { await api(`/../inbox/chats/${val("bk-to")}/send`, { method: "POST", json: { text } }); toast("Отправлено"); openBooking(b.id); }); });
+  }
+  // chats of the booking: linked, similar by name, search, write first
+  function bookingChats(b) {
+    const cands = !b.chats.length ? (b.chat_candidates || []) : [], cl = b.client;
+    const how = (c) => c.pinned ? "" : c.by === "name" ? "нашёлся по имени" : "нашёлся по номеру";
+    const cand = (c) => nRow(nLogo(c.channel), esc(c.title), esc((c.last_text || c.channel_name || "").slice(0, 60)), `<span class="n-lnk">Привязать</span>`, `data-pin="${c.id}"`);
+    subSheet(b, "Чаты гостя", `
+      ${b.chats.length ? `<div>${b.chats.map((c) => `<div class="n-row">${nLogo(c.channel)}<span class="m" role="button" tabindex="0" data-chat="${c.id}"><b>${esc(c.title)}</b><small>${esc(c.channel_name)}${how(c) ? " · " + how(c) : ""}</small></span>${c.pinned ? `<button class="n-rb f" data-unlink="${c.id}" aria-label="Отвязать" title="Отвязать">${uic("no")}</button>` : `<button class="btn sm" data-pin="${c.id}">Подтвердить</button>`}</div>`).join("")}</div>` : ""}
+      ${cands.length ? `<div><div class="n-hd"><span>Похожие по имени</span></div>${cands.map(cand).join("")}</div>` : ""}
+      ${!b.chats.length && !cands.length ? `<div class="n-note">Чата с этим гостем пока нет.</div>` : ""}
+      <div class="n-bar"><label class="n-q" style="background:#F5F5FA;max-width:none">${uic("search")}<input id="bk-find" type="search" placeholder="Найти чат: имя или номер" /></label></div><div id="bk-found"></div>
+      ${b.phone ? `<div><div class="n-hd"><span>Написать первым</span></div>${nOp("chat", "gr", "WhatsApp", "+" + esc(b.phone), `data-new="wa"`)}${nOp("chat", "sky", "Telegram", "", `data-new="tg"`)}${cl && cl.email ? nOp("mail", "or", "Письмо", S.features.smtp === false ? "почта не подключена" : esc(cl.email), `data-new="mail"`) : ""}</div>` : ""}`);
+    let tm, turn = 0;
+    $("bk-find").addEventListener("input", (e) => { clearTimeout(tm); const q = e.target.value.trim(), my = ++turn; tm = setTimeout(async () => { if (!q) { $("bk-found").innerHTML = ""; return; } let l; try { l = await get(`/chats/search?q=${encodeURIComponent(q)}`); } catch (err) { toast(err.message); return; } if (my !== turn || !$("bk-found")) return; l = l.filter((c) => !b.chats.some((x) => x.pinned && x.id === c.id)); $("bk-found").innerHTML = l.length ? l.map(cand).join("") : nEmpty("Не найдено"); }, 300); });
+    // assigned, not added: re-opening the sheet must not stack handlers
     $("modal-card").onclick = (e) => {
-      const pin = e.target.closest("[data-pin]"); if (pin) { busy(pin, async () => { await post(`/bookings/${id}/chats`, { chat_id: parseInt(pin.dataset.pin, 10) }); toast("Чат закреплён"); openBooking(id); }); return; }
-      const un = e.target.closest("[data-unlink]"); if (un) { busy(un, async () => { await del(`/bookings/${id}/chats/${un.dataset.unlink}`); openBooking(id); }); return; }
-      const dl = e.target.closest("[data-dealopen]"); if (dl) openDeal(parseInt(dl.dataset.dealopen, 10));
+      const pin = e.target.closest("[data-pin]"); if (pin) { busy(pin, async () => { await post(`/bookings/${b.id}/chats`, { chat_id: parseInt(pin.dataset.pin, 10) }); toast("Чат привязан"); openBooking(b.id, "chats"); }); return; }
+      const un = e.target.closest("[data-unlink]"); if (un) { busy(un, async () => { await del(`/bookings/${b.id}/chats/${un.dataset.unlink}`); openBooking(b.id, "chats"); }); return; }
+      const c = e.target.closest("[data-chat]"); if (c) { closeModal(); location.hash = `#messages/${c.dataset.chat}`; return; }
+      const nw = e.target.closest("[data-new]"); if (!nw) return;
+      if (!cl) { toast("У брони нет карточки гостя"); return; }
+      if (nw.dataset.new === "mail") emailForm({ to: cl.email, booking_id: b.id, client_id: cl.id, subject: `Nova Home · ${b.apartment} · ${dShort(b.checkin)}–${dShort(b.checkout)}`, text: "", after: () => openBooking(b.id) }); else openClientChat(cl.id, nw.dataset.new);
     };
   }
 
-  // «Отправить документы в чат»: choose the chat (pinned first), the documents and the language; PDFs go into the chat
   // documents for a booking: download as PDF (one tap) or send into the guest's chat
   function downloadUrl(url, name) {
     const a = document.createElement("a"); a.href = url; a.download = name || ""; a.rel = "noopener";
@@ -1737,66 +1540,53 @@
     downloadUrl(`${d.url}?dl=1`, `${d.number}.pdf`);
     return d;
   }
-  function docsToChatForm(b, chats) {
+  // receipt / confirmation / invoice: mark what is needed, then into the chat, as a file or by e-mail
+  const DOCS = [["receipt", "Квитанция об оплате", "на оплаченную сумму"], ["confirmation", "Подтверждение брони", ""], ["invoice", "Счёт на оплату", "на остаток"]];
+  async function bookingDocs(b) {
+    const chats = [...(b.chats || []), ...(b.chat_candidates || []).filter((c) => !(b.chats || []).some((x) => x.id === c.id)).map((c) => Object.assign({}, c, { pinned: false }))];
+    let list = [];
+    try { list = await get(`/bookings/${b.id}/documents`); } catch (e) { list = []; }
     const auto = /[a-z]/i.test(b.guest || "") && !/[а-яё]/i.test(b.guest || "") ? "en" : "ru";
-    const opts = chats.map((c) => `<option value="${c.id}">${esc(c.channel_name || c.channel)} · ${esc(c.title)}${c.pinned ? "" : " (найден автоматически — будет закреплён)"}</option>`).join("");
-    const DL = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
-    const row = (k, title, note, on) => `<div class="docrow"><label><input type="checkbox" value="${k}" ${on ? "checked" : ""} /><span><b>${title}</b>${note ? `<small>${note}</small>` : ""}</span></label><button class="btn sm" data-dl="${k}" title="Скачать PDF">${DL} PDF</button></div>`;
-    modal(`<h2>Документы</h2><p class="muted small">${esc(b.apartment)} · ${esc(dShort(b.checkin))}–${esc(dShort(b.checkout))} · ${esc(b.guest || "гость")}</p>
-      <div class="docrows">${row("receipt", "Квитанция об оплате", "на оплаченную сумму", true)}${row("confirmation", "Подтверждение брони", "", true)}${row("invoice", "Счёт на оплату", "на остаток", false)}</div>
-      <div style="display:flex;gap:10px;align-items:center;margin-top:12px"><span class="muted small">Язык:</span><div class="seg sm" id="sd-lang"><button data-l="auto" class="is-on">Авто (${auto.toUpperCase()})</button><button data-l="ru">RU</button><button data-l="en">EN</button></div></div>
-      ${chats.length ? `<label class="lbl" style="margin-top:12px">Отправить в чат</label><select class="field" id="sd-chat">${opts}</select>` : `<p class="muted small" style="margin-top:12px">Чат гостя не привязан — документы можно скачать и отправить вручную.</p>`}
-      <div class="row-actions docs-actions"><button class="btn" data-close>Закрыть</button><button class="btn" id="sd-dl">${DL} Скачать PDF</button>${chats.length ? `<button class="btn primary" id="sd-go">Отправить в чат</button>` : ""}</div>`);
-    let lang = "auto";
-    const L = () => (lang === "auto" ? auto : lang);
-    const kindsChecked = () => Array.from($("modal-card").querySelectorAll("input[type=checkbox]:checked")).map((x) => x.value);
-    $("sd-lang").addEventListener("click", (e) => { const t = e.target.closest("[data-l]"); if (!t) return; lang = t.dataset.l; $("sd-lang").querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === t)); });
-    $("modal-card").querySelectorAll("[data-dl]").forEach((btn) => btn.addEventListener("click", (e) => busy(e.currentTarget, async () => { await downloadDoc(b.id, btn.dataset.dl, L()); toast("PDF скачивается"); })));
+    const want = S.cache.docKinds || ["receipt", "confirmation"];
+    let lang = S.cache.docLang && S.cache.docLangBk === b.id ? S.cache.docLang : auto;
+    subSheet(b, "Документы", `
+      <div>${DOCS.map(([k, t, s]) => `<label class="n-row"><input type="checkbox" class="n-ckb" value="${k}" ${want.includes(k) ? "checked" : ""} /><span class="m"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span><button type="button" class="n-rb f" data-dl="${k}" aria-label="Скачать PDF" title="Скачать PDF">${uic("down")}</button></label>`).join("")}</div>
+      ${nSeg([["ru", "На русском"], ["en", "На английском"]], lang, "l", 1, "sd-lang")}
+      ${chats.length ? nSel("Чат гостя", "sd-chat", chats.map((c) => `<option value="${c.id}">${esc(c.channel_name || c.channel)} · ${esc(c.title)}${c.pinned ? "" : " (найден по имени)"}</option>`).join("")) : ""}
+      ${nBts(chats.length ? nBt("Отправить в чат", `id="sd-go"`) : "", nBt("Скачать", `id="sd-dl"`, chats.length ? "g" : ""))}
+      ${list.length ? `<div><div class="n-hd"><span>Уже сделаны</span></div>${list.map((d) => nRow("", `${esc(d.title)} ${esc(d.number)}`, `${usd2(d.amount)} · ${esc(dtShort(d.created_at))} · ${esc((d.lang || "ru").toUpperCase())}`, `<span class="n-ch">•••</span>`, `data-doc="${d.id}"`)).join("")}</div>` : ""}`);
+    const kinds = () => Array.from($("modal-card").querySelectorAll("input.n-ckb:checked")).map((x) => x.value);
+    $("sd-lang").addEventListener("click", (e) => { const t = e.target.closest("[data-l]"); if (!t) return; lang = S.cache.docLang = t.dataset.l; S.cache.docLangBk = b.id; $("sd-lang").querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === t)); });
+    $("modal-card").querySelectorAll("[data-dl]").forEach((btn) => btn.addEventListener("click", (e) => { e.preventDefault(); busy(btn, async () => { await downloadDoc(b.id, btn.dataset.dl, lang); toast("PDF скачивается"); }); }));
     $("sd-dl").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const kinds = kindsChecked();
-      if (!kinds.length) { toast("Отметьте документы"); return; }
-      for (const k of kinds) { await downloadDoc(b.id, k, L()); await new Promise((r) => setTimeout(r, 600)); }
-      toast(kinds.length > 1 ? `Скачивается ${kinds.length} PDF` : "PDF скачивается");
+      const ks = kinds();
+      if (!ks.length) { toast("Отметьте документы"); return; }
+      for (const k of ks) { await downloadDoc(b.id, k, lang); await new Promise((r) => setTimeout(r, 600)); }
+      toast(ks.length > 1 ? `Скачивается ${ks.length} PDF` : "PDF скачивается");
     }));
     if ($("sd-go")) $("sd-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const kinds = kindsChecked();
-      if (!kinds.length) { toast("Выберите хотя бы один документ"); return; }
-      const r = await post(`/bookings/${b.id}/documents/send`, { chat_id: parseInt(val("sd-chat"), 10), kinds, lang: lang === "auto" ? null : lang });
+      const ks = kinds();
+      if (!ks.length) { toast("Отметьте документы"); return; }
+      const r = await post(`/bookings/${b.id}/documents/send`, { chat_id: parseInt(val("sd-chat"), 10), kinds: ks, lang });
       closeModal();
       toast(r.sent.length ? `Отправлено в ${r.chat}: ${r.sent.map((x) => x.title).join(", ")}` + (r.errors.length ? ` · не ушло: ${r.errors.join("; ")}` : "") : (r.errors.join("; ") || "Не отправлено"));
     }));
-  }
-  // «Документы»: invoice / receipt / confirmation PDFs made from the booking, sent by email
-  const DOC_KINDS = [["invoice", "Счёт"], ["receipt", "Квитанция"], ["confirmation", "Подтверждение"]];
-  async function renderBookingDocs(b) {
-    const box = $("bk-docs"); if (!box) return;
-    let list = [];
-    try { list = await get(`/bookings/${b.id}/documents`); } catch (e) { list = []; }
-    const lang = S.cache.docLang || (/[a-z]/i.test(b.guest || "") && !/[а-я]/i.test(b.guest || "") ? "en" : "ru");
-    S.cache.docLang = lang;
-    const sum = box.parentElement && box.parentElement.tagName === "DETAILS" ? box.parentElement.querySelector("summary") : null;
-    const title = `Документы ${list.length ? `<span class="tag">${list.length}</span>` : ""}`;
-    if (sum) sum.innerHTML = title;
-    const noSmtp = S.features.smtp === false ? `disabled title="SMTP не настроен — Интеграции"` : "";
-    box.innerHTML = `<div class="bk-tasks__head">${sum ? "<span></span>" : `<div class="card__title" style="margin:0">${title}</div>`}
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><div class="seg sm"><button data-dlang="ru" class="${lang === "ru" ? "is-on" : ""}">RU</button><button data-dlang="en" class="${lang === "en" ? "is-on" : ""}">EN</button></div>${DOC_KINDS.map(([k, n]) => `<button class="btn sm" data-dmake="${k}">+ ${n}</button>`).join("")}</div></div>
-      ${list.length ? list.map((d) => `<div class="doc-row"><a href="${d.url}" target="_blank">📄 <b>${esc(d.title)}</b> ${esc(d.number)}</a><span class="muted small">${money(d.amount)} · ${esc(dtShort(d.created_at))} · ${esc((d.lang || "ru").toUpperCase())}</span><span style="flex:1"></span><a class="btn sm" href="${d.url}" download="${esc(d.number)}.pdf">PDF</a><button class="btn sm" data-dmail="${d.id}" ${noSmtp}>✉ Email</button><button class="task__del" data-ddel="${d.id}" title="Удалить">✕</button></div>`).join("")
-        : `<div class="muted small">Счёт на оплату, квитанция об оплате или подтверждение брони — одной кнопкой, PDF с реквизитами компании (Интеграции → Реквизиты). Отправляются гостю на email прямо отсюда.</div>`}`;
-    box.onclick = (e) => {
-      const dl = e.target.closest("[data-dlang]"); if (dl) { S.cache.docLang = dl.dataset.dlang; renderBookingDocs(b); return; }
-      const mk = e.target.closest("[data-dmake]"); if (mk) { busy(mk, async () => { const d = await post(`/bookings/${b.id}/documents`, { kind: mk.dataset.dmake, lang: S.cache.docLang }); toast(`Создан: ${d.title} ${d.number}`); window.open(d.url, "_blank"); }).then(() => renderBookingDocs(b)); return; }
-      const dd = e.target.closest("[data-ddel]"); if (dd) { if (confirm("Удалить документ?")) busy(dd, async () => { await del(`/documents/${dd.dataset.ddel}`); }).then(() => renderBookingDocs(b)); return; }
-      const dm = e.target.closest("[data-dmail]"); if (dm) { const d = list.find((x) => x.id === parseInt(dm.dataset.dmail, 10)); emailForm({ to: (b.client && b.client.email) || d.data.email || "", booking_id: b.id, client_id: b.client ? b.client.id : null, doc: d, subject: `${d.title} ${d.number} · Nova Home`, text: `${(b.guest || "").split(" ")[0] ? (b.guest || "").split(" ")[0] + ", " : ""}${d.lang === "en" ? "hello!\n\nPlease find attached: " : "здравствуйте!\n\nВо вложении: "}${d.title} ${d.number}.\n${b.apartment} · ${dShort(b.checkin)} – ${dShort(b.checkout)}\n\n${d.lang === "en" ? "Best regards,\nNova Home" : "С уважением,\nNova Home"}`, after: () => openBooking(b.id) }); }
-    };
+    $("modal-card").querySelectorAll("[data-doc]").forEach((x) => x.addEventListener("click", () => {
+      const d = list.find((y) => y.id === parseInt(x.dataset.doc, 10)), hi = (b.guest || "").split(" ")[0];
+      menu(`${esc(d.title)} ${esc(d.number)}`, esc(b.guest || ""), [
+        { ic: "doc", t: "Открыть", fn: () => window.open(d.url, "_blank") }, { ic: "down", c: "sky", t: "Скачать PDF", fn: () => downloadUrl(`${d.url}?dl=1`, `${d.number}.pdf`) },
+        { ic: "mail", c: "or", t: "Отправить письмом", s: S.features.smtp === false ? "почта не подключена" : "", fn: () => emailForm({ to: (b.client && b.client.email) || d.data.email || "", booking_id: b.id, client_id: b.client ? b.client.id : null, doc: d, subject: `${d.title} ${d.number} · Nova Home`, text: `${hi ? hi + ", " : ""}${d.lang === "en" ? "hello!\n\nPlease find attached: " : "здравствуйте!\n\nВо вложении: "}${d.title} ${d.number}.\n${b.apartment} · ${dShort(b.checkin)} – ${dShort(b.checkout)}\n\n${d.lang === "en" ? "Best regards,\nNova Home" : "С уважением,\nNova Home"}`, after: () => openBooking(b.id, "docs") }) },
+        { ic: "trash", red: 1, t: "Удалить", r: "", fn: async () => { if (!confirm("Удалить документ?")) return; try { await del(`/documents/${d.id}`); } catch (err) { toast(err.message); } openBooking(b.id, "docs"); } }]);
+    }));
   }
 
   // ---- «приедет в …» from the dashboard / booking card ---------------------------------
   function etaModal(bid, eta, note) {
     const presets = ["12:00", "14:00", "15:00", "16:00", "18:00", "20:00", "22:00", "00:00"];
-    modal(`<h3>Во сколько приедет гость</h3><div class="muted small">Пометка для утреннего списка горничным; в календарь не пишется.</div>
-      <div class="presets">${presets.map((t) => `<button class="btn sm ${eta === t ? "primary" : ""}" data-eta="${t}">${t}</button>`).join("")}</div>
-      <div class="form-row"><div><label class="lbl">Точное время</label><input class="field" id="eta-time" type="time" value="${esc(eta && /^\d\d:\d\d$/.test(eta) ? eta : "")}" /></div><div><label class="lbl">Комментарий</label><input class="field" id="eta-note" value="${esc(note || "")}" placeholder="поезд из Бухары, рейс 19:40…" maxlength="120" /></div></div>
-      <div class="row-actions"><button class="btn primary" id="eta-save">Сохранить</button><button class="btn" id="eta-clear">Убрать</button><button class="btn link" data-close>Отмена</button></div>`);
+    openSheet("Во сколько приедет", "для утреннего списка уборок", `
+      <div class="n-vars" style="display:grid;grid-template-columns:repeat(4,1fr)">${presets.map((t) => `<button data-eta="${t}" class="${eta === t ? "on" : ""}" style="padding:12px 0;font-size:15px">${t}</button>`).join("")}</div>
+      ${nF2(nFl("Другое время", `<input id="eta-time" type="time" value="${esc(eta && /^\d\d:\d\d$/.test(eta) ? eta : "")}" />`), nIn("Комментарий", "eta-note", note || "", `placeholder="рейс 19:40" maxlength="120"`))}
+      ${nBts(nBt("Сохранить", `id="eta-save"`), eta || note ? nBt("Убрать", `id="eta-clear"`, "g") : "")}`);
     let saving = false; // one tap — one save, whichever of the buttons was pressed
     const save = (btn, t, n) => { if (saving) return; saving = true; busy(btn, async () => { await post(`/bookings/${bid}/eta`, { eta: t, note: n }); closeModal(); toast(t ? `Приедет в ${t}` : "Пометка убрана"); navigate(); }).then(() => { saving = false; }); };
     $("modal-card").onclick = (e) => {
@@ -1807,54 +1597,35 @@
     };
   }
 
-  // «Задачи по брони»: the island inside the booking card — checklist + own tasks
-  function renderBookingTasks(b) {
-    const box = $("bk-tasks"); if (!box) return;
-    const list = b.tasks || [];
-    const now = nowLocal();
+  // tasks of the booking: a list with round marks, the checklist and one's own task
+  function bookingTasks(b) {
+    const list = b.tasks || [], now = nowLocal();
     const open = list.filter((t) => t.status === "open"), done = list.filter((t) => t.status === "done");
-    const late = open.filter((t) => t.due && t.due < now).length;
-    const noChat = !(b.chats || []).length; // «Отправить сейчас» needs a chat to send to
-    const row = (t) => `<div class="task ${t.status}"><input type="checkbox" ${t.status === "done" ? "checked" : ""} data-tdone="${t.id}" />
-      <div class="task__body"><div class="task__title">${t.is_message ? '<span class="tag blue" title="Сообщение: CRM отправит гостю сама в назначенное время">✉ авто</span> ' : ""}${esc(t.title)}${t.is_message && t.status === "open" ? ` <button class="btn sm" data-tsend="${t.id}" ${noChat ? `disabled title="Нет чата с гостем"` : ""}>Отправить сейчас</button>` : ""}</div>${t.is_message ? `<div class="task__msg">${esc(t.auto_text)}</div>` : ""}${t.auto_status && t.status === "open" ? `<div class="small bad">${esc(t.auto_status.replace(/^(skipped|failed):/, "не отправлено: "))}</div>` : ""}<div class="task__meta">${t.due ? `<span class="${t.status === "open" && t.due < now ? "late" : ""}">${esc(dtShort(t.due))}</span>` : ""}<span>${esc(t.assignee_name || "—")}</span>${t.status === "done" && t.done_at ? `<span class="muted">✓ ${esc(dtShort(t.done_at))}</span>` : ""}</div></div>
-      <button class="task__del" data-tedit="${t.id}" title="Изменить">✎</button><button class="task__del" data-tdel="${t.id}" title="Удалить">✕</button></div>`;
-    const sum = box.parentElement && box.parentElement.tagName === "DETAILS" ? box.parentElement.querySelector("summary") : null;
-    const title = `Задачи по брони ${list.length ? `<span class="tag ${late ? "red" : open.length ? "blue" : "green"}">${done.length}/${list.length}${late ? " · просрочено " + late : ""}</span>` : ""}`;
-    if (sum) sum.innerHTML = title;
-    box.innerHTML = `<div class="bk-tasks__head">${sum ? "<span></span>" : `<div class="card__title" style="margin:0">${title}</div>`}
-        <div class="bk-tasks__prog"><div class="prog"><i style="width:${list.length ? Math.round(100 * done.length / list.length) : 0}%"></i></div><button class="btn sm" id="bkt-checklist" title="Создать задачи по шаблону (Интеграции → Чек-лист брони)">${b.checklist_done ? "Дополнить чек-лист" : "✚ Чек-лист"}</button></div></div>
-      <div class="bk-tasks__list">${open.map(row).join("")}${done.length ? `<details ${open.length ? "" : "open"}><summary class="muted small">Выполнено · ${done.length}</summary>${done.map(row).join("")}</details>` : ""}${list.length ? "" : `<div class="muted small">Пока нет задач. Нажмите «Чек-лист», чтобы создать стандартный список по этой брони, или добавьте свою.</div>`}</div>
-      <div class="bk-tasks__add"><input class="field" id="bkt-title" placeholder="Своя задача по этой брони, например «Докупить полотенца»" /><input class="field" id="bkt-due" type="datetime-local" value="${esc((b.checkin || todayIso()) + "T10:00")}" /><select class="field" id="bkt-who">${userOptions(S.me.id)}</select><button class="btn sm" id="bkt-add">Добавить</button></div>`;
-    const reload = async () => { try { b.tasks = await get(`/bookings/${b.id}/tasks`); } catch (err) { toast(err.message); } renderBookingTasks(b); };
-    const add = () => {
-      const title = $("bkt-title").value.trim(); if (!title) { toast("Введите текст задачи"); return; }
-      busy($("bkt-add"), async () => { await post("/tasks", { title, due: $("bkt-due").value || null, assignee_uid: parseInt($("bkt-who").value, 10), booking_id: b.id }); toast("Задача добавлена"); reload(); });
-    };
-    $("bkt-add").addEventListener("click", add);
-    $("bkt-title").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
-    $("bkt-checklist").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post(`/bookings/${b.id}/checklist`, {}); toast(r.created ? `Создано задач: ${r.created}` : "Все задачи чек-листа уже есть"); b.checklist_done = true; await reload(); }));
-    box.onclick = async (e) => {
-      const ts = e.target.closest("[data-tsend]"); if (ts) { busy(ts, async () => { const r = await post(`/tasks/${ts.dataset.tsend}/send`); toast(r.status === "sent" ? `Отправлено: ${r.chat}` : `Не отправлено: ${r.error}`); }).then(reload); return; }
-      const dn = e.target.closest("[data-tdone]"); if (dn) { try { await patch(`/tasks/${dn.dataset.tdone}`, { status: dn.checked ? "done" : "open" }); } catch (err) { toast(err.message); } reload(); return; }
-      const dl = e.target.closest("[data-tdel]"); if (dl) { if (confirm("Удалить задачу?")) busy(dl, async () => { await del(`/tasks/${dl.dataset.tdel}`); }).then(reload); return; }
-      const ed = e.target.closest("[data-tedit]"); if (ed) { const t = list.find((x) => x.id === parseInt(ed.dataset.tedit, 10)); if (t) taskForm(t, () => openBooking(b.id)); }
+    const row = (t) => nRow(`<button class="n-ck ${t.status === "done" ? "on" : ""}" data-tdone="${t.id}" aria-label="Готово">${gi("ok")}</button>`, esc(t.title), [t.is_message ? "сообщение гостю" : "", t.auto_status && t.status === "open" ? "не отправлено" : "", esc(t.assignee_name || "")].filter(Boolean).join(" · "), t.due ? nChip(esc(dtShort(t.due)), t.status === "open" && t.due < now ? "dn" : "") : "", "", t.status === "done" ? "done" : "").replace('<span class="m">', `<span class="m" role="button" tabindex="0" data-tedit="${t.id}">`);
+    subSheet(b, "Задачи по брони", `${list.length ? `<div class="gx-line" style="height:10px;border-radius:6px"><i style="width:${Math.round(100 * done.length / list.length)}%"></i></div><div>${open.map(row).join("")}${done.map(row).join("")}</div>` : nEmpty("Задач пока нет")}
+      ${nBts(nBt("+ Задача", `id="bkt-add"`), nBt(b.checklist_done ? "Дополнить чек-лист" : "Чек-лист", `id="bkt-checklist"`, "g"))}`);
+    const again = () => openBooking(b.id, "tasks");
+    $("bkt-add").addEventListener("click", () => taskForm({ title: "", booking_id: b.id, client_id: b.client ? b.client.id : null, due: b.checkin >= todayIso() ? `${b.checkin}T10:00` : null, booking: { label: `${b.apartment} · ${b.guest || "Гость"}` } }, again));
+    $("bkt-checklist").addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await post(`/bookings/${b.id}/checklist`, {}); toast(r.created ? `Создано задач: ${r.created}` : "Все задачи чек-листа уже есть"); again(); }));
+    $("modal-card").onclick = async (e) => {
+      const dn = e.target.closest("[data-tdone]"); if (dn) { const was = dn.classList.contains("on"); dn.classList.toggle("on", !was); try { await patch(`/tasks/${dn.dataset.tdone}`, { status: was ? "open" : "done" }); } catch (err) { toast(err.message); } again(); return; }
+      const ed = e.target.closest("[data-tedit]"); if (!ed) return;
+      const t = list.find((x) => x.id === parseInt(ed.dataset.tedit, 10)), noChat = !(b.chats || []).length;
+      menu(esc(t.title), t.due ? esc(dtShort(t.due)) : "", [
+        t.is_message && t.status === "open" && { ic: "chat", c: "gr", t: "Отправить сейчас", s: noChat ? "сначала привяжите чат" : esc((t.auto_text || "").slice(0, 90)), fn: async () => { if (noChat) { bookingChats(b); return; } try { const r = await post(`/tasks/${t.id}/send`); toast(r.status === "sent" ? `Отправлено: ${r.chat}` : `Не отправлено: ${r.error}`); } catch (err) { toast(err.message); } again(); } },
+        { ic: "pen", t: "Изменить", s: t.auto_status && t.status === "open" ? esc(t.auto_status.replace(/^(skipped|failed):/, "не отправлено: ")) : "", fn: () => taskForm(t, again) },
+        { ic: "trash", red: 1, t: "Удалить", r: "", fn: async () => { if (!confirm("Удалить задачу?")) return; try { await del(`/tasks/${t.id}`); } catch (err) { toast(err.message); } again(); } }]);
     };
   }
 
   function bookingForm(b) {
-    modal(`<h2>Изменить бронь · ${esc(b.apartment)}</h2>
-      <p class="muted small">Изменения отправляются в RealtyCalendar и после подтверждения появляются везде: в CRM, дашборде и у горничных.</p>
-      <div class="form-row"><div><label class="lbl">Гость</label><input class="field" id="be-guest" value="${esc(b.guest || "")}" /></div>
-        <div><label class="lbl">Телефон</label><input class="field" id="be-phone" type="tel" value="${b.phone ? "+" + esc(b.phone) : ""}" /></div></div>
-      <div class="form-row c3"><div><label class="lbl">Заезд</label><input class="field" id="be-in" type="date" value="${esc(b.checkin)}" /></div>
-        <div><label class="lbl">Выезд</label><input class="field" id="be-out" type="date" value="${esc(b.checkout)}" /></div>
-        <div><label class="lbl">Сумма, $</label><input class="field" id="be-amt" type="number" step="any" value="${esc(b.amount ?? "")}" /></div></div>
-      <div class="form-row"><div><label class="lbl">Статус оплаты (как в календаре)</label><select class="field" id="be-status">${[["booked", "Бронь, не оплачена"], ["prepaid", "Предоплата внесена"], ["paid", "Оплачено"], ["confirmed", "Подтверждена"], ["not_confirmed", "Не подтверждена"]].map(([k, v]) => `<option value="${k}" ${b.status === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-        <div><label class="lbl">Предоплата, $</label><input class="field" id="be-prep" type="number" step="any" value="${esc(b.prepayment ?? "")}" /></div></div>
-      <div class="form-row"><div><label class="lbl">Время заезда</label><input class="field" id="be-at" value="${esc(b.arrival_time || "")}" placeholder="${esc(S.times[0])}" /></div>
-        <div><label class="lbl">Время выезда</label><input class="field" id="be-dt" value="${esc(b.departure_time || "")}" placeholder="${esc(S.times[1])}" /></div></div>
-      <label class="lbl">Заметка брони (видна в RealtyCalendar)</label><textarea class="field" id="be-notes" rows="3">${esc(b.notes || "")}</textarea>
-      <div class="row-actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="be-go">Сохранить в календарь</button></div>`);
+    subSheet(b, "Изменить бронь", nFs(
+      nF2(nIn("Гость", "be-guest", b.guest || ""), nFl("Телефон", `<input id="be-phone" type="tel" value="${b.phone ? "+" + esc(b.phone) : ""}" />`)),
+      nF2(nFl("Заезд", `<input id="be-in" type="date" value="${esc(b.checkin)}" />`), nFl("Выезд", `<input id="be-out" type="date" value="${esc(b.checkout)}" />`)),
+      nF2(nIn("Время заезда", "be-at", b.arrival_time || "", `placeholder="${esc(S.times[0])}"`), nIn("Время выезда", "be-dt", b.departure_time || "", `placeholder="${esc(S.times[1])}"`)),
+      nSel("Оплата", "be-status", [["booked", "Не оплачена"], ["prepaid", "Предоплата внесена"], ["paid", "Оплачено"], ["confirmed", "Подтверждена"], ["not_confirmed", "Не подтверждена"]].map(([k, v]) => `<option value="${k}" ${b.status === k ? "selected" : ""}>${v}</option>`).join("")),
+      nF2(nIn("Сумма, $", "be-amt", b.amount ?? "", `type="number" step="any" inputmode="decimal"`), nIn("Предоплата, $", "be-prep", b.prepayment ?? "", `type="number" step="any" inputmode="decimal"`)),
+      nTa("Заметка", "be-notes", b.notes || "")) + nBt("Сохранить в календарь", `id="be-go"`));
     $("be-go").addEventListener("click", (e) => {
       const btn = e.currentTarget;
       const cur = { guest: b.guest || "", phone: b.phone || "", checkin: b.checkin, checkout: b.checkout, amount: b.amount == null ? "" : String(b.amount), arrival_time: b.arrival_time || "", departure_time: b.departure_time || "", notes: b.notes || "", status: b.status || "", prepayment: b.prepayment == null ? "" : String(b.prepayment) };
@@ -1890,64 +1661,60 @@
     const noOwner = Object.values(d.setup.apts).filter((a) => !a.owner).length;
     // one login = one owner: whoever sits down with a key does all of that owner's guests in a row
     const byOwner = [...own.map((o) => [o, now.filter((x) => x.owner === o.id)]), [null, now.filter((x) => !x.owner)]].filter((p) => p[1].length);
-    const group = (t, l) => l.length ? `<section class="rg-sec"><h2>${t}</h2><div class="rg-list">${l.map(regCard).join("")}</div></section>` : "";
+    const group = (t, l) => l.length ? `${t ? `<div class="n-hd"><span>${t}</span></div>` : ""}<div class="rg-list">${l.map(regCard).join("")}</div>` : "";
     const tabs = [["", "Сегодня", chk.length + ask.length + now.length], ["soon", "Скоро", soon.length], ["done", "Готово", done.length + none.length]];
-    const body = tab === "soon" ? group("Ближайшие заезды", soon) || `<div class="card empty">В ближайшие дни заездов нет.</div>`
-      : tab === "done" ? group("Оформлены", done) + group("Регистрация не нужна", none) || `<div class="card empty">Пока никого.</div>`
-        : group("Прислал гость, проверьте", chk) + group("Нужен паспорт", ask) + byOwner.map(([o, l]) => group(o ? `<span>Войти ключом</span> ${esc(o.name)}${regKey(o)}` : "Не указан владелец квартиры", l)).join("") || `<div class="card empty">На сегодня все гости оформлены.</div>`;
-    $("main").innerHTML = `<div class="rg">
-      <div class="rg-top"><h1>Регистрация</h1><button class="btn" id="rg-ext">Расширение для Chrome</button>${admin ? `<button class="btn" id="rg-setup">Квартиры и владельцы</button>` : ""}</div>
-      <div class="rg-tabs">${tabs.map(([k, t, n]) => `<a href="#reg${k ? "/" + k : ""}" class="${tab === k ? "is-on" : ""}">${t}${n ? `<b>${n}</b>` : ""}</a>`).join("")}</div>
-      ${admin && noOwner && !tab ? `<button class="rg-warn" id="rg-setup2">Укажите владельцев квартир <span>осталось ${noOwner}</span></button>` : ""}
-      ${body}
-    </div>`;
+    const blank = (t) => `<div class="card">${nEmpty(t)}</div>`;
+    const body = tab === "soon" ? group("", soon) || blank("В ближайшие дни заездов нет")
+      : tab === "done" ? group("Оформлены", done) + group("Регистрация не нужна", none) || blank("Пока никого")
+        : group("Прислал гость, проверьте", chk) + group("Нужен паспорт", ask) + byOwner.map(([o, l]) => group(o ? `Ключ: ${esc(o.name)}${regKey(o)}` : "Не указан владелец квартиры", l)).join("") || blank("На сегодня все гости оформлены");
+    $("main").innerHTML = `<div class="gx nx"><div class="n-bar"><div class="n-pills eq" style="flex:1;max-width:520px">${tabs.map(([k, t, n]) => `<button data-rt="${k}" class="${tab === k ? "is-on" : ""}">${t}${n ? `<i>${n}</i>` : ""}</button>`).join("")}</div><span class="grow n-hideph"></span>${nRb("rg-menu", "more", "Ещё")}</div>
+      ${admin && noOwner && !tab ? `<div class="card n-list">${nOp("lock", "or", "Укажите владельцев квартир", `осталось ${noOwner}`, `id="rg-setup2"`)}</div>` : ""}
+      ${body}</div>`;
     onMain(regClick);
     $("main").querySelectorAll("[data-photo]").forEach((i) => { i.onchange = () => regPhoto(+i.dataset.photo, i); });
   };
   function regKey(o) {
     if (!o.key_until) return "";
     const n = Math.round((new Date(o.key_until + "T00:00") - new Date(todayIso() + "T00:00")) / 86400000);
-    return n > 30 ? "" : `<em>${n < 0 ? "ключ просрочен" : "ключ до " + dShort(o.key_until)}</em>`;
+    return n > 30 ? "" : ` · <em>${n < 0 ? "ключ просрочен" : "ключ до " + dShort(o.key_until)}</em>`;
   }
   const regCountry = (c) => { try { return new Intl.DisplayNames(["ru"], { type: "region" }).of(S.reg.iso[c]) || c; } catch (e) { return c || ""; } };
   function regCard(x) {
     const people = x.guests, over = x.over > 0, seats = x.taken + x.people;
     let st;
-    if (x.stage === "none") st = `<span class="badge b-grey">не нужна</span>`;
-    else if (x.short) st = `<span class="badge b-red">регистрация до ${dShort(x.reg_until)}</span>`;
-    else if (x.stage === "done") st = `<span class="badge b-green">оформлен до ${dShort(x.reg_until)}</span>`;
-    else if (x.stage === "check") st = `<span class="badge b-orange">не проверен</span>`;
-    else if (!x.arrived) st = `<span class="badge ${x.stage === "ready" ? "b-green" : "b-grey"}">${x.stage === "ready" ? "паспорт есть" : "заезд " + dShort(x.checkin)}</span>`;
-    else st = x.gap ? `<span class="badge b-red">без регистрации ${plural(x.gap, "ночь", "ночи", "ночей")}</span>` : `<span class="badge b-orange">заезд сегодня</span>`;
-    const note = x.short ? "бронь продлена" : x.stage === "ready" && x.arrived ? `${x.gap ? "с сегодня " : ""}${x.days} дн.` : x.stage === "wait" && x.sent_at ? "Ссылка отправлена" : "";
-    const seat = x.stage === "none" ? "" : people.length || x.taken ? `${seats} из ${x.limit} чел.` : `до ${x.limit} чел.`;
-    return `<article class="rg-card ${over ? "is-over" : ""}">
-      <div class="rg-h"><b>${esc(x.apartment)}</b>${st}<button class="rg-dots" data-more="${x.id}" aria-label="Действия, ${esc(x.apartment)}"><svg><use href="#i-more"/></svg></button></div>
-      <div class="rg-sub"><span>${esc(x.guest)}</span><span class="${over ? "bad" : ""}">${seat}</span></div>
-      <div class="rg-sub"><span>${dShort(x.checkin)} – ${dShort(x.checkout)}</span><span>${note}</span></div>
+    if (x.stage === "none") st = nChip("не нужна");
+    else if (x.short) st = nChip(`до ${dShort(x.reg_until)}`, "dn");
+    else if (x.stage === "done") st = nChip(`до ${dShort(x.reg_until)}`, "up");
+    else if (x.stage === "check") st = nChip("проверьте", "mid");
+    else if (!x.arrived) st = x.stage === "ready" ? nChip("паспорт есть", "up") : nChip("заезд " + dShort(x.checkin));
+    else st = x.gap ? nChip(`${plural(x.gap, "ночь", "ночи", "ночей")} без`, "dn") : nChip("заезд сегодня", "mid");
+    const note = [dRange(x.checkin, x.checkout), x.short ? "бронь продлена" : x.stage === "ready" && x.arrived ? `${x.gap ? "с сегодня " : ""}${x.days} дн.` : x.stage === "wait" && x.sent_at ? "ссылка отправлена" : "", x.stage !== "none" && (people.length || x.taken) ? `${seats} из ${x.limit} чел.` : ""].filter(Boolean).join(" · ");
+    return `<article class="card rg-card ${over ? "is-over" : ""}">
+      <div class="rg-h">${nAp(x.apartment)}<div class="m"><b>${esc(x.guest)}</b><small class="${over ? "bad" : ""}">${note}</small></div>${st}<button class="rg-dots" data-more="${x.id}" aria-label="Ещё, ${esc(x.apartment)}">${uic("more")}</button></div>
       ${over ? `<div class="rg-over">Больше ${x.limit} чел. здесь не оформить. Лишних: ${x.over}</div>` : ""}
       ${people.length ? `<div class="rg-people">${people.map((g) => `<button data-guest="${g.id}"><i class="${g.status === "done" ? "ok" : g.over ? "no" : ""}">${g.status === "done" ? "✓" : g.over ? "!" : ""}</i><b>${esc(g.name || "Гость")}</b><small>${g.kind === "child" ? "ребёнок" : esc(regCountry(g.citizenship))}</small></button>`).join("")}</div>` : ""}
-      ${x.stage === "wait" ? `<div class="rg-act">${regCam(x.id, "Снять паспорт", "btn primary")}${regUp(x.id, "Загрузить паспорт", "btn")}</div>` : x.stage === "check" ? `<div class="rg-act"><button class="btn primary" data-guest="${people.find((g) => g.status === "check").id}">Проверить паспорт</button></div>` : ""}
+      ${x.stage === "wait" ? `<div class="rg-act">${regCam(x.id, `${gi("cam")}Снять паспорт`, "n-bt")}${regUp(x.id, `${gi("up")}<span>Загрузить паспорт</span>`, "n-bt g rg-round")}</div>` : x.stage === "check" ? `<div class="rg-act">${nBt("Проверить паспорт", `data-guest="${people.find((g) => g.status === "check").id}"`)}</div>` : ""}
     </article>`;
   }
   // phone: camera at once + an old photo or scan from the device; a computer has only the second one (crm.css hides .rg-cam)
-  const regUp = (bid, text, cls) => `<label class="rg-up ${cls}">${text}<input type="file" accept="image/*,.heic,.heif,application/pdf" data-photo="${bid}" hidden></label>`;
+  const regUp = (bid, text, cls) => `<label class="rg-up ${cls}" title="Загрузить паспорт">${text}<input type="file" accept="image/*,.heic,.heif,application/pdf" data-photo="${bid}" hidden></label>`;
   const regCam = (bid, text, cls) => `<label class="rg-cam ${cls}">${text}<input type="file" accept="image/*" capture="environment" data-photo="${bid}" hidden></label>`;
   function regClick(e) {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.id === "rg-setup" || b.id === "rg-setup2") return regSetup();
-    if (b.id === "rg-ext") return regExt();
+    if (b.dataset.rt != null) { location.hash = `#reg${b.dataset.rt ? "/" + b.dataset.rt : ""}`; return; }
+    if (b.id === "rg-setup2") return regSetup();
+    if (b.id === "rg-menu") return menu("Регистрация", "", [S.me.role === "admin" && { ic: "home", c: "or", t: "Квартиры и владельцы", s: "чья ЭЦП, сколько людей", fn: regSetup }, { ic: "plug", t: "Расширение для Chrome", s: "само заполняет E-mehmon", fn: regExt }, { ic: "go", c: "sky", t: "Открыть E-mehmon", fn: () => window.open(S.reg.site, "_blank", "noopener") }]);
     if (b.dataset.guest) return busy(b, () => regGuest(+b.dataset.guest));
     if (b.dataset.more) return regMore(S.reg.items.find((x) => x.id === +b.dataset.more));
   }
   async function regAsk(bid) {
     const d = await post(`/mehmon/${bid}/invite`);
     let chat = d.chats[0] && d.chats[0].id;
-    modal(`<h2>Запросить паспорт</h2><p class="muted" style="margin:4px 0 12px">Гость откроет ссылку на телефоне, сфотографирует паспорт и проверит данные.</p>
-      ${d.chats.length > 1 ? `<div class="rg-chats">${d.chats.map((c, i) => `<label><input type="radio" name="rg-c" value="${c.id}" ${i ? "" : "checked"}/> ${esc(c.title || "Чат")} · ${esc(c.channel_name || c.channel)}</label>`).join("")}</div>` : d.chats.length ? `<p style="margin-bottom:8px">Чат: <b>${esc(d.chats[0].title || "Гость")}</b> · ${esc(d.chats[0].channel_name || d.chats[0].channel)}</p>` : `<div class="rg-over">К брони не привязан чат. Скопируйте текст и отправьте гостю сами.</div>`}
-      <div class="rg-lang"><button data-l="ru" class="${d.lang === "ru" ? "is-on" : ""}">Русский</button><button data-l="en" class="${d.lang === "ru" ? "" : "is-on"}">English</button></div>
-      <textarea class="field" id="rg-text" rows="7" aria-label="Текст сообщения">${esc(d.texts[d.lang] || d.texts.en)}</textarea>
-      <div class="row-actions"><button class="btn" data-close>Закрыть</button><button class="btn ${chat ? "" : "primary"}" id="rg-copy">Скопировать</button>${chat ? `<button class="btn primary" id="rg-send">Отправить</button>` : ""}</div>`);
+    openSheet("Запросить паспорт", "гость сфотографирует его сам", `
+      ${d.chats.length > 1 ? `<div class="rg-chats">${d.chats.map((c, i) => `<label><input type="radio" name="rg-c" value="${c.id}" ${i ? "" : "checked"}/> ${esc(c.title || "Чат")} · ${esc(c.channel_name || c.channel)}</label>`).join("")}</div>` : d.chats.length ? kv([["Чат", `${esc(d.chats[0].title || "Гость")} · ${esc(d.chats[0].channel_name || d.chats[0].channel)}`]]) : `<div class="rg-over">К брони не привязан чат. Скопируйте текст и отправьте сами.</div>`}
+      ${nSeg([["ru", "Русский"], ["en", "English"]], d.lang === "ru" ? "ru" : "en", "l", 1)}
+      ${nTa("Сообщение", "rg-text", d.texts[d.lang] || d.texts.en, `rows="7"`)}
+      ${nBts(chat ? nBt("Отправить", `id="rg-send"`) : "", nBt("Скопировать", `id="rg-copy"`, chat ? "g" : ""))}`);
     $("modal-card").onclick = async (e) => {
       if (e.target.closest("[data-close]")) return closeModal();
       const l = e.target.closest("[data-l]");
@@ -1960,7 +1727,7 @@
   async function regPhoto(bid, input) {
     const f = input.files[0]; input.value = ""; if (!f) return;
     const url = URL.createObjectURL(f);
-    modal(`<h2>Читаем паспорт…</h2><div class="rg-photo"><img src="${url}" alt="" id="rg-prev"></div><p class="muted" style="margin-top:12px">Обычно это несколько секунд.</p>`);
+    openSheet("Читаю паспорт…", "несколько секунд", `<div class="rg-photo"><img src="${url}" alt="" id="rg-prev"></div>`);
     $("rg-prev").onerror = (e) => { e.target.parentElement.hidden = true; }; // PDF and HEIC have no preview in the browser
     try {
       const r = await fetch(`${API}/mehmon/${bid}/photo`, { method: "POST", body: await window.NHshrink(f), credentials: "same-origin" }), d = await r.json().catch(() => ({}));
@@ -1973,19 +1740,14 @@
   async function regNext(bid) {
     const d = await get("/mehmon"), x = d.items.find((i) => i.id === bid); S.reg = d;
     if (!x) return closeModal();
-    modal(`<h2>Паспорт сохранён</h2><p class="muted" style="margin-top:4px">${esc(x.apartment)}: ${x.taken + x.people} из ${x.limit} чел.</p>
-      ${x.over ? `<div class="rg-over">Больше ${x.limit} чел. здесь не оформить. Лишних: ${x.over}</div>` : ""}
-      <div class="rg-menu">${regCam(bid, "Снять ещё один паспорт", "")}${regUp(bid, "Загрузить ещё один паспорт", "")}<button data-kid>Ребёнок без паспорта</button></div>
-      <div class="row-actions"><button class="btn primary" data-close>Готово</button></div>`);
+    openSheet("Паспорт сохранён", `${esc(x.apartment)}: ${x.taken + x.people} из ${x.limit} чел.`, `${x.over ? `<div class="rg-over">Больше ${x.limit} чел. здесь не оформить. Лишних: ${x.over}</div>` : ""}
+      <div>${regCam(bid, `${nIc("cam")}<span class="m">Снять ещё один паспорт</span>`, "n-op")}${regUp(bid, `${nIc("up", "sky")}<span class="m">Загрузить ещё один</span>`, "n-op")}${nOp("user", "gr", "Ребёнок без паспорта", "", "data-kid")}</div>${nBt("Готово", "data-close")}`);
     regBind();
     $("modal-card").onclick = (e) => { if (e.target.closest("[data-kid]")) regForm(bid, { kind: "child", warn: {} }); };
   }
   function regMore(x) {
-    const row = (m, t) => `<button data-m="${m}">${t}</button>`;
-    modal(`<h2>${esc(x.apartment)}</h2><p class="muted">${esc(x.guest)}</p>
-      <div class="rg-menu">${regCam(x.id, "Снять паспорт", "")}${regUp(x.id, "Загрузить паспорт", "")}${row("hand", "Вписать данные")}${row("child", "Ребёнок без паспорта")}${S.reg.guest_link ? row("ask", "Ссылка для гостя (тест)") : ""}</div>
-      <div class="rg-menu">${row("booking", "Открыть бронь")}${x.stage === "none" ? row("need", "Регистрация нужна") : row("none", "Регистрация не нужна")}</div>
-      <div class="row-actions"><button class="btn" data-close>Закрыть</button></div>`);
+    const row = (m, ic, c, t) => nOp(ic, c, t, "", `data-m="${m}"`, "");
+    openSheet(esc(x.guest), dRange(x.checkin, x.checkout), `<div>${regCam(x.id, `${nIc("cam")}<span class="m">Снять паспорт</span>`, "n-op")}${regUp(x.id, `${nIc("up", "sky")}<span class="m">Загрузить паспорт</span>`, "n-op")}${row("hand", "pen", "or", "Вписать данные")}${row("child", "user", "gr", "Ребёнок без паспорта")}${S.reg.guest_link ? row("ask", "link", "", "Ссылка для гостя, тест") : ""}${row("booking", "cal", "sky", "Открыть бронь")}${x.stage === "none" ? row("need", "ok", "gr", "Регистрация нужна") : row("none", "no", "re", "Регистрация не нужна")}</div>`, nAp(x.apartment));
     regBind();
     $("modal-card").onclick = (e) => {
       if (e.target.closest("[data-close]")) return closeModal();
@@ -2001,20 +1763,20 @@
   function regForm(bid, g) {
     const child = g.kind === "child", ro = g.status === "done", w = g.warn || {}, draft = g.status === "draft";
     const dmy = (s) => /^\d{4}-/.test(s || "") ? s.split("-").reverse().join(".") : s || "";
-    const f = (k, t, v, extra) => g.short && !w[k] ? `<div class="rg-row"><span>${t}</span><b>${esc(v || "—")}</b><input type="hidden" id="rf-${k}" value="${esc(v || "")}"></div>` : `<div class="${w[k] ? "rg-look" : ""}"><label class="lbl" for="rf-${k}">${t}</label><input class="field" id="rf-${k}" value="${esc(v || "")}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next" ${extra || 'inputmode="email" autocapitalize="characters"'} ${/^(birth|issued|expiry)$/.test(k) ? "data-dmy" : ""} ${ro ? "disabled" : ""}>${w[k] ? `<small>${esc(w[k])}</small>` : ""}</div>`;
+    const f = (k, t, v, extra) => g.short && !w[k] ? `<div class="rg-row"><span>${t}</span><b>${esc(v || "—")}</b><input type="hidden" id="rf-${k}" value="${esc(v || "")}"></div>` : `<div class="${w[k] ? "rg-look" : ""}"><label class="n-fl"><small>${t}</small><input id="rf-${k}" value="${esc(v || "")}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next" ${extra || 'inputmode="email" autocapitalize="characters"'} ${/^(birth|issued|expiry)$/.test(k) ? "data-dmy" : ""} ${ro ? "disabled" : ""}></label>${w[k] ? `<small>${esc(w[k])}</small>` : ""}</div>`;
     const cs = Object.keys(S.reg.iso).map((c) => [c, regCountry(c)]).sort((a, b) => a[1].localeCompare(b[1], "ru"));
-    modal(`<h2>${child ? "Ребёнок" : ro ? "Гость оформлен" : g.short ? "Сверьте с паспортом" : "Паспорт гостя"}</h2>
+    openSheet(child ? "Ребёнок" : ro ? "Гость оформлен" : g.short ? "Сверьте с паспортом" : "Паспорт гостя", "", `
       ${g.has_photo ? `<a class="rg-photo" href="${API}/mehmon/guests/${g.id}/photo" target="_blank" rel="noopener"><img src="${API}/mehmon/guests/${g.id}/photo" alt="Фото паспорта"></a>` : ""}
       ${g.note ? `<p class="rg-note">${esc(g.note)}</p>` : ""}
       <div class="rg-form ${g.short ? "is-short" : ""}">${f("surname", "Фамилия", g.surname)}${f("given", "Имя", g.given)}${f("birth", "Дата рождения", dmy(g.birth), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}
-        ${g.short && !w.sex ? f("sex", "Пол", g.sex).replace(`<b>${g.sex}</b>`, `<b>${g.sex === "M" ? "Мужской" : "Женский"}</b>`) : `<div><label class="lbl" for="rf-sex">Пол</label><select class="field" id="rf-sex" ${ro ? "disabled" : ""}><option value="">Выберите</option><option value="M" ${g.sex === "M" ? "selected" : ""}>Мужской</option><option value="F" ${g.sex === "F" ? "selected" : ""}>Женский</option></select></div>`}
-        ${child ? f("patronymic", "Отчество", g.patronymic) : `${g.short && !w.citizenship ? `<div class="rg-row"><span>Гражданство</span><b>${esc(regCountry(g.citizenship))}</b><input type="hidden" id="rf-citizenship" value="${esc(g.citizenship)}"></div>` : `<div><label class="lbl" for="rf-citizenship">Гражданство</label><select class="field" id="rf-citizenship" ${ro ? "disabled" : ""}><option value="">Выберите</option>${cs.map(([c, n]) => `<option value="${c}" ${c === g.citizenship ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`}
+        ${g.short && !w.sex ? f("sex", "Пол", g.sex).replace(`<b>${g.sex}</b>`, `<b>${g.sex === "M" ? "Мужской" : "Женский"}</b>`) : `<div><label class="n-fl"><small>Пол</small><select id="rf-sex" ${ro ? "disabled" : ""}><option value="">Выберите</option><option value="M" ${g.sex === "M" ? "selected" : ""}>Мужской</option><option value="F" ${g.sex === "F" ? "selected" : ""}>Женский</option></select></label></div>`}
+        ${child ? f("patronymic", "Отчество", g.patronymic) : `${g.short && !w.citizenship ? `<div class="rg-row"><span>Гражданство</span><b>${esc(regCountry(g.citizenship))}</b><input type="hidden" id="rf-citizenship" value="${esc(g.citizenship)}"></div>` : `<div><label class="n-fl"><small>Гражданство</small><select id="rf-citizenship" ${ro ? "disabled" : ""}><option value="">Выберите</option>${cs.map(([c, n]) => `<option value="${c}" ${c === g.citizenship ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label></div>`}
         ${f("number", "Серия и номер", g.number)}${f("issued", "Дата выдачи", dmy(g.issued), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}${f("expiry", "Действует до", dmy(g.expiry), 'inputmode="numeric" placeholder="ДД.ММ.ГГГГ"')}${g.short ? "" : f("patronymic", "Отчество", g.patronymic)}`}</div>
       ${ro ? `<p class="muted" style="margin-top:12px">Оформлен ${g.reg_from ? "с " + dLong(g.reg_from) : ""}${g.reg_until ? " по " + dLong(g.reg_until) : ""}${g.listok ? ", листок " + esc(g.listok) : ""}. ${esc(g.done_by || "")}</p>` : ""}
       ${g.id && g.status === "ready" ? `<div class="rg-pair"><button id="rf-done">Уже оформлен</button><button class="bad" id="rf-del">Удалить</button></div>` : g.status === "check" ? `<div class="rg-pair one"><button class="bad" id="rf-del">Удалить</button></div>` : draft ? `<div class="rg-pair ${g.short ? "" : "one"}">${g.short ? `<button id="rf-edit">Исправить</button>` : ""}${regUp(bid, "Другое фото", "")}</div>` : ""}
-      <div class="row-actions"><button class="btn" data-close>Закрыть</button>${ro ? `<button class="btn" id="rf-undo">Снять отметку</button>` : `<button class="btn primary" id="rf-save">${g.short || g.status === "check" ? "Всё верно" : "Сохранить"}</button>`}</div>`, true);
+      ${ro ? nBt("Снять отметку", `id="rf-undo"`, "g") : nBt(g.short || g.status === "check" ? "Всё верно" : "Сохранить", `id="rf-save"`)}`, "", true);
     const fin = () => { closeModal(); navigate(); };
-    const fields = [...$("modal-card").querySelectorAll(".rg-form input.field")];
+    const fields = [...$("modal-card").querySelectorAll(".rg-form .n-fl > input")];
     fields.forEach((i, n) => {
       i.onkeydown = (e) => { if (e.key !== "Enter") return; e.preventDefault(); const next = fields.slice(n + 1).find((x) => !x.value); next ? next.focus() : i.blur(); };
       if ("dmy" in i.dataset) i.oninput = (e) => {  // digits only on the keyboard: the dots come by themselves
@@ -2042,12 +1804,12 @@
     if (!owners.length) owners.push({ id: "", name: "", key_until: "" });
     const keyOf = (o, i) => o.id || "new" + i;
     const draw = () => {
-      modal(`<h2>Квартиры и владельцы</h2><p class="muted" style="margin:4px 0 14px">Чья ЭЦП у квартиры и сколько в ней людей. Сами ключи сюда не вносите.</p>
+      openSheet("Квартиры и владельцы", "сами ключи ЭЦП сюда не вносите", `
         <h3>Владельцы ЭЦП</h3><div class="rg-owners">${owners.map((o, i) => `<div><input class="field" data-on="${i}" placeholder="Фамилия Имя владельца" aria-label="Владелец" value="${esc(o.name)}"><label><span>Ключ до</span><input class="field" type="date" data-ok="${i}" value="${esc(o.key_until || "")}"></label><button class="btn" data-od="${i}" aria-label="Удалить владельца">✕</button></div>`).join("")}</div>
         <button class="btn sm" id="rs-add">+ Владелец</button>
-        <h3 style="margin-top:20px">Квартиры</h3><div class="rg-apts">${names.map((n) => `<div><b>${esc(n)}</b><select class="field" data-ao="${esc(n)}" aria-label="Владелец ${esc(n)}"><option value="">Чья ЭЦП?</option>${owners.map((o, i) => o.name.trim() ? `<option value="${keyOf(o, i)}" ${apts[n].owner === keyOf(o, i) ? "selected" : ""}>${esc(o.name)}</option>` : "").join("")}</select><select class="field" data-al="${esc(n)}" aria-label="Лимит ${esc(n)}">${[1, 2, 3, 4, 5, 6, 8, 10].map((v) => `<option value="${v}" ${v === apts[n].limit ? "selected" : ""}>${v} чел.</option>`).join("")}</select>${apts[n].cadastre ? `<small>${esc(apts[n].cadastre)}</small>` : ""}</div>`).join("")}</div>
-        <label class="rg-test"><input type="checkbox" id="rs-link" ${link ? "checked" : ""}><span>Ссылка для гостей, тест<small>Гость снимает паспорт сам, сотрудник потом проверяет.</small></span></label>
-        <div class="row-actions"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="rs-save">Сохранить</button></div>`, true);
+        <h3>Квартиры</h3><div class="rg-apts">${names.map((n) => `<div><b>${esc(n)}</b><select class="field" data-ao="${esc(n)}" aria-label="Владелец ${esc(n)}"><option value="">Чья ЭЦП?</option>${owners.map((o, i) => o.name.trim() ? `<option value="${keyOf(o, i)}" ${apts[n].owner === keyOf(o, i) ? "selected" : ""}>${esc(o.name)}</option>` : "").join("")}</select><select class="field" data-al="${esc(n)}" aria-label="Лимит ${esc(n)}">${[1, 2, 3, 4, 5, 6, 8, 10].map((v) => `<option value="${v}" ${v === apts[n].limit ? "selected" : ""}>${v} чел.</option>`).join("")}</select>${apts[n].cadastre ? `<small>${esc(apts[n].cadastre)}</small>` : ""}</div>`).join("")}</div>
+        ${nLine("Ссылка для гостей, тест", "гость снимает паспорт сам, сотрудник проверяет", nSw(link, `id="rs-link"`))}
+        ${nBt("Сохранить", `id="rs-save"`)}`, "", true);
       $("modal-card").onclick = (e) => {
         if (e.target.closest("[data-close]")) return closeModal();
         const b = e.target.closest("button"); if (!b) return;
@@ -2072,11 +1834,9 @@
     draw();
   }
   function regExt() {
-    modal(`<h2>Расширение для Chrome</h2><p class="muted" style="margin:4px 0 12px">Ставится один раз на компьютер, где лежат ключи ЭЦП. Дальше оно само вписывает гостя в «Листок прибытия».</p>
-      <a class="btn primary" href="${API}/mehmon/extension.zip" download>Скачать расширение</a>
-      <ol class="rg-steps"><li>Распакуйте архив: появится папка <b>nova-emehmon</b>. Не удаляйте её.</li><li>В Chrome откройте <b>chrome://extensions</b> и включите «Режим разработчика» справа вверху.</li><li>Нажмите «Загрузить распакованное расширение» и выберите эту папку.</li><li>Войдите в E-mehmon ключом владельца. Справа внизу появится список его гостей.</li></ol>
-      <p class="muted">Внутри папки ключ доступа к списку гостей: не пересылайте её посторонним.</p>
-      <div class="row-actions"><button class="btn" data-close>Закрыть</button><a class="btn" href="${esc(S.reg.site)}" target="_blank" rel="noopener">Открыть E-mehmon</a></div>`);
+    openSheet("Расширение для Chrome", "само вписывает гостя в «Листок прибытия»", `${nBt("Скачать", `href="${API}/mehmon/extension.zip" download`)}
+      <ol class="n-steps"><li>Распакуйте архив на компьютере с ключами ЭЦП. Папку <b>nova-emehmon</b> не удаляйте.</li><li>В Chrome откройте <b>chrome://extensions</b> и включите «Режим разработчика».</li><li>«Загрузить распакованное расширение» → эта папка.</li><li>Войдите в E-mehmon ключом владельца. Справа внизу появится список гостей.</li></ol>
+      <div class="n-note">В папке личный ключ доступа: не пересылайте её.</div>${nBt("Открыть E-mehmon", `href="${esc(S.reg.site)}" target="_blank" rel="noopener"`, "g")}`);
     $("modal-card").onclick = (e) => { if (e.target.closest("[data-close]")) closeModal(); };
   }
 
@@ -2093,6 +1853,7 @@
 
   // ---- v153: statistics as pictures. One number and one caption per tile, everything else behind a tap (`info`).
   const GIC = {
+    lock: "M7.6 10.5h8.8a2.6 2.6 0 0 1 2.6 2.6v4.3a2.6 2.6 0 0 1-2.6 2.6H7.6A2.6 2.6 0 0 1 5 17.4v-4.3a2.6 2.6 0 0 1 2.6-2.6zM8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5",
     clock: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", hello: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.5 3.5-6 8-6M18 14v6M15 17h6", back: "M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4",
     miss: "M5 5l14 14M9 4.6A8.5 8.5 0 0 1 19.4 15M16 18.4A9 9 0 0 1 8 19l-4 1 1-4A8.5 8.5 0 0 1 6 7.6", bolt: "M13 3L5 13h6l-1 8 8-10h-6z", heart: "M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z",
     spark: "M12 3l2 6.5L20.5 12 14 14.500 12 21l-2-6.500L3.500 12 10 9.500z", bag: "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0", eye: "M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z",
@@ -2155,6 +1916,70 @@
     $("modal-card").scrollTop = 0;
     $("modal-card").onclick = onclick || ((e) => { const a = e.target.closest("a[href^='#']"); if (a) closeModal(); });
   }
+  // ---- v160: the pieces every page is built from (rows, round buttons, pills, sheets) --------------------
+  Object.assign(GIC, {
+    cam: "M4 8h3l2-3h6l2 3h3v11H4zM15.500 13a3.500 3.500 0 1 1-7 0 3.500 3.500 0 0 1 7 0z", up: "M12 15V4M7 8.500L12 3.500l5 5M5 20h14", phone: "M6 4h3.500l1.500 4.500-2 1.500a11 11 0 0 0 5 5l1.500-2 4.500 1.500V18a2 2 0 0 1-2 2A14 14 0 0 1 4 6a2 2 0 0 1 2-2z", pen: "M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z",
+    trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13", sync: "M4 12a8 8 0 0 1 14-5.300M20 12a8 8 0 0 1-14 5.300M18 3v4h-4M6 21v-4h4", link: "M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1", mail: "M4 6h16v12H4zM4 7l8 6 8-6",
+  });
+  const uic = (k) => GIC[k] ? gi(k) : `<svg class="gi"><use href="#i-${k}"/></svg>`;
+  const nIc = (k, c) => `<span class="gx-ic ${c || ""}">${uic(k)}</span>`;
+  const chev = `<span class="n-ch">›</span>`;
+  const nChip = (t, c) => t === "" || t == null ? "" : `<span class="gx-chip ${c || ""}">${t}</span>`;
+  const nDot = (c) => `<span class="n-dot ${c || ""}"></span>`;
+  const nAp = (a) => `<span class="n-ap ${aptCls(a)}">${esc(a || "—")}</span>`;
+  // initials + a colour that stays with the name
+  function nAv(name, cls) {
+    const w = String(name || "").replace(/[^\p{L}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);
+    const t = w.length > 1 ? w[0][0] + w[1][0] : (w[0] || "").slice(0, 2);
+    let h = 0; for (const ch of String(name || "")) h = (h * 31 + ch.codePointAt(0)) % 997;
+    return `<span class="n-av c${h % 4} ${cls || ""}">${t ? esc(t.toUpperCase()) : gi("hello")}</span>`;
+  }
+  // one line of a list: left piece, name, one grey line, right piece. `at` = attributes; with them the row is a button
+  function nRow(l, b, s, r, at, cls) {
+    const tag = !at ? "div" : /href=/.test(at) ? "a" : "button";
+    return `<${tag} class="n-row ${cls || ""}" ${at || ""}>${l || ""}<span class="m"><b>${b}</b>${s ? `<small>${s}</small>` : ""}</span>${r ? `<span class="r ${/n-ch|n-dot|n-sw/.test(r) ? "h" : ""}">${r}</span>` : ""}</${tag}>`;
+  }
+  const nOp = (k, c, t, s, at, r, cls) => { const tag = /href=/.test(at || "") ? "a" : "button"; return `<${tag} class="n-op ${cls || ""}" ${at || ""}>${nIc(k, c)}<span class="m">${t}${s ? `<small>${s}</small>` : ""}</span>${r === undefined ? chev : r}</${tag}>`; };
+  const nCard = (t, body, r) => `<div class="card n-list">${t ? `<div class="ch"><h3>${t}</h3>${r || ""}</div>` : ""}${body}</div>`;
+  const gCard = (t, body, r) => `<div class="card">${t ? `<div class="ch"><h3>${t}</h3>${r || ""}</div>` : ""}${body}</div>`;
+  const nLnk = (t, at) => /href=/.test(at || "") ? `<a class="n-lnk" ${at}>${t}</a>` : `<button class="n-lnk" ${at || ""}>${t}</button>`;
+  const nQ = (id, ph, v) => `<label class="n-q">${uic("search")}<input id="${id}" type="search" autocomplete="off" placeholder="${esc(ph)}" value="${esc(v || "")}" /></label>`;
+  const nRb = (id, k, title, cls) => `<button class="n-rb ${cls || ""}" ${id ? `id="${id}"` : ""} aria-label="${esc(title)}" title="${esc(title)}">${uic(k)}</button>`;
+  const nBack = (href) => `<a class="n-rb back" href="${href}" aria-label="Назад">‹</a>`;
+  // list = [[value, caption, count]]; d = the data attribute of a button
+  const nPills = (list, cur, d, eq) => `<div class="n-pills ${eq ? "eq" : ""}">${list.map(([v, t, n]) => `<button data-${d}="${esc(v)}" class="${String(v) === String(cur) ? "is-on" : ""}">${esc(t)}${n ? `<i>${n}</i>` : ""}</button>`).join("")}</div>`;
+  const nSeg = (list, cur, d, inn, id) => `<div class="n-seg ${inn ? "in" : ""}" ${id ? `id="${id}"` : ""}>${list.map(([v, t]) => `<button type="button" data-${d}="${esc(v)}" class="${String(v) === String(cur) ? "is-on" : ""}">${esc(t)}</button>`).join("")}</div>`;
+  const nActs = (list) => `<div class="n-acts">${list.map(([k, t, at, off]) => { const tag = /href=/.test(at || "") ? "a" : "button"; return `<${tag} ${at || ""} class="${off ? "no" : ""}"><span class="o">${uic(k)}</span>${t}</${tag}>`; }).join("")}</div>`;
+  const nTile = (o) => { const tag = o.href ? "a" : o.at ? "button" : "div"; return `<${tag} class="gx-tile ${o.hero ? "hero" : ""}" ${o.href ? `href="${o.href}"` : ""} ${o.at || ""}>${nIc(o.ic, o.c)}${o.line || (tag === "div" ? "" : `<span class="gx-go">${gi("go")}</span>`)}<b>${o.v}</b><small>${o.t}</small>${o.sub ? `<span class="n-tl">${o.chip || ""}<em>${o.sub}</em></span>` : o.chip || ""}</${tag}>`; };
+  const nTiles = (...a) => `<div class="gx-tiles">${a.filter(Boolean).join("")}</div>`;
+  const nT3 = (list) => list.map(([v, t, at, c]) => { const tag = !at ? "div" : /href=/.test(at) ? "a" : "button"; return `<${tag} ${at || ""}><b class="${c || ""}">${v}</b><small>${t}</small></${tag}>`; }).join("");
+  const nBt = (t, at, c) => /href=/.test(at || "") ? `<a class="n-bt ${c || ""}" ${at}>${t}</a>` : `<button type="button" class="n-bt ${c || ""}" ${at || ""}>${t}</button>`;
+  const nBts = (...a) => `<div class="n-bts">${a.filter(Boolean).join("")}</div>`;
+  // a field with its caption inside; `c` is the control itself
+  const nFl = (t, c) => `<label class="n-fl"><small>${t}</small>${c}</label>`;
+  const nIn = (t, id, v, at) => nFl(t, `<input id="${id}" value="${esc(v == null ? "" : v)}" autocomplete="off" ${at || ""} />`);
+  const nSel = (t, id, opts, at) => nFl(t, `<select id="${id}" ${at || ""}>${opts}</select>`);
+  const nTa = (t, id, v, at) => nFl(t, `<textarea id="${id}" ${at || ""}>${esc(v == null ? "" : v)}</textarea>`);
+  const nF2 = (...a) => `<div class="n-f2">${a.join("")}</div>`;
+  const nFs = (...a) => `<div class="n-fs">${a.filter(Boolean).join("")}</div>`;
+  const nSw = (on, at) => `<input type="checkbox" class="n-sw" ${on ? "checked" : ""} ${at || ""} />`;
+  const nLine = (t, s, ctrl) => `<label class="n-line"><span><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span>${ctrl}</label>`;
+  const nEmpty = (t) => `<div class="n-empty">${t}</div>`;
+  const nx = (...a) => `<div class="gx nx">${a.filter(Boolean).join("")}</div>`;
+  // the inside of a sheet: name, one grey line, a cross; `l` = the piece on the left
+  const nHead = (t, s, l) => `<div class="n-hh">${l || ""}<div class="m"><h2>${t}</h2>${s ? `<small>${s}</small>` : ""}</div><button class="gx-x" data-close aria-label="Закрыть">${gi("no")}</button></div>`;
+  const nSheet = (t, s, body, l) => `<div class="ns">${nHead(t, s, l)}${body}</div>`;
+  function openSheet(t, s, body, l, wide) { modal(nSheet(t, s, body, l), wide); $("modal-card").scrollTop = 0; }
+  // a sheet of things to do: [{ic, c, t, s, fn | href, red}]
+  function menu(title, sub, items) {
+    items = items.filter(Boolean);
+    openSheet(title, sub, `<div>${items.map((x, i) => nOp(x.ic, x.red ? "re" : x.c || "", x.t, x.s || "", x.href ? `href="${x.href}" ${x.dl ? "download" : ""} data-mi="${i}"` : `data-mi="${i}"`, x.r, x.red ? "red" : "")).join("")}</div>`);
+    $("modal-card").onclick = (e) => { const b = e.target.closest("[data-mi]"); if (!b) return; const x = items[+b.dataset.mi]; closeModal(); if (x.fn) x.fn(); };
+  }
+  const PAYC = { paid: "up", prepaid: "mid", unpaid: "dn" };
+  const payChip = (p) => nChip((PAYB[p] || PAYB.unpaid)[0], p === "unconfirmed" ? "" : PAYC[p] || "dn");
+  const dRange = (a, b) => { if (!a || !b) return dShort(a || b); const x = new Date(a.slice(0, 10) + "T00:00"), y = new Date(b.slice(0, 10) + "T00:00"); return x.getMonth() === y.getMonth() && x.getFullYear() === y.getFullYear() ? `${x.getDate()} – ${dShort(b)}` : `${dShort(a)} – ${dShort(b)}`; };
+
   const gHead = (tabs, tools) => `<div class="page-head gx-head"><h1>Аналитика</h1></div><div class="gx-nav">${tabs}${tools ? `<div class="gx-tools">${tools}</div>` : ""}</div>`;
   const daysSeg = (cur) => `<div class="seg" id="sp-days">${[[7, "Неделя"], [30, "Месяц"], [90, "3 месяца"]].map(([n, t]) => `<button data-days="${n}" class="${cur === n ? "is-on" : ""}">${t}</button>`).join("")}</div>`;
   const how = `<button class="gx-how" data-info="how">${gi("q")}Как считаем</button>`;
@@ -2233,7 +2058,7 @@
       how: () => info("Как считаем", `<ul class="gx-ul"><li>Всё берётся из шахматки RealtyCalendar, отменённые брони не считаются.</li><li>Идущий период считается по сегодня и сравнивается с таким же числом дней раньше.</li><li>Сумма брони делится поровну на её ночи.</li><li>Квартира считается с первой брони. Удалённые из RealtyCalendar не считаются.</li>${c.unpriced_nights ? `<li>${plural(c.unpriced_nights, "ночь", "ночи", "ночей")} без цены: они есть в загрузке, но не в цене ночи.</li>` : ""}${r.last_sync ? `<li>Обновлено ${esc(dtShort(r.last_sync))}.</li>` : ""}</ul>`),
       apts: () => info("Квартиры", rank(aptRows), (e) => { const b = e.target.closest("[data-info]"); if (b) open(b.dataset.info); }),
     };
-    function open(k) {
+    function showOne(k) {
       if (SHOW[k]) return SHOW[k]();
       if (k.startsWith("apt:")) { const x = apts.find((a) => a.apartment === k.slice(4)); if (!x) return;
         return info(x.apartment, `<div class="gx-big">${usd(x.revenue)} ${gchip(x.d_prev_revenue, "%")}</div>${kv([["Загрузка", pct(x.occupancy)], ["Цена ночи", usd(x.adr)], ["На одну ночь", usd(x.revpar)], ["Ночей занято", x.occupied], ["Броней", x.bookings], ["Средний срок", MET.alos.f(x.alos)], x.d_yoy_revenue != null && ["К прошлому году", gchip(x.d_yoy_revenue, "%")]])}`); }
@@ -2283,7 +2108,10 @@
     if (stale(seq)) return;
     const rep = (r && r.report) || null, map = (r && r.chat_map) || {}, s = (rep && rep.scores) || {}, ag = L.agent || {}, running = L.running;
     const hist = (L.history || []).filter((h) => h.status === "ok"), per = (x) => `${dShort(x.period_from)} – ${dShort(x.period_to)}`;
-    const chat = (lbl) => map[lbl] ? `<a class="gx-chat" href="#messages/${map[lbl]}">${gi("chat")}${esc(lbl)}</a>` : `<span class="gx-chat">${esc(lbl || "")}</span>`;
+    const names = (r && r.chat_names) || {}, cname = (lbl) => names[lbl] || lbl || "";
+    const chat = (lbl) => map[lbl] ? `<a class="gx-chat" href="#messages/${map[lbl]}">${gi("chat")}${esc(cname(lbl))}</a>` : `<span class="gx-chat">${esc(cname(lbl))}</span>`;
+    // the review itself says «Чат 103»: people know a chat by its name
+    const rt = (t) => esc(String(t || "").replace(/([Чч]ат(?:а|е|у|ом)?) (\d+)/g, (m, w, n) => names["Чат " + n] ? `${w} «${names["Чат " + n]}»` : m));
     const who = (n) => n === "Телефон" ? "С телефона" : n;
     const W = R.game || {}, T = W.team || {}, Q = W.goal || {}, last = W.last || {}, first = (n) => (n || "?").trim().charAt(0).toUpperCase();
     const league = W.league || [];
@@ -2348,9 +2176,9 @@
       how: () => info("Как считаем", `<ul class="gx-ul"><li><b>Оценка</b> от 0 до 100: половина — скорость, половина — качество. Пока разбора переписок нет, считается только скорость.</li><li><b>Скорость</b>: доля вопросов с 9 до 22, на которые ответили за 15 минут. Ночные не считаются.</li><li><b>Качество</b>: средний балл разбора переписок за вежливость, чистоту речи, продажи и ясность.</li><li><b>Неделя</b> начинается в понедельник с нуля. Победитель — у кого оценка выше.</li><li><b>Цель</b>: уровень выше, чем был у команды на прошлой неделе.</li><li><b>Чужое ожидание</b>: если вопрос пришёл до начала смены и сотрудник ответил сразу, как вышел, это снижает только оценку команды. Начало смены — первое сообщение после 3 часов тишины.</li><li><b>Уровни</b>: Серебро с 50, Золото с 70, Платина с 85.</li><li><b>Огонёк</b>: дни подряд, когда 80% ответов были быстрыми.</li><li><b>Оценка ИИ</b>: чем меньше чатов с замечаниями, тем выше балл. Правила каждую неделю одни.</li><li><b>После тишины</b>: гость молчал больше суток и написал снова.</li><li>Автоответ не считается. ИИ-ассистент и ответы с телефона в рейтинг не входят.</li></ul>`),
       miss: () => { const l = A && A.leads ? A.leads.lost : []; info("Без ответа", `<div class="gx-big">${miss}</div><p class="gx-p">Новые и вернувшиеся гости, которым не ответили за сутки.</p>${l.length ? `<h3 class="gx-h3">Пропали или ждут</h3><div class="gx-list">${l.map((x) => `<a href="#messages/${x.chat_id}"><span><b>${esc(x.name)}</b><small>${esc(CHN[x.channel] || "")} · ${esc(dtShort(x.at))}</small></span><em class="${x.waiting ? "bad" : ""}">${x.waiting ? "ждёт" : x.minutes == null ? "без ответа" : DUR(x.minutes)}</em></a>`).join("")}</div>` : ""}`); },
       src: () => info("Откуда цифры", `<div class="gx-list">${[["Minor Hotels: 50 секунд", "Сеть Anantara, Avani, NH. Среднее время ответа в чате на сайте, по рассказу Zendesk.", "https://www.zendesk.com/customer/minor-hotels/"], ["Отели люкс: 3 минуты", "Чек-лист LQA, по которому тайные гости проверяют отели люкс: ответить на сообщение за 3 минуты.", "https://public-library.safetyculture.io/products/lqa-brand-standards-2023-unniumqmxrnojsxi"], ["Аренда квартир: 8 минут", "Среднее по WhatsApp, SMS и iMessage, по 1000 переписок на канал. Данные Guesty.", "https://www.guesty.com/blog/importance-of-response-times-in-short-term-rentals/"], ["Шанс ниже в 4 и в 21 раз", "Исследование MIT и InsideSales 2007 года: 15 000 заявок с сайтов, звонки в шести компаниях. Это не отели и не чаты, поэтому смотрите на порядок, а не на точную цифру.", "https://www.mortech.com/hubfs/docs/mit_study.pdf"]].map(([h, d, u]) => `<a href="${u}" target="_blank" rel="noopener"><span><b>${h}</b><small>${d}</small></span></a>`).join("")}</div><p class="gx-p">Цифр Hilton, Marriott и Radisson в открытом доступе мы не нашли. Норму 5 минут поставили сами по этим данным.</p>`),
-      tips: () => info("Советы", `<p class="gx-lead">${esc(rep.summary || "")}</p><ol class="gx-ol">${(rep.recommendations || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>${(rep.strengths || []).length ? `<h3 class="gx-h3">Уже хорошо</h3>${rep.strengths.map((x) => `<div class="gx-note ok"><p>${esc(x)}</p></div>`).join("")}` : ""}`),
-      problems: () => info("Примеры", (rep.problems || []).map((p) => `<div class="gx-ex2"><div><b>${esc(p.title)}</b>${chat(p.chat)}</div><p class="q">${esc(p.quote)}</p><p class="a">${esc(p.better)}</p><small>${esc(p.why)}</small></div>`).join("") || `<div class="empty-s">Примеров нет</div>`),
-      lost: () => info("Вернуть гостей", (rep.lost || []).map((x) => `<div class="gx-note"><p><b>${esc(x.what)}</b></p><p>${esc(x.do)}</p><div>${chat(x.chat)}</div></div>`).join("") || `<div class="empty-s">Возвращать некого</div>`),
+      tips: () => info("Советы", `<p class="gx-lead">${rt(rep.summary)}</p><ol class="gx-ol">${(rep.recommendations || []).map((x) => `<li>${rt(x)}</li>`).join("")}</ol>${(rep.strengths || []).length ? `<h3 class="gx-h3">Уже хорошо</h3>${rep.strengths.map((x) => `<div class="gx-note ok"><p>${rt(x)}</p></div>`).join("")}` : ""}`),
+      problems: () => info("Примеры", (rep.problems || []).map((p) => `<div class="gx-ex2"><div><b>${rt(p.title)}</b>${chat(p.chat)}</div><p class="q">${esc(p.quote)}</p><p class="a">${esc(p.better)}</p><small>${rt(p.why)}</small></div>`).join("") || `<div class="empty-s">Примеров нет</div>`),
+      lost: () => info("Вернуть гостей", (rep.lost || []).map((x) => `<div class="gx-note"><p><b>${rt(x.what)}</b></p><p>${rt(x.do)}</p><div>${chat(x.chat)}</div></div>`).join("") || `<div class="empty-s">Возвращать некого</div>`),
       phrases: () => info("Фразы", `<p class="gx-p">Нажмите, чтобы скопировать.</p>${(rep.phrases || []).map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}`, (e) => { const c = e.target.closest("[data-copy]"); if (!c) return; const t = c.dataset.copy; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))).then(() => toast("Скопировано"), () => toast(t)); }),
       set: () => settings(),
     };
@@ -2376,15 +2204,17 @@
     onMain((e) => {
       const d = e.target.closest("[data-days]"); if (d) { st.days = parseInt(d.dataset.days, 10); navigate(); return; }
       const i = e.target.closest("[data-info]"); if (!i) return;
-      const k = i.dataset.info;
+      showOne(i.dataset.info);
+    });
+    function showOne(k) {
       if (SHOW[k]) SHOW[k]();
       else if (k.startsWith("who:")) person(k.slice(4));
       else if (k.startsWith("cr:")) crit(k.slice(3));
       else if (k.startsWith("sp:")) { const x = R[k.slice(3)], t = { all: "Средний ответ", new: "Новому гостю", return: "После тишины" }[k.slice(3)];
         info(t, `<div class="gx-big">${DUR(x.avg)}${gword(grade(x.avg))}</div>${kv([["Норма", `до ${NORM} мин`], R.prev[k.slice(3)] != null && ["Было раньше", DUR(R.prev[k.slice(3)])], ["Половина быстрее", DUR(x.median)], ["Днём, 9–22", DUR(x.day)], ["Ночью", DUR(x.night)], ["Вопросов", x.n], k !== "sp:all" && ["Без ответа за сутки", x.missed, x.missed ? "bad" : ""]])}${who2(k.slice(3))}`); }
-    });
+    }
     const pk = $("rv-pick"); if (pk) pk.addEventListener("change", () => { st.id = parseInt(pk.value, 10); navigate(); });
-    if (S.cache.rvLost) { S.cache.rvLost = false; if (rep) SHOW.lost(); }
+    if (S.cache.rvOpen) { const k = S.cache.rvOpen; S.cache.rvOpen = ""; if (rep || k.startsWith("sp:")) showOne(k); }
     if (running) setTimeout(() => { if (!stale(seq) && location.hash === "#analytics/review" && $("modal").classList.contains("hidden")) navigate(); }, 5000);
   }
 
@@ -2655,25 +2485,16 @@
     const r = d.rates || {};
     const shown = d.apartments.filter((a) => a.show).length;
     const code = `<div data-nova-prices data-lang="ru"></div>\n<script src="${location.origin}/widget/prices.js" async></script>`;
-    modal(`<h3>Цены на сайт</h3>
-      <p class="muted small" style="margin:4px 0 12px">Сайт показывает цены за ночь из Шахматки (RealtyCalendar) и какие ночи свободны. Цены меняете в Шахматке — на сайте они обновятся в течение часа. Гость выбирает даты, видит сумму и нажимает «Забронировать».</p>
-      <div class="sw-rates ${r.rows ? "ok" : "warn"}"><span>${r.rows ? `Цены из Шахматки: ${r.apartments} кв. до ${esc(dShort(r.to))} · обновлены ${r.synced ? esc(dtShort(r.synced)) : "—"}` : "Цены из Шахматки ещё не загружены — сайт ничего не покажет"}</span><button class="btn sm" id="sw-sync">Обновить цены</button></div>
-      <label class="sw-on"><input type="checkbox" id="sw-on" ${d.on ? "checked" : ""}/> <b>Показывать цены на сайте</b></label>
-      <div class="sw-2">
-        <div><label class="lbl" for="sw-mk">Наценка или скидка для сайта, %</label><input class="field" id="sw-mk" type="number" inputmode="decimal" step="1" min="-50" max="100" value="${d.markup || 0}"><div class="muted small">0 — как в Шахматке, −10 — на 10% дешевле</div></div>
-        <div><label class="lbl" for="sw-book">Куда ведёт «Забронировать»</label><input class="field" id="sw-book" inputmode="url" placeholder="https://wa.me/998901234567" value="${esc(d.book_url || "")}"><div class="muted small">Ссылка WhatsApp получит готовый текст: квартира, даты, сумма</div></div>
-      </div>
-      <details class="sw-apts"><summary>Квартиры на сайте — ${shown} из ${d.apartments.length}</summary>
-        <div class="muted small" style="margin:6px 0">Снимите галочку, чтобы спрятать квартиру. Название — как её показать гостю (по желанию).</div>
-        ${d.apartments.map((a, i) => `<div class="sw-apt"><label><input type="checkbox" data-show="${i}" ${a.show ? "checked" : ""}/> ${esc(a.name)}</label><input class="field" data-title="${i}" placeholder="Название на сайте" value="${esc(a.title || "")}"></div>`).join("")}
-      </details>
-      <div class="sw-h">Код для сайта</div>
-      <div class="muted small">Вставьте в страницу сайта блоком «HTML» / «Код». Для страницы одной квартиры добавьте <code>data-apartment="A-207"</code>, для английской версии — <code>data-lang="en"</code>, узбекской — <code>data-lang="uz"</code>.</div>
-      <pre class="sw-code" id="sw-code">${esc(code)}</pre>
-      <button class="btn sm" id="sw-copy">Скопировать код</button>
-      <div class="sw-h">Как это выглядит${d.on ? "" : " <span class=\"muted small\">(на сайте пока выключено)</span>"}</div>
-      <div class="sw-prev"><div id="sw-prev" data-nova-prices data-lang="ru" data-src="${API}/site/feed?days=180"></div></div>
-      <div class="row-actions"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="sw-save">Сохранить</button></div>`, true);
+    openSheet("Цены на сайт", r.rows ? `из шахматки, до ${esc(dShort(r.to))}` : "цены ещё не загружены", `
+      ${nLine("Показывать на сайте", "гость видит цену и свободные даты", nSw(d.on, `id="sw-on"`))}
+      ${nFs(nIn("Наценка для сайта, %", "sw-mk", d.markup || 0, `type="number" inputmode="decimal" step="1" min="-50" max="100"`), nIn("Куда ведёт «Забронировать»", "sw-book", d.book_url || "", `inputmode="url" placeholder="https://wa.me/998901234567"`))}
+      <div class="n-note">−10 сделает цены на 10% ниже, чем в шахматке.</div>
+      <div>${nOp("sync", "", "Загрузить цены заново", r.synced ? `обновлены ${esc(dtShort(r.synced))}` : "", `id="sw-sync"`)}</div>
+      <details class="sw-apts"><summary>Квартиры: ${shown} из ${d.apartments.length}</summary><div style="padding-top:8px">
+        ${d.apartments.map((a, i) => `<div class="n-row"><input type="checkbox" class="n-ckb" data-show="${i}" ${a.show ? "checked" : ""} aria-label="Показывать ${esc(a.name)}" />${nAp(a.name)}<span class="m">${nFl("Название на сайте", `<input data-title="${i}" value="${esc(a.title || "")}" />`)}</span></div>`).join("")}</div></details>
+      <details><summary>Код для сайта</summary><div class="n-fs" style="padding-top:8px"><pre class="sw-code" id="sw-code">${esc(code)}</pre><div class="n-note">Одна квартира: <code>data-apartment="A-207"</code>. Язык: <code>data-lang="en"</code> или <code>"uz"</code>.</div>${nBt("Скопировать", `id="sw-copy"`, "g")}</div></details>
+      <details><summary>Как это выглядит</summary><div class="sw-prev" style="margin-top:8px"><div id="sw-prev" data-nova-prices data-lang="ru" data-src="${API}/site/feed?days=180"></div></div></details>
+      ${nBt("Сохранить", `id="sw-save"`)}`, `<span class="n-lg" style="background:#0E8F6B">${uic("home")}</span>`, true);
     widgetScript().then(() => { const el = $("sw-prev"); if (el) window.NovaPrices.mount(el); }).catch(() => {});
     $("modal-card").onclick = async (e) => {
       if (e.target.closest("[data-close]")) { closeModal(); if (location.hash.startsWith("#connections")) navigate(); return; }
@@ -2703,34 +2524,27 @@
     const ig = d.instagram || {}, fb = d.facebook || {};
     const copyRow = (label, val, id) => `<div class="mw-copy"><small>${label}</small><div><code id="${id}">${esc(val || "—")}</code><button class="btn sm" data-copy="${id}">Копировать</button></div></div>`;
     const env = d.from_env || {};
-    modal(`<h3>Instagram и Facebook</h3>
-      <p class="muted small" style="margin:4px 0 12px">Один токен страницы Facebook подключает сразу оба канала: Директ Instagram и сообщения странице. Сообщения появятся в «Сообщениях», ответы уйдут обратно гостю.</p>
+    openSheet("Instagram и Facebook", "один ключ страницы подключает оба", `
       <ul class="mw-state">
-        ${ok(fb.ok, `Страница Facebook: <b>${esc(fb.page || "")}</b>`, fb.configured ? `Страница: ${esc(fb.error || "ошибка токена")}` : "Страница Facebook не подключена")}
-        ${ok(fb.ok ? fb.subscribed !== false : null, "Страница подписана на сообщения", fb.ok ? "Страница не подписана — нажмите «Проверить и подключить» ещё раз" : "Подписка на сообщения — после токена")}
-        ${ok(ig.ok && ig.username ? true : ig.ok ? false : null, `Instagram: <b>@${esc(ig.username || "")}</b>`, ig.ok ? "К странице не привязан Instagram (шаг 1)" : "Instagram — после токена")}
-        ${ok(d.app_secret_set || null, "App secret сохранён — сообщения от Meta проверяются", "App secret не сохранён — без него сообщения не принимаются")}
-        ${ok(d.webhook_https || false, "Адрес для Meta — https", "Нет https-адреса (WEBAPP_URL) — Meta не сможет присылать сообщения")}
+        ${ok(fb.ok, `Страница: <b>${esc(fb.page || "")}</b>`, fb.configured ? esc(fb.error || "ошибка ключа") : "Страница не подключена")}
+        ${ok(fb.ok ? fb.subscribed !== false : null, "Сообщения страницы приходят", fb.ok ? "Не подписана: нажмите «Проверить и подключить»" : "Подписка на сообщения")}
+        ${ok(ig.ok && ig.username ? true : ig.ok ? false : null, `Instagram: <b>@${esc(ig.username || "")}</b>`, ig.ok ? "К странице не привязан Instagram" : "Instagram")}
+        ${ok(d.app_secret_set || null, "Секрет приложения сохранён", "Секрет приложения не сохранён")}
+        ${d.webhook_https ? "" : ok(false, "", "Нет https-адреса сервера")}
       </ul>
-      <ol class="mw-steps">
-        <li><b>Instagram</b> — профессиональный аккаунт (Бизнес или Автор), привязанный к вашей странице Facebook. В приложении Instagram: Настройки → Сообщения и ответы на истории → Инструменты для сообщений → включить <b>«Разрешить доступ к сообщениям»</b>.</li>
-        <li><b>developers.facebook.com</b> → Мои приложения → Создать приложение (тип «Бизнес»). В приложение добавить продукт <b>Messenger</b> (для Директа — ещё <b>Instagram</b>, вариант «через вход Facebook»).</li>
-        <li><b>Вебхуки.</b> В Messenger → Настройки API → Вебхуки (и так же в Instagram) вставить:
-          ${copyRow("Callback URL", d.webhook_url, "mw-url")}
-          ${copyRow("Подтверждение маркера (Verify token)", d.verify_token, "mw-vt")}
-          Подписаться на поля: <b>messages</b>, <b>messaging_postbacks</b>, <b>message_echoes</b> (у Instagram — <b>messages</b>).</li>
-        <li><b>Токен и секрет.</b> Messenger → Настройки API → «Создать токен» напротив вашей страницы (права pages_messaging, pages_manage_metadata, instagram_manage_messages). App secret — Настройки приложения → Основное → «Секрет приложения» → Показать.
-          <label class="mw-f"><small>Токен страницы${d.token_set ? " · сохранён, вставьте новый, чтобы заменить" : ""}</small><textarea id="mw-token" rows="3" placeholder="EAAG…" autocomplete="off" autocapitalize="off" spellcheck="false" ${env.IG_PAGE_TOKEN ? "disabled" : ""}></textarea></label>
-          <label class="mw-f"><small>App secret${d.app_secret_set ? " · сохранён" : ""}</small><input id="mw-secret" placeholder="32 символа" autocomplete="off" autocapitalize="off" spellcheck="false" ${env.META_APP_SECRET ? "disabled" : ""}/></label>
-          ${env.IG_PAGE_TOKEN || env.META_APP_SECRET ? `<div class="muted small">Часть ключей задана в .env на сервере — они главнее и здесь не меняются.</div>` : ""}</li>
-        <li><b>Для всех гостей.</b> Пока приложение в режиме разработки, писать могут только администраторы и тестировщики приложения — так удобно проверить. Чтобы писали все: Проверка приложения → запросить <b>pages_messaging</b> и <b>instagram_manage_messages</b> → переключить приложение в режим «Опубликовано» (Live).</li>
-      </ol>
-      <div class="btns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn primary" id="mw-save">Проверить и подключить</button>${d.token_set && !env.IG_PAGE_TOKEN ? `<button class="btn" id="mw-off">Отключить</button>` : ""}<button class="btn" id="mw-close">Закрыть</button></div>`, true);
+      <details ${d.token_set ? "" : "open"}><summary>1. Instagram</summary><div class="n-note" style="padding-top:8px">Нужен профессиональный аккаунт, привязанный к странице Facebook. В приложении: Настройки → Сообщения → Инструменты для сообщений → «Разрешить доступ к сообщениям».</div></details>
+      <details><summary>2. Приложение Meta</summary><div class="n-note" style="padding-top:8px">developers.facebook.com → Мои приложения → Создать, тип «Бизнес». Добавьте Messenger и Instagram.</div></details>
+      <details><summary>3. Адрес для сообщений</summary><div style="padding-top:8px"><div class="n-note">Messenger → Настройки API → Вебхуки, то же в Instagram. Поля: <b>messages</b>, <b>messaging_postbacks</b>, <b>message_echoes</b>.</div>${copyRow("Callback URL", d.webhook_url, "mw-url")}${copyRow("Verify token", d.verify_token, "mw-vt")}</div></details>
+      <details ${d.token_set ? "" : "open"}><summary>4. Ключ страницы и секрет</summary><div class="n-fs" style="padding-top:8px"><div class="n-note">Ключ: Messenger → Настройки API → «Создать токен». Права: pages_messaging, pages_manage_metadata, instagram_manage_messages. Секрет: Настройки приложения → Основное.</div>
+        ${nFl("Ключ страницы", `<textarea id="mw-token" rows="3" placeholder="${d.token_set ? "сохранён, вставьте новый для замены" : "EAAG…"}" autocomplete="off" autocapitalize="off" spellcheck="false" ${env.IG_PAGE_TOKEN ? "disabled" : ""}></textarea>`)}${nFl("App secret", `<input id="mw-secret" placeholder="${d.app_secret_set ? "сохранён" : "32 символа"}" autocomplete="off" autocapitalize="off" spellcheck="false" ${env.META_APP_SECRET ? "disabled" : ""} />`)}
+        ${env.IG_PAGE_TOKEN || env.META_APP_SECRET ? `<div class="n-note">Часть ключей задана на сервере в .env и здесь не меняется.</div>` : ""}</div></details>
+      <details><summary>5. Открыть для всех гостей</summary><div class="n-note" style="padding-top:8px">Пока приложение в разработке, писать могут только его администраторы. Запросите pages_messaging и instagram_manage_messages в «Проверке приложения» и переключите его в Live.</div></details>
+      ${nBt("Проверить и подключить", `id="mw-save"`)}${d.token_set && !env.IG_PAGE_TOKEN ? `<button class="n-lnk" style="color:var(--red)" id="mw-off">Отключить</button>` : ""}`, nLogo("ig"), true);
     const card = $("modal-card");
     card.onclick = async (e) => {
       const c = e.target.closest("[data-copy]");
       if (c) { const t = $(c.dataset.copy).textContent; try { await navigator.clipboard.writeText(t); toast("Скопировано"); } catch (err) { const r = document.createRange(); r.selectNodeContents($(c.dataset.copy)); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Выделено — скопируйте"); } return; }
-      if (e.target.closest("#mw-close")) { closeModal(); if (location.hash.startsWith("#connections")) navigate(); return; }
+      if (e.target.closest("[data-close]")) { closeModal(); if (/^#(connections|channels)/.test(location.hash)) navigate(); return; }
       if (e.target.closest("#mw-off")) { try { await del("/meta/setup"); toast("Instagram и Facebook отключены"); metaWizard(); } catch (err) { toast(err.message); } return; }
       const sv = e.target.closest("#mw-save");
       if (sv) {
@@ -2754,11 +2568,10 @@
     const [ch, it, upd, up, tg, ai] = await Promise.all([get("/channels").catch(() => ({})), get("/integrations").catch(() => ({})),
       admin ? get("/update").catch(() => null) : null, admin ? get("/uptime").catch(() => null) : null,
       get("/me/telegram").catch(() => null), get("/ai/stats").catch(() => null)]);
-    const site = admin ? await get("/site").catch(() => null) : null;
+    const [site, mail] = await Promise.all([admin ? get("/site").catch(() => null) : null, get("/email").catch(() => ({}))]);
     if (stale(seq)) return;
-    const st = (cls, text) => `<span class="dotl ${cls}">${text}</span>`;
-    const card = (lg, bg, name, sub, p, state, btn) => `<div class="ig"><div class="h"><div class="lg" style="background:${bg}">${lg}</div><div><b>${name}</b><small>${sub}</small></div></div><p>${p}</p><div class="st">${state}${btn || ""}</div></div>`;
-    const more = (hash, text) => `<a class="btn sm" href="${hash}">${text || "Подробнее"}</a>`;
+    // every state = [colour, words]: g works, o needs an action, r broken, "" not connected
+    const st = (cls, text) => [cls === "n" ? "" : cls, text];
     const rc = it.realtycalendar || {}, cash = it.cash || {}, rates = rc.rates || {};
     const syncAgo = rc.last_sync ? Math.round((Date.now() - new Date(rc.last_sync)) / 60000) : null;
     const rcState = !rc.configured ? st("n", "не настроен") : syncAgo == null ? st("o", "ещё не обновлялся") : syncAgo > 90 ? st("o", `давно не обновлялся · ${esc(dtShort(rc.last_sync))}`) : st("g", `работает · ${esc(dtShort(rc.last_sync))}`);
@@ -2776,74 +2589,36 @@
     const tgState = !tg ? st("n", "—") : !tg.configured ? st("n", "бот не настроен") : tg.bot_error ? st("r", "бот не отвечает") : tg.linked ? st("g", `привязан · @${esc(tg.bot || "")}`) : st("o", "вы не привязаны");
     const acc = (upd && upd.access) || null, closed = acc && acc.by_key && !acc.open;
     const updState = !upd ? "" : upd.docker ? st(acc && !acc.by_key && !acc.open ? "o" : "g", `v${esc(upd.current)} · ${closed ? "код закрыт, ставятся сами" : "ставятся сами"}`) : !upd.configured ? st("o", "нет GITHUB_TOKEN") : upd.last && upd.last.ok === false ? st("o", `v${esc(upd.current)} · последняя попытка не удалась`) : st("g", `v${esc(upd.current)} · ${upd.auto ? "ставятся сами" : "вручную"}`);
-    const upState = !up ? "" : up.month && up.month.count ? st(up.month.availability < 99 ? "o" : "g", `${comma(up.month.availability)}% · ${up.month.count} перерыв(а)`) : st("g", `без перерывов · ${esc(up.uptime || "")}`);
-    $("main").innerHTML = `<div class="page-head"><h1>Подключения</h1>${admin ? `<a class="btn" href="#integrations">Все настройки</a>` : ""}</div>
-      <div class="page-sub">Откуда CRM берёт данные и куда отправляет. Зелёное — работает, оранжевое — нужно действие, красное — сломалось, серое — не подключено. Ключи и журналы — в «Подробнее».</div>
-      <div class="gh2">Брони и деньги</div>
-      <div class="igrid">
-        ${card("RC", "#F2C230", "RealtyCalendar", "брони и шахматка", `${(rc.bookings || 0).toLocaleString("ru-RU")} броней, ${rc.apartments || 0} квартир. Обновляется каждые ${rc.interval_min || 15} мин.`, rcState, admin ? `<button class="btn sm" id="cn-sync">Обновить</button>` : "")}
-        ${card("G", "#1E9E63", "Google-таблица оплат", "лист «Операции»", "Оплаты из CRM и бота пишутся строками в таблицу. Ошибки повторяются каждые 10 минут.", cashState, more("#cash", "Оплаты"))}
-        ${site ? card("⌂", "#0E8F6B", "Цены на сайт", "из шахматки", "Сайт показывает цены за ночь и свободные даты, гость сразу видит сумму. Цены меняете в Шахматке.", site.on ? (rates.rows ? st("g", `включено · ${site.apartments.filter((a) => a.show).length} кв.`) : st("o", "включено, но цены не загружены")) : st("n", "выключено"), `<button class="btn sm" id="cn-site">${site.on ? "Настроить" : "Включить"}</button>`) : ""}
-        ${card("$", "#5B47E0", "Цены для ИИ", "тарифы из шахматки", rates.rows ? `ИИ называет стоимость по ценам календаря. Обновлено ${rates.synced ? esc(dtShort(rates.synced)) : "—"}.` : "Без цен ИИ не сможет называть стоимость.", ratesState, admin ? more("#integrations/ai", "Настроить") : "")}
-      </div>
-      <div class="gh2">Сообщения гостей</div>
-      <div class="igrid">
-        ${card("W", "#25D366", wa.direct ? "WhatsApp напрямую" : "WhatsApp · Wazzup", wa.direct ? "по QR, без Wazzup" : "основной номер", "Все чаты WhatsApp в «Сообщениях», ответы уходят с вашего номера.", wzState, more("#channels"))}
-        ${card("B", "#003580", "Booking.com", "расширение Chrome", "Читает переписку из экстранета на офисном компьютере (вкладка должна быть открыта).", bkState, more("#channels"))}
-        ${card("T", "#2AABEE", "Telegram", "аккаунт компании", "Личные сообщения аккаунту приходят в CRM.", tguState, more("#channels"))}
-        ${card("I", "linear-gradient(45deg,#F77737,#D62976,#962FBF)", "Instagram Direct", "бизнес-аккаунт", "Директ в «Сообщениях», ответы уходят обратно.", igState, admin ? `<button class="btn sm" data-meta>${ig.configured ? "Настроить" : "Подключить"}</button>` : more("#channels"))}
-        ${card("f", "#0084FF", "Facebook Messenger", "страница", "Сообщения странице Facebook в «Сообщениях».", fbState, admin ? `<button class="btn sm" data-meta>${fb.configured ? "Настроить" : "Подключить"}</button>` : more("#channels"))}
-        ${card("✦", "#16162A", "ИИ-ассистент", "отвечает гостям", `Включается в каждом чате отдельно.${aiM.n ? ` За месяц: ${aiM.sent || 0} ответов, $${comma((aiM.cost || 0).toFixed(2))}.` : ""}`, aiOn ? st("g", "включён") : st("n", "выключен"), admin ? more("#integrations/ai", "Настроить") : "")}
-        ${gb.configured ? card("🤖", "#2AABEE", "Telegram-бот для гостей", gb.me && gb.me.username ? "@" + esc(gb.me.username) : "бот", "Гости пишут боту, ответы — из CRM.", gbState, more("#channels")) : ""}
-        ${wc.configured ? card("W", "#128C7E", "WhatsApp Cloud API", "официальный", "Прямое подключение к Meta.", wcState, more("#channels")) : ""}
-      </div>
-      <div class="gh2">Уведомления и система</div>
-      <div class="igrid">
-        ${card("N", "#2AABEE", "Бот NOVA CRM", "уведомления вам в Telegram", "Чаты без ответа, брони, задачи, оплаты — что присылать, выбираете сами.", tgState, `<button class="btn sm" id="cn-tg">${tg && tg.linked ? "Что присылать" : "Привязать"}</button>`)}
-        ${admin ? card("↻", "#5B47E0", "Обновления", "с GitHub, сами", "Новая версия ставится в течение 10 минут после выпуска; если не запустилась — откатывается сама.", updState, upd && upd.docker ? `<button class="btn sm" id="repo-close">${closed ? "Код закрыт ✓" : "Закрыть код"}</button>` : more("#integrations/conn", "Подробнее")) : ""}
-        ${admin ? card("⏻", "#6B6F85", "Работа сервера", "офисный компьютер", up ? `Без перерыва ${esc(up.uptime || "—")}. За месяц: ${up.month && up.month.count ? `${up.month.count} перерыв(а), ${esc(up.month.human)}` : "перерывов не было"}.` : "", upState, more("#integrations/conn", "История")) : ""}
-      </div>`;
+    const upState = !up ? "" : up.month && up.month.count ? st(up.month.availability < 99 ? "o" : "g", `${comma(up.month.availability)}% · ${plural(up.month.count, "перерыв", "перерыва", "перерывов")}`) : st("g", `без перерывов · ${esc(up.uptime || "")}`);
+    const srv = upState ? (updState[0] && updState[0] !== "g" ? updState : upState) : null;
+    const lg = (t, bg) => `<span class="n-lg" style="background:${bg}">${t}</span>`;
+    const row = (l, name, x, at) => nRow(l, name, x[1], `${nDot(x[0])}${at ? chev : ""}`, at);
+    const metaSt = ig.configured || fb.configured ? [igState, fbState].filter((x) => x[0] && x[0] !== "g")[0] || (igState[0] === "g" ? igState : fbState) : igState;
+    const smtp = mail.configured;
+    const all = [wzState, bkState, tguState, metaSt, [aiOn ? "g" : "", ""], rcState, cashState, site ? (site.on ? [rates.rows ? "g" : "o"] : [""]) : [""], tgState, srv || [""]];
+    const bad = all.filter((x) => x[0] === "o" || x[0] === "r").length, good = all.filter((x) => x[0] === "g").length;
+    $("main").innerHTML = `<div class="gx nx narrow"><div class="n-bar">${nBack("#settings")}<h2 class="n-hideph">Подключения</h2></div>${nTiles(nTile({ ic: "ok", c: "gr", v: good, t: "Работают" }), nTile({ ic: "late", c: bad ? "or" : "", v: bad, t: "Нужно действие" }))}
+      ${nCard("Сообщения", row(nLogo("wa"), "WhatsApp", wzState, `href="#channels/wa"`) + row(nLogo("tg"), "Telegram", tguState, `href="#channels/tg"`) + row(nLogo("bk"), "Booking.com", bkState, `href="#channels/bk"`)
+        + row(nLogo("ig"), "Instagram и Facebook", metaSt, `href="#channels/meta"`) + row(lg(gi("spark"), "#16162A"), "ИИ-ассистент", aiOn ? st("g", "включён") : st("n", "выключен"), `href="#integrations/ai"`)
+        + (gb.configured ? row(nLogo("tgbot"), "Бот для гостей", gbState, `href="#channels/bots"`) : "") + (wc.configured ? row(nLogo("wac"), "WhatsApp Cloud API", wcState, `href="#channels/cloud"`) : ""))}
+      ${nCard("Брони и деньги", row(lg("RC", "#E2AE12"), "RealtyCalendar", rcState, `href="#integrations/rc"`) + row(lg("G", "#1E9E63"), "Таблица оплат", cashState, `href="#cash"`) + (site ? row(lg(uic("home"), "#0E8F6B"), "Цены на сайт", site.on ? (rates.rows ? st("g", `включены · ${site.apartments.filter((a) => a.show).length} кв.`) : st("o", "цены не загружены")) : st("n", "выключены"), `id="cn-site"`) : ""))}
+      ${nCard("Система", row(lg("N", "#5B47E0"), "Уведомления в Telegram", tgState, `id="cn-tg"`) + row(lg(uic("mail"), "#F08A24"), "Почта", smtp ? st("g", "подключена") : st("n", "не подключена"), `href="#integrations/mail"`) + (srv ? row(lg(uic("plug"), "#6B6F85"), "Сервер", srv, `href="#integrations/server"`) : ""))}
+      ${admin && (!gb.configured || !wc.configured) ? nCard("Можно добавить", (gb.configured ? "" : row(nLogo("tgbot"), "Бот для гостей", ["", "отдельный бот Telegram"], `href="#channels/bots"`)) + (wc.configured ? "" : row(nLogo("wac"), "WhatsApp Cloud API", ["", "официальный, платный"], `href="#channels/cloud"`))) : ""}</div>`;
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
-    on("cn-sync", (e) => busy(e.currentTarget, async () => { const r = await post("/integrations/sync"); toast(`Обновлено: ${r.bookings} броней`); navigate(); }));
     on("cn-tg", () => telegramLink());
-    on("cn-site", () => siteWizard()); on("repo-close", () => repoWizard());
-    $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
+    on("cn-site", () => siteWizard());
   };
 
   // ---- «Настройки»: one list instead of eight menu items ---------------------------------
   ROUTES.settings = async () => {
     const admin = S.me.role === "admin";
-    const row = (href, icon, t, s, id) => `<${id ? `button class="sl" id="${id}"` : `a href="${href}"`}><span class="si"><svg><use href="#${icon}"/></svg></span><div><b>${t}</b><small>${s}</small></div><span class="chev">›</span></${id ? "button" : "a"}>`;
-    $("main").innerHTML = `<div class="page-head"><h1>Настройки</h1></div>
-      <div class="gh2">Работа</div>
-      <div class="slist">
-        ${row("#auto", "i-auto", "Автосообщения", "что CRM пишет гостям сама и когда")}
-        ${row("#commands", "i-msg", "Быстрые команды", "шаблоны ответов «/команда» в чатах")}
-        ${admin ? row("#integrations/flow", "i-cal", "Сценарий заезда", "время заезда/выезда, этапы, пропущенные звонки") : ""}
-        ${admin ? row("#integrations/req", "i-doc", "Реквизиты и документы", "компания, счёт, подтверждение, e-mail") : ""}
-        ${admin ? row("#integrations/notif", "i-bell", "Уведомления команды", "утренний список, рабочие чаты, задержки") : ""}
-      </div>
-      <div class="gh2">Подключения</div>
-      <div class="slist">
-        ${row("#connections", "i-plug", "Подключения", "WhatsApp, Booking, RealtyCalendar, таблица оплат — статусы")}
-        ${row("#channels", "i-chat", "Каналы сообщений", "ключи, QR, вход в Telegram")}
-        ${admin ? row("#integrations/ai", "i-chart", "ИИ-ассистент", "режим, бюджет, методика, уроки") : ""}
-      </div>
-      ${admin ? `<div class="gh2">CRM</div><div class="slist">
-        ${row("#users", "i-user", "Пользователи", "кто входит в CRM и с какими правами")}
-        ${row("#fields", "i-task", "Поля карточек и статусы гостей", "свои поля, статусы «Постоянник»…")}
-        ${row("#pipelines", "i-deal", "Воронки", "этапы сделок")}
-      </div>` : ""}
-      <div class="gh2">Я</div>
-      <div class="slist">
-        ${row("", "i-bell", "Уведомления на этом устройстве", "push на телефон или компьютер", "st-push")}
-        ${row("", "i-msg", "Telegram-уведомления", "что присылать в личку", "st-tg")}
-        ${row("", "i-set", "Сменить пароль", esc(S.me.email || ""), "st-pass")}
-        ${row("", "i-in", "Выйти", "завершить сеанс на этом устройстве", "st-out")}
-      </div>
-      <div class="note" style="margin:14px 4px">Nova Home CRM · v${esc(String(window.NH_VERSION || ""))}</div>`;
-    $("st-push").addEventListener("click", () => $("notif-allow").click());
-    $("st-tg").addEventListener("click", () => telegramLink());
+    const r = (ic, c, t, sub, at, right) => nOp(ic, c, t, sub, at, right);
+    $("main").innerHTML = `<div class="gx nx"><div class="n-set2"><div>
+      ${nCard("Работа", r("auto", "", "Автосообщения", "", `href="#auto"`) + r("quote", "sky", "Быстрые команды", "", `href="#commands"`) + r("clock", "or", "Сценарий заезда", "", `href="#integrations/flow"`) + (admin ? r("doc", "gr", "Реквизиты и документы", "", `href="#integrations/req"`) : ""))}
+      ${nCard("Подключения", r("plug", "", "Подключения", "", `href="#connections"`) + (admin ? r("spark", "sky", "ИИ-ассистент", "", `href="#integrations/ai"`) : ""))}</div><div>
+      ${admin ? nCard("Команда", r("user", "", "Сотрудники", "", `href="#users"`) + r("tag", "or", "Поля и статусы", "", `href="#fields"`) + r("deal", "sky", "Этапы сделок", "", `href="#pipelines"`)) : ""}
+      ${nCard("Я", r("bell", "", "Уведомления", "", `href="#integrations/notif"`) + r("lock", "or", "Сменить пароль", esc(S.me.email || ""), `id="st-pass"`) + r("in", "re", "Выйти", "", `id="st-out"`, ""))}</div></div>
+      <div class="n-note" style="text-align:center">Nova Home CRM · v${esc(String(window.NH_VERSION || ""))}</div></div>`;
     $("st-pass").addEventListener("click", () => $("me-pass").click());
     $("st-out").addEventListener("click", () => $("logout").click());
   };
@@ -2896,87 +2671,84 @@
     const taskSteps = steps.map((x, i) => ({ ...x, i })).filter((x) => !x.message);
     const replyRules = d.rules.filter((r) => r.trigger === "first_message" || r.trigger === "off_hours");
     const oldRules = d.rules.filter((r) => r.trigger !== "first_message" && r.trigger !== "off_hours" && r.enabled);
-    const sw = (on, attrs) => `<div class="switch ${on ? "on" : ""}" ${attrs} ${admin ? "" : 'style="pointer-events:none;opacity:.6"'}></div>`;
-    const stepRow = (x) => `<div class="rule ${x.enabled ? "" : "off"}">${sw(x.enabled, `data-stepon="${x.i}" data-on="${x.enabled ? 0 : 1}"`)}
-        <div><b>${esc(x.title)}</b><small>${esc(whenStep(x))}${x.message_en ? " · RU + EN" : ""}</small><div class="txt">${esc(x.message.length > 220 ? x.message.slice(0, 220) + "…" : x.message)}</div></div>
-        <div class="actions">${admin ? `<button data-stepedit="${x.i}">Изменить</button>` : ""}</div></div>`;
-    const ruleRow = (r) => `<div class="rule ${r.enabled ? "" : "off"}">${sw(r.enabled, `data-toggle="${r.id}" data-on="${r.enabled ? 0 : 1}"`)}
-        <div><b>${esc(r.name)}</b><small>${r.trigger === "off_hours" ? `вне ${esc(r.hours_from || "09:00")}–${esc(r.hours_to || "22:00")}` : r.trigger === "first_message" ? "первое сообщение нового гостя" : esc(r.trigger_name || r.trigger)} · отправлено: ${r.sent}</small><div class="txt">${esc(r.text)}</div></div>
-        <div class="actions">${admin ? `<button data-edit="${r.id}">Изменить</button>` : ""}</div></div>`;
-    const up = d.upcoming || [];
-    const upcomingHtml = up.length ? up.map((x) => `<div class="au-up ${x.chat ? "" : "wait"}"><span class="au-up__when">${esc(dtShort(x.due))}${x.late ? " · просрочено" : ""}</span><b>${esc(x.title)}</b> <span class="muted">→ ${esc(x.guest || "гость")}${x.apartment ? " · " + esc(x.apartment) : ""}</span><div class="small ${x.chat ? "ok" : "warn"}">${x.chat ? `уйдёт в ${esc(x.channel || "чат")}: ${esc(x.chat)}` : esc(x.note || "нет чата")}${x.booking_id ? ` · <a href="#" data-bopen="${x.booking_id}">бронь</a>` : ""}${x.chat_id ? ` · <a href="#messages/${x.chat_id}">чат</a>` : ""}</div><div class="small muted" style="white-space:pre-wrap">${esc(x.text)}</div></div>`).join("") : `<div class="muted">В ближайшие 2 дня отправлять нечего.</div>`;
-    const recent = d.recent || [];
-    const ST = { sent: ["отправлено", "ok"], failed: ["ошибка", "bad"], skipped: ["пропущено", "muted"] };
-    $("main").innerHTML = `<div class="page-head"><h1>Автосообщения</h1>${admin ? `<button class="btn primary" id="st-add">＋ Добавить сообщение</button>` : ""}</div>
-      <div class="page-sub">Сообщения гостям, которые CRM отправляет сама — в чат WhatsApp / Telegram / Booking, привязанный к брони. Переменные: <span class="mono">{имя} {объект} {блок} {заезд время} {выезд время} {время заезда} {время выезда} {ночей} {сумма} {долг} {телефон компании} {ссылка на отзыв}</span>.</div>
-      <div class="card au-master ${st.auto_step_messages ? "on" : ""}">
-        <div class="au-master__row">${sw(st.auto_step_messages, 'id="au-on"')}<div><b>${st.auto_step_messages ? "Автоотправка включена" : "Автоотправка выключена"}</b><div class="muted small">${st.auto_step_messages ? "Сообщения ниже уходят гостям сами в назначенное время — только по брони, которую подтвердил человек." : "CRM ничего не пишет гостям сама. Сообщения ниже можно отправить вручную из карточки брони. Включите, когда тексты готовы."}</div></div></div>
-        <details class="au-more"><summary>Настройки</summary>
-          <label><input type="checkbox" id="au-confirm" ${st.auto_require_confirmed ? "checked" : ""} ${admin ? "" : "disabled"} /> <span>Только по подтверждённой брони <span class="muted small">— бронь, которую CRM подобрала сама (по номеру или имени), ждёт кнопки «Подтвердить» в чате</span></span></label>
-          <label><input type="checkbox" id="au-bi" ${st.auto_bilingual ? "checked" : ""} ${admin ? "" : "disabled"} /> <span>На двух языках: русский, затем английский <span class="muted small">— выключено: язык по карточке гостя (RU/UZ — русский, остальные — английский)</span></span></label>
-          <label><input type="checkbox" id="au-all" ${st.auto_all_channels ? "checked" : ""} ${admin ? "" : "disabled"} /> <span>Во все подтверждённые чаты гостя <span class="muted small">— выключено: только в основной</span></span></label>
-          <label><input type="checkbox" id="au-cl" ${st.auto_checklist ? "checked" : ""} ${admin ? "" : "disabled"} /> <span>Создавать этапы для каждой новой брони автоматически</span></label>
-          <div class="au-review"><label class="lbl">Ссылка на отзыв <span class="muted">— {ссылка на отзыв}</span></label><div class="row"><input class="field" id="au-review" value="${esc(st.review_url || "")}" placeholder="https://g.page/r/…" ${admin ? "" : "disabled"} />${admin ? `<button class="btn" id="au-review-save">Сохранить</button>` : ""}</div></div>
-        </details>
-      </div>
-      <div class="card" style="padding:0"><div class="au-h">Сообщения по брони <span class="muted small">· ${msgSteps.length}</span></div>
-        ${msgSteps.map(stepRow).join("") || `<div class="empty">Пока нет сообщений — нажмите «Добавить сообщение»</div>`}</div>
-      <div class="card" style="padding:0"><div class="au-h">Ответы на входящие <span class="muted small">· когда гость пишет сам</span></div>
-        ${replyRules.map(ruleRow).join("")}${["first_message", "off_hours"].filter((t) => !replyRules.some((r) => r.trigger === t)).map((t) => `<div class="rule off"><div class="switch" data-mkrule="${t}" ${admin ? "" : 'style="pointer-events:none;opacity:.6"'}></div><div><b>${t === "off_hours" ? "Ответ в нерабочее время" : "Приветствие новому гостю"}</b><small>не настроено</small></div><div class="actions">${admin ? `<button data-mkrule="${t}">Настроить</button>` : ""}</div></div>`).join("")}</div>
-      <div class="card"><details ${up.some((x) => x.chat) ? "open" : ""}><summary><b>Что отправится в ближайшие 2 дня</b> <span class="muted small">· ${up.length}${st.auto_step_messages ? "" : " · автоотправка выключена — уйдёт только после включения"}</span></summary><div style="margin-top:10px">${upcomingHtml}</div></details></div>
-      ${taskSteps.length ? `<div class="card"><details><summary><b>Задачи менеджеру по этапам</b> <span class="muted small">· ${taskSteps.length} без сообщения гостю</span></summary><div style="margin-top:8px">${taskSteps.map((x) => `<div class="au-task">${sw(x.enabled, `data-stepon="${x.i}" data-on="${x.enabled ? 0 : 1}"`)}<span>${esc(x.title)} <span class="muted small">· ${esc(whenStep(x))}</span></span>${admin ? `<button class="btn link sm" data-stepedit="${x.i}">Изменить</button>` : ""}</div>`).join("")}</div></details></div>` : ""}
-      ${oldRules.length ? `<div class="card"><details open><summary><b>Старые правила по броням</b> <span class="muted small">· ${oldRules.length} включено — лучше перенести в «Сообщения по брони» и выключить</span></summary>${oldRules.map(ruleRow).join("")}</details></div>` : ""}
-      <div class="card"><details><summary><b>Журнал</b> <span class="muted small">· последние ${recent.length}</span></summary>
-        ${recent.length ? `<div class="table-wrap" style="margin-top:8px"><table class="table"><thead><tr><th>Когда</th><th>Что</th><th>Кому</th><th>Статус</th></tr></thead><tbody>${recent.map((l) => `<tr><td class="muted small">${esc(dtShort(l.at))}</td><td>${esc(l.what || "")}<div class="muted small">${esc(l.text || "")}</div></td><td>${l.chat_id ? `<a href="#messages/${l.chat_id}">${esc(l.to || "чат")}</a>` : esc(l.to || "—")}${l.booking_id ? ` <a href="#" data-bopen="${l.booking_id}" class="muted small">бронь</a>` : ""}</td><td class="${(ST[l.status] || ST.skipped)[1]}">${(ST[l.status] || ST.skipped)[0]}${l.note ? `<div class="muted small">${esc(l.note)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="muted" style="margin-top:8px">Пока ничего не отправлялось</div>`}</details></div>`;
+    const ro = admin ? "" : "disabled";
+    const row = (t, sub, sw, edit, on) => `<div class="n-row ${on ? "" : "off"}"><span class="m" ${admin ? `role="button" tabindex="0" ${edit}` : ""}><b>${t}</b><small>${sub}</small></span>${sw}</div>`;
+    const stepRow = (x) => row(esc(x.title), esc(whenStep(x)), nSw(x.enabled, `data-stepon="${x.i}" aria-label="${esc(x.title)}" ${ro}`), `data-stepedit="${x.i}"`, x.enabled);
+    const ruleRow = (r) => row(esc(r.name), r.trigger === "off_hours" ? `вне ${esc(r.hours_from || "09:00")}–${esc(r.hours_to || "22:00")}` : r.trigger === "first_message" ? "первое сообщение нового гостя" : esc(r.trigger_name || r.trigger), nSw(r.enabled, `data-toggle="${r.id}" aria-label="${esc(r.name)}" ${ro}`), `data-edit="${r.id}"`, r.enabled);
+    const mkRow = (t) => row(t === "off_hours" ? "Ответ в нерабочее время" : "Приветствие новому гостю", "не настроено", nSw(false, `data-mkrule="${t}" ${ro}`), `data-mkrule="${t}"`, false);
+    const up = d.upcoming || [], recent = d.recent || [];
+    const ST = { sent: ["отправлено", "up"], failed: ["ошибка", "dn"], skipped: ["пропущено", ""] };
+    $("main").innerHTML = `<div class="gx nx narrow n-has-fab"><div class="n-bar">${nBack("#settings")}<h2 class="n-hideph">Автосообщения</h2><span class="grow"></span>${admin ? `<button class="n-bt w n-hideph" style="width:auto" data-stadd>+ Сообщение</button>` : ""}</div>
+      ${gCard("", nLine(st.auto_step_messages ? "Отправка включена" : "Отправка выключена", st.auto_step_messages ? "сообщения уходят гостям сами" : "CRM гостям сама не пишет", nSw(st.auto_step_messages, `id="au-on" ${ro}`)))}
+      ${nCard("Гостю по брони", msgSteps.map(stepRow).join("") || nEmpty("Пока нет сообщений"))}
+      ${nCard("Когда гость пишет сам", replyRules.map(ruleRow).join("") + ["first_message", "off_hours"].filter((t) => !replyRules.some((r) => r.trigger === t)).map(mkRow).join(""))}
+      ${oldRules.length ? nCard("Старые правила", oldRules.map(ruleRow).join("")) : ""}
+      ${nCard("", nOp("clock", "", "Очередь", "ближайшие 2 дня", `data-au="queue"`, (up.length ? nChip(up.length, "mid") : "") + chev) + nOp("doc", "sky", "Журнал", "что уже отправлено", `data-au="log"`) + (taskSteps.length ? nOp("task", "gr", "Шаги по брони", "для менеджера, без сообщения гостю", `data-au="tasks"`) : "") + nOp("gear", "or", "Правила отправки", "язык, чаты, ссылка на отзыв", `data-au="set"`))}
+      ${admin ? `<button class="n-fab" data-stadd aria-label="Новое сообщение">${uic("plus")}</button>` : ""}</div>`;
+    const wrap = (h) => h.replace('class="m"', 'class="m wrap"');
+    const AU = {
+      queue: () => openSheet("Очередь", st.auto_step_messages ? "" : "отправка выключена, само не уйдёт", up.length ? `<div>${up.map((x, k) => nRow(nDot(x.chat ? "g" : "o"), esc(x.title), `${esc(x.guest || "гость")}${x.apartment ? " · " + esc(x.apartment) : ""}${x.chat ? "" : " · " + esc(x.note || "нет чата")}`, `<small class="${x.late ? "bad" : ""}">${esc(dtShort(x.due))}</small>`, `data-uq="${k}"`)).join("")}</div>` : nEmpty("Отправлять нечего")),
+      one: (x) => openSheet(esc(x.title), `${esc(x.guest || "гость")}, ${esc(dtShort(x.due))}`, `${nChip(x.chat ? `уйдёт в ${esc(x.channel || "чат")}` : esc(x.note || "нет чата"), x.chat ? "up" : "mid")}<div class="n-text">${esc(x.text)}</div>${nBts(x.booking_id ? nBt("Бронь", `data-bopen="${x.booking_id}"`, "g") : "", x.chat_id ? nBt("Чат", `href="#messages/${x.chat_id}"`, "g") : "")}`),
+      log: () => openSheet("Журнал", "", recent.length ? `<div>${recent.map((l) => { const z = ST[l.status] || ST.skipped; return wrap(nRow("", esc(l.what || "Сообщение"), `${esc(l.to || "гость")} · ${esc(dtShort(l.at))}${l.note ? " · " + esc(l.note) : ""}`, nChip(z[0], z[1]), l.chat_id ? `href="#messages/${l.chat_id}"` : l.booking_id ? `data-bopen="${l.booking_id}"` : "")); }).join("")}</div>` : nEmpty("Пока ничего не отправлялось"), "", true),
+      tasks: () => openSheet("Шаги по брони", "", `<div>${taskSteps.map(stepRow).join("")}</div>`),
+      set: () => {
+        openSheet("Правила отправки", "", `<div>${nLine("Только подтверждённые брони", "которые человек проверил в чате", nSw(st.auto_require_confirmed, `id="au-confirm" ${ro}`))}${nLine("На двух языках", "русский и английский. Выключено: язык гостя", nSw(st.auto_bilingual, `id="au-bi" ${ro}`))}${nLine("Во все чаты гостя", "выключено: только в основной", nSw(st.auto_all_channels, `id="au-all" ${ro}`))}${nLine("Этапы для каждой новой брони", "создаются сами", nSw(st.auto_checklist, `id="au-cl" ${ro}`))}</div>
+          ${nIn("Ссылка на отзыв", "au-review", st.review_url || "", `inputmode="url" placeholder="https://g.page/r/…" ${ro}`)}${admin ? nBt("Сохранить ссылку", `id="au-review-save"`) : ""}`);
+        [["au-confirm", "auto_require_confirmed"], ["au-bi", "auto_bilingual"], ["au-all", "auto_all_channels"], ["au-cl", "auto_checklist"]].forEach(([id, key]) => $(id).addEventListener("change", async (e) => { const v = e.target.checked; try { await post("/integrations/settings", { [key]: v }); st[key] = v; toast("Сохранено"); } catch (err) { e.target.checked = !v; toast(err.message); } }));
+        const rs = $("au-review-save"); if (rs) rs.addEventListener("click", () => busy(rs, async () => { st.review_url = val("au-review"); await post("/apartments/info", { review_url: st.review_url }); toast("Сохранено"); closeModal(); }));
+      },
+    };
     const saveSteps = async (list) => { await post("/checklist", { steps: list }); };
-    const setting = async (body) => { try { await post("/integrations/settings", body); toast("Сохранено"); } catch (err) { toast(err.message); } };
-    $("au-confirm").addEventListener("change", (e) => setting({ auto_require_confirmed: e.target.checked }));
-    $("au-bi").addEventListener("change", (e) => setting({ auto_bilingual: e.target.checked }));
-    $("au-all").addEventListener("change", (e) => setting({ auto_all_channels: e.target.checked }));
-    $("au-cl").addEventListener("change", (e) => setting({ auto_checklist: e.target.checked }));
-    const rs = $("au-review-save"); if (rs) rs.addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/apartments/info", { review_url: $("au-review").value.trim() }); toast("Сохранено"); }));
-    onMain(async (e) => {
-      const bo = e.target.closest("[data-bopen]"); if (bo) { e.preventDefault(); openBooking(parseInt(bo.dataset.bopen, 10)); return; }
+    const flip = async (el, fn) => { try { await fn(el.checked); } catch (err) { el.checked = !el.checked; toast(err.message); } };
+    const mkRule = (t) => replyRuleForm({ trigger: t, name: t === "off_hours" ? "Ответ в нерабочее время" : "Приветствие новому гостю", enabled: true, channel: "auto", only_if_chat: true, hours_from: "09:00", hours_to: "22:00", text: t === "off_hours" ? "Здравствуйте! Мы получили ваше сообщение и ответим с 09:00. Если вопрос срочный — позвоните по номеру в профиле." : "Здравствуйте! Это Nova Home Apartments (Nest One, Ташкент). Напишите даты и число гостей — подберём квартиру и пришлём фото и цену." });
+    const change = (e) => {
+      const t = e.target;
+      if (t.id === "au-on") { const ask = t.checked && !confirm("CRM начнёт сама писать гостям по этим правилам. Включить?"); if (ask) { t.checked = false; return; } flip(t, async (v) => { await post("/integrations/settings", { auto_step_messages: v }); navigate(); }); return; }
+      if (t.dataset.stepon) { flip(t, async (v) => { const list = steps.map((x) => Object.assign({}, x)); list[+t.dataset.stepon].enabled = v; await saveSteps(list); steps[+t.dataset.stepon].enabled = v; t.closest(".n-row").classList.toggle("off", !v); }); return; }
+      if (t.dataset.toggle) { flip(t, async (v) => { await patch(`/auto/${t.dataset.toggle}`, { enabled: v }); t.closest(".n-row").classList.toggle("off", !v); }); return; }
+      if (t.dataset.mkrule) { t.checked = false; mkRule(t.dataset.mkrule); }
+    };
+    const click = (e) => {
+      const g = (k) => e.target.closest(`[data-${k}]`);
+      let b = g("bopen"); if (b) { closeModal(); openBooking(parseInt(b.dataset.bopen, 10)); return; }
+      b = g("uq"); if (b) { AU.one(up[+b.dataset.uq]); bindCard(); return; }
+      b = g("au"); if (b) { AU[b.dataset.au](); bindCard(); return; }
       if (!admin) return;
-      if (e.target.id === "au-on") { try { await post("/integrations/settings", { auto_step_messages: !st.auto_step_messages }); navigate(); } catch (err) { toast(err.message); } return; }
-      const so = e.target.closest("[data-stepon]"); if (so) { const list = steps.map((x) => Object.assign({}, x)); list[+so.dataset.stepon].enabled = so.dataset.on === "1"; try { await saveSteps(list); navigate(); } catch (err) { toast(err.message); } return; }
-      const se = e.target.closest("[data-stepedit]"); if (se) { stepForm(steps, +se.dataset.stepedit, saveSteps); return; }
-      if (e.target.id === "st-add") { stepForm(steps, -1, saveSteps); return; }
-      const tg = e.target.closest("[data-toggle]"); if (tg) { try { await patch(`/auto/${tg.dataset.toggle}`, { enabled: tg.dataset.on === "1" }); navigate(); } catch (err) { toast(err.message); } return; }
-      const ed = e.target.closest("[data-edit]"); if (ed) { replyRuleForm(d.rules.find((r) => r.id === parseInt(ed.dataset.edit, 10))); return; }
-      const mk = e.target.closest("[data-mkrule]"); if (mk) { replyRuleForm({ trigger: mk.dataset.mkrule, name: mk.dataset.mkrule === "off_hours" ? "Ответ в нерабочее время" : "Приветствие новому гостю", enabled: true, channel: "auto", only_if_chat: true, hours_from: "09:00", hours_to: "22:00", text: mk.dataset.mkrule === "off_hours" ? "Здравствуйте! Мы получили ваше сообщение и ответим с 09:00. Если вопрос срочный — позвоните по номеру в профиле." : "Здравствуйте! Это Nova Home Apartments (Nest One, Ташкент). Напишите даты и число гостей — подберём квартиру и пришлём фото и цену." }); }
-    });
+      if (g("stadd")) { stepForm(steps, -1, saveSteps); return; }
+      b = g("stepedit"); if (b) { stepForm(steps, +b.dataset.stepedit, saveSteps); return; }
+      b = g("edit"); if (b) { replyRuleForm(d.rules.find((r) => r.id === parseInt(b.dataset.edit, 10))); return; }
+      b = e.target.closest(".m[data-mkrule]"); if (b) mkRule(b.dataset.mkrule);
+    };
+    const bindCard = () => { const c = $("modal-card").firstElementChild; if (c) { c.addEventListener("click", click); c.addEventListener("change", change); } };
+    onMain(click); $("main").firstElementChild.addEventListener("change", change);
   };
   // one step (a message to the guest, or a task for a manager when the text is empty) in a simple form
   function stepForm(steps, idx, save) {
     const x = idx >= 0 ? Object.assign({}, steps[idx]) : { title: "", anchor: "checkin", offset: 0, time: "10:00", enabled: true, message: "", message_en: "" };
     const kind = x.anchor === "now" ? "now" : `${x.anchor === "checkout" ? "checkout" : "checkin"}:${x.offset < 0 ? "before" : x.offset > 0 ? "after" : "day"}`;
     const KINDS = [["checkin:before", "за N дней до заезда"], ["checkin:day", "в день заезда"], ["checkin:after", "через N дней после заезда"], ["checkout:before", "за N дней до выезда"], ["checkout:day", "в день выезда"], ["checkout:after", "через N дней после выезда"], ["now", "сразу после создания брони"]];
-    modal(`<h2>${idx >= 0 ? "Сообщение" : "Новое сообщение"}</h2>
-      <label class="lbl">Название <span class="muted">— видно только вам</span></label><input class="field" id="sf-title" value="${esc(x.title)}" placeholder="Напомнить о выезде" />
-      <div class="form-row c3"><div><label class="lbl">Когда</label><select class="field" id="sf-kind">${KINDS.map(([k, v]) => `<option value="${k}" ${k === kind ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-        <div><label class="lbl">Дней</label><input class="field" id="sf-off" type="number" min="1" max="30" value="${Math.abs(x.offset || 1)}" /></div>
-        <div><label class="lbl">Время</label><input class="field" id="sf-time" type="time" value="${esc(x.time || "")}" /></div></div>
-      <label class="lbl">Текст гостю (RU) <span class="muted">— пусто: только задача менеджеру</span></label><textarea class="field" id="sf-ru" rows="5">${esc(x.message || "")}</textarea>
-      <details ${x.message_en ? "open" : ""}><summary class="muted small">English — для гостей с другим языком</summary><textarea class="field" id="sf-en" rows="5" style="margin-top:6px">${esc(x.message_en || "")}</textarea></details>
-      <div class="small" style="margin-top:8px"><button class="btn link sm" id="sf-prev">Как это прочитает гость →</button> <span class="muted" id="sf-prev-out"></span></div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="sf-on" ${x.enabled ? "checked" : ""} /> Включено</label>
-      <div class="row-actions">${idx >= 0 ? `<button class="btn danger" id="sf-del">Удалить</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Отмена</button><button class="btn primary" id="sf-go">Сохранить</button></div>`, true);
-    const upd = () => { const k = $("sf-kind").value; $("sf-off").disabled = !/before|after/.test(k); $("sf-time").disabled = k === "now"; };
+    openSheet(idx >= 0 ? "Сообщение" : "Новое сообщение", "", `${nFs(nIn("Название, видно только вам", "sf-title", x.title, `placeholder="Напомнить о выезде"`), nSel("Когда", "sf-kind", KINDS.map(([k, v]) => `<option value="${k}" ${k === kind ? "selected" : ""}>${v}</option>`).join("")),
+        `<div class="n-f2" id="sf-when">${nFl("Дней", `<input id="sf-off" type="number" min="1" max="30" inputmode="numeric" value="${Math.abs(x.offset || 1)}" />`)}${nFl("Время", `<input id="sf-time" type="time" value="${esc(x.time || "")}" />`)}</div>`)}
+      <div>${nSeg([["ru", "Русский"], ["en", "English"]], "ru", "lg", 1)}<div style="margin-top:10px" id="sf-b-ru">${nTa("Текст гостю. Пусто: шаг для менеджеру", "sf-ru", x.message || "", `rows="7"`)}</div><div style="margin-top:10px" id="sf-b-en" class="hidden">${nTa("Для гостей с другим языком", "sf-en", x.message_en || "", `rows="7"`)}</div></div>
+      <div id="sf-vars">${nVars("sf-ru", ["блок", "заезд время", "выезд время", "телефон компании", "ссылка на отзыв"])}</div>
+      ${nLnk("Как это прочитает гость", `id="sf-prev"`)}<div class="n-text hidden" id="sf-prev-out"></div>
+      ${nLine("Включено", "", nSw(x.enabled, `id="sf-on"`))}
+      ${nBt("Сохранить", `id="sf-go"`)}${idx >= 0 ? `<button class="n-lnk" style="color:var(--red);align-self:center" id="sf-del">Удалить</button>` : ""}`, "", true);
+    $("modal-card").querySelectorAll("[data-lg]").forEach((b) => b.addEventListener("click", () => { $("modal-card").querySelectorAll("[data-lg]").forEach((y) => y.classList.toggle("is-on", y === b)); ["ru", "en"].forEach((l) => $("sf-b-" + l).classList.toggle("hidden", l !== b.dataset.lg)); $("sf-vars").firstElementChild.dataset.vars = "sf-" + b.dataset.lg; $("sf-prev-out").classList.add("hidden"); }));
+    const upd = () => { const k = $("sf-kind").value; $("sf-off").disabled = !/before|after/.test(k); $("sf-time").disabled = k === "now"; $("sf-off").closest(".n-fl").classList.toggle("hidden", !/before|after/.test(k)); $("sf-when").classList.toggle("hidden", k === "now"); };
     $("sf-kind").addEventListener("change", upd); upd();
-    $("sf-prev").addEventListener("click", async () => { try { const r = await post("/checklist/preview", { text: $("sf-ru").value }); $("sf-prev-out").textContent = (r.booking ? `[${r.booking.apartment}, ${r.booking.guest}] ` : "") + r.text; } catch (err) { toast(err.message); } });
+    $("sf-prev").addEventListener("click", async () => { try { const r = await post("/checklist/preview", { text: $($("sf-vars").firstElementChild.dataset.vars).value }); $("sf-prev-out").classList.remove("hidden"); $("sf-prev-out").textContent = (r.booking ? `[${r.booking.apartment}, ${r.booking.guest}] ` : "") + r.text; } catch (err) { toast(err.message); } });
     const read = () => { const k = $("sf-kind").value; const n = Math.max(1, parseInt($("sf-off").value || "1", 10)); const [anchor, rel] = k === "now" ? ["now", "day"] : k.split(":"); return { title: val("sf-title") || ($("sf-ru").value.trim().slice(0, 40) || "Сообщение"), anchor, offset: rel === "before" ? -n : rel === "after" ? n : 0, time: k === "now" ? "" : val("sf-time"), enabled: $("sf-on").checked, message: $("sf-ru").value.trim(), message_en: $("sf-en").value.trim() }; };
     $("sf-go").addEventListener("click", (e) => busy(e.currentTarget, async () => { const list = steps.map((s) => Object.assign({}, s)); if (idx >= 0) list[idx] = read(); else list.push(read()); await save(list); closeModal(); navigate(); }));
     const dl = $("sf-del"); if (dl) dl.addEventListener("click", (e) => busy(e.currentTarget, async () => { if (!confirm("Удалить это сообщение?")) return; const list = steps.filter((_, i) => i !== idx); await save(list); closeModal(); navigate(); }));
   }
   function replyRuleForm(r) {
     const off = r.trigger === "off_hours";
-    modal(`<h2>${esc(r.name || (off ? "Ответ в нерабочее время" : "Приветствие новому гостю"))}</h2>
-      <p class="muted small">${off ? "Гость написал вне рабочего времени — ему сразу уходит этот текст, один раз в день на чат." : r.trigger === "first_message" ? "Первое сообщение от нового контакта — ему сразу уходит этот текст, один раз на чат." : esc(r.trigger_name || "")}</p>
-      ${off ? `<div class="form-row"><div><label class="lbl">Рабочее время с</label><input class="field" id="r-from" type="time" value="${esc(r.hours_from || "09:00")}" /></div><div><label class="lbl">до</label><input class="field" id="r-to" type="time" value="${esc(r.hours_to || "22:00")}" /></div></div>` : ""}
-      <label class="lbl">Текст <span class="muted">{имя}</span></label><textarea class="field" id="r-text" rows="4">${esc(r.text || "")}</textarea>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="r-on" ${r.enabled ? "checked" : ""} /> Включено</label>
-      <div class="row-actions">${r.id ? `<button class="btn danger" id="r-del">Удалить</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Отмена</button><button class="btn primary" id="r-go">Сохранить</button></div>`, true);
+    openSheet(esc(r.name || (off ? "Ответ в нерабочее время" : "Приветствие новому гостю")), off ? "один раз в день на чат" : r.trigger === "first_message" ? "один раз на чат" : esc(r.trigger_name || ""), `
+      ${off ? nF2(nFl("Работаем с", `<input id="r-from" type="time" value="${esc(r.hours_from || "09:00")}" />`), nFl("до", `<input id="r-to" type="time" value="${esc(r.hours_to || "22:00")}" />`)) : ""}
+      ${nTa("Сообщение", "r-text", r.text || "", `rows="6"`)}<div class="n-vars" data-vars="r-text"><button type="button" data-var="{имя}">имя</button></div>
+      ${nLine("Включено", r.sent ? `отправлено: ${r.sent}` : "", nSw(r.enabled, `id="r-on"`))}
+      ${nBt("Сохранить", `id="r-go"`)}${r.id ? `<button class="n-lnk" style="color:var(--red);align-self:center" id="r-del">Удалить</button>` : ""}`);
     $("r-go").addEventListener("click", (e) => busy(e.currentTarget, async () => {
       const body = { name: r.name, trigger: r.trigger, channel: r.channel || "auto", offset_days: r.offset_days || 0, at_time: r.at_time || "", sources: r.sources || "", hours_from: off ? val("r-from") : (r.hours_from || ""), hours_to: off ? val("r-to") : (r.hours_to || ""), text: $("r-text").value.trim(), only_if_chat: r.only_if_chat !== false, enabled: $("r-on").checked };
       if (r.id) await put(`/auto/${r.id}`, body); else await post("/auto", body);
@@ -3065,10 +2837,11 @@
       badges.rev = d.rev || 0;
       $("nav-unread").textContent = d.unread || "";
       $("nav-unread").classList.toggle("hidden", !d.unread);
-      $("nav-tasks").textContent = d.my_open_tasks || "";
+      const cap = (n) => n > 99 ? "99+" : n || "";
+      $("nav-tasks").textContent = cap(d.my_open_tasks);
       $("nav-tasks").classList.toggle("hidden", !d.my_open_tasks);
       $("tab-unread").textContent = d.unread || ""; $("tab-unread").classList.toggle("hidden", !d.unread);
-      $("tab-tasks").textContent = d.my_open_tasks || ""; $("tab-tasks").classList.toggle("hidden", !d.my_open_tasks);
+      $("tab-tasks").textContent = cap(d.my_open_tasks); $("tab-tasks").classList.toggle("hidden", !d.my_open_tasks);
       $("top-dot").classList.toggle("hidden", !d.unread);
       if (d.latest) {
         if (lastSeenMsg !== null && d.latest.id > lastSeenMsg) {
@@ -3116,7 +2889,7 @@
     $("me-av").textContent = (S.me.name || "?").split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase();
     $("me-mail").textContent = S.me.email;
     S.users = await get("/users").catch(() => []);
-    try { const ss = await get("/session"); if (ss && ss.times) S.times = ss.times; if (ss && ss.version) { $("me-mail").textContent = `${S.me.email} · v${ss.version}`; $("brand-sub").textContent = `CRM · v${ss.version}`; } } catch (e) { /* defaults stay */ }
+    try { const ss = await get("/session"); if (ss && ss.times) S.times = ss.times; if (ss && ss.version) { $("me-mail").textContent = `${S.me.email}`; $("brand-sub").textContent = `CRM · v${ss.version}`; } } catch (e) { /* defaults stay */ }
     pushState();
     navigate();
     badges();

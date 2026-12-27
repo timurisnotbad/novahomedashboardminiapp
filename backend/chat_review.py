@@ -258,7 +258,20 @@ def _out(r: dict | None) -> dict | None:
             r[k] = json.loads(r[k]) if r.get(k) else None
         except ValueError:
             r[k] = None
+    r["chat_names"] = _chat_names(r.get("chat_map") or {})
     return r
+
+
+def _chat_names(chat_map: dict) -> dict:
+    """{«Чат 7»: the name people see in the inbox}: a number says nothing to the team (owner)."""
+    ids = [int(v) for v in chat_map.values() if v]
+    if not ids:
+        return {}
+    with database.get_conn() as conn:
+        rows = conn.execute("SELECT id, COALESCE(NULLIF(TRIM(name), ''), NULLIF(TRIM(push_name), ''), '+' || NULLIF(phone, '')) AS title "
+                            f"FROM inbox_chats WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+    names = {r["id"]: r["title"] for r in rows if r["title"]}
+    return {k: names[int(v)] for k, v in chat_map.items() if v and int(v) in names}
 
 
 def get(review_id: int) -> dict | None:

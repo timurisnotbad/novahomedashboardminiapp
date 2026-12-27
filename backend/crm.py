@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS crm_fields (
 CREATE TABLE IF NOT EXISTS crm_stage_actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     stage_id INTEGER NOT NULL,
-    kind TEXT NOT NULL,              -- message | task | notify
+    kind TEXT NOT NULL,              -- message | notify
     text TEXT,                       -- message/notify text (variables allowed) or task title
     days INTEGER DEFAULT 0,          -- task: due in N days
     at_time TEXT DEFAULT '10:00',    -- task: due time
@@ -196,6 +196,14 @@ def init_db() -> None:
             conn.execute("UPDATE crm_tasks SET booking_id = CAST(substr(src_key, instr(src_key, ':') + 1) AS INTEGER) "
                          "WHERE booking_id IS NULL AND (src_key LIKE 'checkin:%' OR src_key LIKE 'checkout:%')")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_crm_tasks_booking ON crm_tasks(booking_id)")
+        # v160 (owner: «удалить все, что там есть, и оставить только те задачи, которые мы сами будем писать»): the list starts
+        # empty once; a copy stays in crm_tasks_old. The steps of a booking (src_key) are not on that page and stay.
+        if not conn.execute("SELECT 1 FROM crm_settings WHERE key = 'tasks_cleared_v160'").fetchone():
+            conn.execute("CREATE TABLE IF NOT EXISTS crm_tasks_old AS SELECT * FROM crm_tasks WHERE src_key IS NULL")
+            conn.execute("DELETE FROM crm_tasks WHERE src_key IS NULL")
+            conn.execute("DELETE FROM crm_stage_actions WHERE kind = 'task'")
+            conn.execute("DELETE FROM crm_settings WHERE key = 'auto_tasks'")
+            conn.execute("INSERT OR REPLACE INTO crm_settings (key, value) VALUES ('tasks_cleared_v160', '1')")
         old = conn.execute("SELECT value FROM crm_settings WHERE key = 'booking_checklist'").fetchone()
         if old and old[0].strip() == OLD_CHECKLIST_V42.strip():
             conn.execute("DELETE FROM crm_settings WHERE key = 'booking_checklist'")  # the v42 default → new default with messages
@@ -608,7 +616,7 @@ def save_pipeline(pid: int | None, name: str, stages: list[dict]) -> dict:
             # stage actions: replace the set
             conn.execute("DELETE FROM crm_stage_actions WHERE stage_id = ?", (sid,))
             for j, a in enumerate(s.get("actions") or []):
-                if a.get("kind") not in ("message", "task", "notify") or not (a.get("text") or "").strip():
+                if a.get("kind") not in ("message", "notify") or not (a.get("text") or "").strip():
                     continue
                 conn.execute("INSERT INTO crm_stage_actions (stage_id, kind, text, days, at_time, sort) VALUES (?, ?, ?, ?, ?, ?)",
                              (sid, a["kind"], a["text"].strip(), int(a.get("days") or 0), (a.get("at_time") or "10:00")[:5], j))
@@ -1344,7 +1352,7 @@ def _view_until(view: str | None) -> str | None:
     return None
 
 
-MANUAL_ONLY = "src_key IS NULL"  # tasks people created (or the assistant): not the automatic check-in/out and scenario steps
+MANUAL_ONLY = "src_key IS NULL"  # tasks people wrote (since v160 nothing else creates them): not the scenario steps of a booking
 
 
 def tasks(assignee_uid: int | None = None, status: str | None = None, client_id: int | None = None,

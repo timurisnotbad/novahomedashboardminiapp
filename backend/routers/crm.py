@@ -429,11 +429,14 @@ async def badges(rev: int = 0, wait: float = 0, user: dict = Depends(current_use
 
 
 def _badges(user: dict) -> dict:
+    from datetime import date as _date, timedelta as _td
     with database.get_conn() as conn:
         # one metric everywhere: chats waiting for an answer (not a sum of messages)
         unread = conn.execute("SELECT COUNT(*) FROM inbox_chats WHERE unread > 0").fetchone()[0]
-        mine = conn.execute(f"SELECT COUNT(*) FROM crm_tasks WHERE status = 'open' AND {crm.MANUAL_ONLY} AND assignee_uid = ? AND (due IS NULL OR due <= ?)",
-                            (user["id"], crm._view_until("today"))).fetchone()[0]  # noqa: SLF001
+        # today and the last week: a pile of forgotten old tasks must not turn the badge into «1194»
+        week_ago = (_date.today() - _td(days=7)).isoformat()
+        mine = conn.execute(f"SELECT COUNT(*) FROM crm_tasks WHERE status = 'open' AND {crm.MANUAL_ONLY} AND assignee_uid = ? AND due <= ? AND due >= ?",
+                            (user["id"], crm._view_until("today"), week_ago)).fetchone()[0]  # noqa: SLF001
         last = conn.execute(
             "SELECT m.id, m.chat_id, m.kind, m.text, m.at, c.name, c.push_name, c.phone, c.channel FROM inbox_messages m "
             "JOIN inbox_chats c ON c.id = m.chat_id WHERE m.direction = 'in' ORDER BY m.id DESC LIMIT 1").fetchone()

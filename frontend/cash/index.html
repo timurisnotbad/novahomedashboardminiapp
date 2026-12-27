@@ -9,6 +9,7 @@
     if (!/[?&]embed=1/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 </head>
 <body>
+  <script>if (/[?&]embed=1/.test(location.search)) document.body.classList.add("embed");</script>
   <div id="cash" class="cash">
     <header class="cash__head">
       <div class="cash__title"><h1>Оплаты</h1><span class="muted small" id="me-name"></span></div>
