@@ -1,4 +1,4 @@
-/* The «eye» of a banking app (v160): one tap hides the figures so the CRM can be shown to anybody.
+/* The «eye» of a banking app (v160; a switch in Настройки → Я): one tap hides the figures so the CRM can be shown to anybody.
    Works on the page's text, not on the formatters, so every page, sheet and tooltip is covered, also the ones written
    later. Money, percentages and phone numbers are hidden everywhere; in the places named by `full(el)` every figure is, except dates,
    times and apartment numbers. The state is kept on this device and shared with the frames (payments). */
@@ -40,7 +40,7 @@
   function drop() { for (const n of txt.keys()) if (!n.isConnected) txt.delete(n); for (const n of attr.keys()) if (!n.isConnected) attr.delete(n); }
   function apply() {
     root.classList.toggle("eye-off", on);
-    document.querySelectorAll("[data-eye]").forEach((b) => { b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", on ? "Показать цифры" : "Скрыть цифры"); b.title = on ? "Показать цифры" : "Скрыть цифры"; });
+    document.querySelectorAll("[data-eye]").forEach((b) => { b.checked = on; });
     if (on) {
       walk(document.body);
       ob = ob || new MutationObserver((list) => { // runs before the browser paints: a figure is never seen for a moment
@@ -63,5 +63,5 @@
     toggle() { try { localStorage.setItem(KEY, on ? "0" : "1"); } catch (e) { /* private window */ } set(!on); return on; },
   };
   window.addEventListener("storage", (e) => { if (e.key === KEY) set(read()); });
-  document.addEventListener("click", (e) => { if (e.target.closest("[data-eye]")) window.NH.eye.toggle(); });
+  document.addEventListener("change", (e) => { if (e.target.matches("[data-eye]") && e.target.checked !== on) window.NH.eye.toggle(); });
 })();

@@ -1379,10 +1379,4 @@ input.n-sw, .n-sw { appearance:none; -webkit-appearance:none; width:50px; height
 a.gx-tile:not(.hero) > b { color:var(--label); }
 
 /* the eye: figures hidden (js/eye.js) */
-[data-eye] .sl { display:none; }
-.eye-off [data-eye] { color:var(--acc); } .eye-off [data-eye] .sl { display:block; }
-#side-eye { margin-left:auto; width:38px; height:38px; border:none; background:transparent; border-radius:50%; color:var(--label-2, #6B7280); } #side-eye:hover { background:var(--fill, #F1F2F6); } #side-eye svg { width:22px; height:22px; stroke-width:1.9; }
-.eye-off #side-eye { color:var(--acc); }
-@media (min-width:901px) { #top-eye { display:none; } }
-@media (max-width:900px) { #side-eye { display:none; } }
 .eye-off input[type=number]:not(:focus), .eye-off input[inputmode=decimal]:not(:focus) { -webkit-text-security:disc; }

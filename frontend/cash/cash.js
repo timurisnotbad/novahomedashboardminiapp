@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = NH.common.esc;
   const EMBED = /[?&]embed=1/.test(location.search);
-  if (EMBED) NH.eye.start({ full: (el) => !!el.closest(".stat,.line__usd") });  // the CRM's eye button
+  if (EMBED) NH.eye.start({ full: (el) => !!el.closest(".stat,.line__usd") });  // the CRM's «Скрыть цифры»
 
   // ---- access: personal link key (?k=), Telegram signature, owner key -------
   function stored(name) { try { return localStorage.getItem(name) || ""; } catch (e) { return ""; } }

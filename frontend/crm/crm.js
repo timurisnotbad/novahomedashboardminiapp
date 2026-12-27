@@ -31,7 +31,7 @@
   }
   // a page that awaited before painting must not overwrite the page the user has moved to since
   const stale = (seq) => seq !== S.navSeq;
-  // the eye button: on analytics and in the tiles every figure is hidden, elsewhere money and phones
+  // hidden figures (switch in Настройки): on analytics and in the tiles every figure is hidden, elsewhere money and phones
   window.NH.eye.start({ full: (el) => !el.closest(".gx-nav,.gx-axis,.side") && !!(S.route === "analytics" ? el.closest("#main,#modal,#sheet") : el.closest(".gx-tile,.n-mk,.n-ah,.gx-gauge,.gx-donut,.gx-read")) });
 
   async function api(path, opts) {
@@ -2619,7 +2619,7 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       ${nCard("Работа", r("auto", "", "Автосообщения", "", `href="#auto"`) + r("quote", "sky", "Быстрые команды", "", `href="#commands"`) + r("clock", "or", "Сценарий заезда", "", `href="#integrations/flow"`) + (admin ? r("doc", "gr", "Реквизиты и документы", "", `href="#integrations/req"`) : ""))}
       ${nCard("Подключения", r("plug", "", "Подключения", "", `href="#connections"`) + (admin ? r("spark", "sky", "ИИ-ассистент", "", `href="#integrations/ai"`) : ""))}</div><div>
       ${admin ? nCard("Команда", r("user", "", "Сотрудники", "", `href="#users"`) + r("tag", "or", "Поля и статусы", "", `href="#fields"`) + r("deal", "sky", "Этапы сделок", "", `href="#pipelines"`)) : ""}
-      ${nCard("Я", r("bell", "", "Уведомления", "", `href="#integrations/notif"`) + r("lock", "or", "Сменить пароль", esc(S.me.email || ""), `id="st-pass"`) + r("in", "re", "Выйти", "", `id="st-out"`, ""))}</div></div>
+      ${nCard("Я", r("bell", "", "Уведомления", "", `href="#integrations/notif"`) + `<label class="n-op">${nIc("eye", "sky")}<span class="m">Скрыть цифры<small>суммы, проценты, телефоны</small></span>${nSw(window.NH.eye.hidden, "data-eye")}</label>` + r("lock", "or", "Сменить пароль", esc(S.me.email || ""), `id="st-pass"`) + r("in", "re", "Выйти", "", `id="st-out"`, ""))}</div></div>
       <div class="n-note" style="text-align:center">Nova Home CRM · v${esc(String(window.NH_VERSION || ""))}</div></div>`;
     $("st-pass").addEventListener("click", () => $("me-pass").click());
     $("st-out").addEventListener("click", () => $("logout").click());
