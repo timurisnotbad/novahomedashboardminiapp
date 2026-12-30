@@ -167,6 +167,15 @@ def _housekeeping():
     logger.info("Housekeeping done")
 
 
+def _talk_slides():
+    """«Слайды недели» to the staff group (v163)."""
+    try:
+        from . import talk_slides
+        talk_slides.auto()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("talk slides failed: %s", exc)
+
+
 def _chat_review():
     """Weekly AI review of the chats (v141): checked every morning, runs on Mondays (chat_review.due)."""
     try:
@@ -276,6 +285,8 @@ def start() -> None:
     _scheduler.add_job(_mehmon_remind, "cron", hour=10, minute=12, id="mehmon_remind", max_instances=1, coalesce=True)
     _scheduler.add_job(_mehmon_remind, "cron", hour=20, minute=12, args=[True], id="mehmon_remind_evening", max_instances=1, coalesce=True)
     _scheduler.add_job(_chat_review, "cron", hour=9, minute=47, id="chat_review", max_instances=1, coalesce=True)
+    _scheduler.add_job(_talk_slides, "cron", hour="10-18", minute=7, id="talk_slides", max_instances=1, coalesce=True)
+    _scheduler.add_job(_talk_slides, "date", run_date=datetime.now() + timedelta(minutes=2), id="talk_slides_start")
     _scheduler.add_job(_ai_followups, "interval", minutes=10, id="ai_followups", max_instances=1, coalesce=True)
     _scheduler.add_job(_cash_retry, "interval", minutes=10, id="cash_retry", max_instances=1, coalesce=True)
     _scheduler.add_job(_self_update, "interval", minutes=10, id="self_update", max_instances=1, coalesce=True)

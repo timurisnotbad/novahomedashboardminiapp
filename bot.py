@@ -267,6 +267,27 @@ async def on_cash_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     raise ApplicationHandlerStop
 
 
+async def on_talk_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """«Посмотрел(а)» under the weekly slides (v163)."""
+    cq = update.callback_query
+    if not cq or not update.effective_user or not cq.message:
+        return
+    from backend import talk_slides
+    u = update.effective_user
+    try:
+        text = await asyncio.to_thread(talk_slides.mark_seen, int(cq.data.split(":")[1]), cq.message.chat.id, u.id, u.full_name)
+    except Exception:  # noqa: BLE001
+        logger.exception("talk callback failed")
+        await cq.answer("Не получилось, нажмите ещё раз")
+        return
+    await cq.answer("Спасибо, отмечено" if text else "Уже отмечено")
+    if text:
+        try:
+            await cq.edit_message_text(text, reply_markup=cq.message.reply_markup)
+        except Exception:  # noqa: BLE001 — two people pressed at once
+            logger.debug("talk message not edited", exc_info=True)
+
+
 async def on_cash_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     cq = update.callback_query
     if not cq or not update.effective_user:
@@ -355,6 +376,7 @@ _TOPIC_ROLES = {
     "явка": "attendance", "приход": "attendance", "attendance": "attendance",
     "поломки": "issues", "ремонт": "issues", "issues": "issues",
     "общий": "general", "общее": "general", "general": "general",
+    "обучение": "talk", "слайды": "talk",
     "чаты": "inbox", "whatsapp": "inbox", "вацап": "inbox", "ватсап": "inbox", "inbox": "inbox",
 }
 
@@ -374,7 +396,7 @@ async def topic_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     role = _TOPIC_ROLES.get(parts[1].lower()) if len(parts) > 1 else None
     if not role:
         labels = {"cleaning": "уборки", "attendance": "явка", "issues": "поломки", "general": "общий",
-                  "inbox": "чаты"}
+                  "inbox": "чаты", "talk": "слайды недели"}
         lines = []
         try:
             for r in await asyncio.to_thread(database.chat_topics, chat.id):
@@ -391,6 +413,7 @@ async def topic_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "Использование — внутри нужной темы:\n"
             "/topic уборки — отчёты горничных, контроль 18:00, вечерний план\n"
             "/topic явка — приходы и перекличка\n"
+            "/topic слайды — «Слайды недели»: как общаться с гостями\n"
             "/topic поломки — бот читает эту тему и заносит закупки и задачи в «Контроль»\n"
             "/topic чаты — новые сообщения гостей из WhatsApp (ответ — reply на уведомление)\n"
             "/topic общий — всё остальное\n\n"
@@ -2168,6 +2191,7 @@ def main() -> None:
     app.add_handler(CommandHandler("chats", chats_cmd))
     app.add_handler(CommandHandler("cash", cash_cmd))
     app.add_handler(CallbackQueryHandler(on_cash_callback, pattern=r"^cash:"))
+    app.add_handler(CallbackQueryHandler(on_talk_callback, pattern=r"^talk:\d+$"))
     # Telegram only detects latin /commands, so accept typed Cyrillic ones too
     # (slash required — a plain «цены» in the group is just conversation).
     _msg = filters.UpdateType.MESSAGE

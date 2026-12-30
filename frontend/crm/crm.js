@@ -2157,7 +2157,7 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       <div class="gx-t"><h2>Оценка ИИ</h2>${hist.length > 1 ? `<select class="gx-sel" id="rv-pick" aria-label="Период разбора">${hist.map((h) => `<option value="${h.id}" ${r && r.id === h.id ? "selected" : ""}>${esc(per(h))}</option>`).join("")}</select>` : r && rep ? `<span class="gx-lg">${esc(per(r))}</span>` : ""}${admin ? `<button class="gx-pill ic" data-info="set" aria-label="Настройки разбора">${gi("gear")}</button>` : ""}</div>
       ${running ? `<div class="card gx-run"><i></i>ИИ читает переписки, 1–3 минуты</div>` : L.last_error ? `<div class="card note bad">Последний разбор не получился: ${esc(L.last_error.error || "")}</div>` : ""}
       <div class="gx-tiles q">${CRIT.map(([k, t, ic, c]) => gtile({ k: "cr:" + k, ic, c, t, v: rep ? `${s[k] == null ? "—" : s[k]}<small>/10</small>` : "Как надо", chip: gword(mark10(s[k])), extra: rep ? seg10(s[k]) : "" })).join("")}</div>
-      ${rep ? `<div class="gx-links">${sheets.map(([k, ic, c, t, n]) => `<button data-info="${k}"><span class="gx-ic ${c}">${gi(ic)}</span><b>${t}</b><em>${n}</em></button>`).join("")}</div>` : running ? "" : `<div class="card gx-none"><span class="gx-ic">${gi("spark")}</span><b>Разбора ещё нет</b>${admin ? `<button class="btn primary" data-info="set">Настроить</button>` : ""}</div>`}
+      ${rep ? `<div class="gx-links">${sheets.map(([k, ic, c, t, n]) => `<button data-info="${k}"><span class="gx-ic ${c}">${gi(ic)}</span><b>${t}</b><em>${n}</em></button>`).join("")}${(rep.problems || []).length ? `<button data-info="slides" class="wide"><span class="gx-ic">${gi("eye")}</span><b>Слайды недели</b><em>›</em></button>` : ""}</div>` : running ? "" : `<div class="card gx-none"><span class="gx-ic">${gi("spark")}</span><b>Разбора ещё нет</b>${admin ? `<button class="btn primary" data-info="set">Настроить</button>` : ""}</div>`}
       ${how}</div>`;
     wireBars("sp-tr", trend, trend.reduce((a, x, i) => x.v != null ? i : a, trend.length - 1)); wireBars("sp-cv", conv, conv.findIndex((x) => x.v != null));
 
@@ -2187,7 +2187,25 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       lost: () => info("Вернуть гостей", (rep.lost || []).map((x) => `<div class="gx-note"><p><b>${rt(x.what)}</b></p><p>${rt(x.do)}</p><div>${chat(x.chat)}</div></div>`).join("") || `<div class="empty-s">Возвращать некого</div>`),
       phrases: () => info("Фразы", `<p class="gx-p">Нажмите, чтобы скопировать.</p>${(rep.phrases || []).map((x) => `<button class="rv-ph" data-copy="${esc(x.phrase)}"><small>${esc(x.situation)}</small>${esc(x.phrase)}</button>`).join("")}`, (e) => { const c = e.target.closest("[data-copy]"); if (!c) return; const t = c.dataset.copy; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))).then(() => toast("Скопировано"), () => toast(t)); }),
       set: () => settings(),
+      slides: () => slidesSheet(),
     };
+    async function slidesSheet() {  // the review as 3-4 pictures, the same ones the bot posts to the staff group
+      let d;
+      try { d = await get(`/reviews/${r.id}/slides`); } catch (e) { return toast(e.message); }
+      if (!d.count) return info("Слайды недели", `<p class="gx-p">В этом разборе нет примеров для слайдов.</p>`);
+      const pics = Array.from({ length: d.count }, (_, i) => `<img src="${API}/reviews/${r.id}/slides/${i + 1}.png?v=${encodeURIComponent(r.created_at || "")}" alt="Слайд ${i + 1} из ${d.count}" width="1080" height="1350" />`).join("");
+      const ready = d.bot && d.chat, c = (d.chats || []).find((x) => x.id === d.chat);
+      info("Слайды недели", `<div class="gx-slides">${pics}</div>${!admin ? "" : `
+        ${d.sent_at ? kv([["Отправлено", esc(dtShort(d.sent_at))], ["Посмотрели", d.seen.length ? esc(d.seen.map((x) => x.name).join(", ")) : "пока никто"], d.waiting.length && ["Ещё не смотрели", esc(d.waiting.join(", ")), "warn"]]) : ""}
+        ${d.chats.length > 1 ? `<label class="gx-sw"><span><b>Куда</b></span><select class="field" id="sl-chat">${d.chats.map((x) => `<option value="${x.id}" ${x.id === d.chat ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select></label>` : ""}
+        <label class="gx-sw"><span><b>Отправлять каждую неделю</b><small>${c ? `в «${esc(c.title)}» после разбора, с 10:07` : "рабочая группа не подключена к боту"}</small></span><input type="checkbox" id="sl-on" ${d.on ? "checked" : ""} /></label>
+        <button class="btn primary" id="sl-send" ${ready ? "" : "disabled"}>${d.sent_at ? "Отправить ещё раз" : "Отправить в чат"}</button>`}`, () => {});
+      if (!admin) return;
+      const ch = $("sl-chat");
+      if (ch) ch.addEventListener("change", async () => { try { await post("/reviews/slides", { chat: parseInt(ch.value, 10) }); slidesSheet(); } catch (e) { toast(e.message); } });
+      $("sl-on").addEventListener("change", async (e) => { try { await post("/reviews/slides", { on: e.target.checked }); toast(e.target.checked ? "Слайды будут уходить каждую неделю" : "Сами больше не уходят"); } catch (err) { toast(err.message); } });
+      $("sl-send").addEventListener("click", (e) => { if (!confirm(`Отправить ${plural(d.count, "слайд", "слайда", "слайдов")} в «${c ? c.title : ""}»?`)) return; busy(e.currentTarget, async () => { await post(`/reviews/${r.id}/slides/send${d.sent_at ? "?again=true" : ""}`); toast("Отправлено"); slidesSheet(); }); });
+    }
     function settings() {
       info("Настройки разбора", `<label class="gx-sw"><span><b>Видно всем сотрудникам</b></span><input type="checkbox" id="rv-public" ${L.public ? "checked" : ""} /></label>
         <div class="gx-opt"><span class="gx-ic">${gi("spark")}</span><div><b>Разбор делает Claude</b><small>${ag.on ? `Напишите в чат «сделай разбор».${ag.used ? ` Заходил ${esc(dtShort(ag.used))}.` : ""}` : "Бесплатно для CRM. Нужен ключ."}</small></div><button class="btn sm ${ag.on ? "" : "primary"}" id="rv-key">${ag.on ? "Новый ключ" : "Создать ключ"}</button>${ag.on ? `<button class="btn sm" id="rv-key-off">Отключить</button>` : ""}</div>

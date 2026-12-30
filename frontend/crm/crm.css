@@ -1381,3 +1381,7 @@ a.gx-tile:not(.hero) > b { color:var(--label); }
 /* Настройки → «Скрыть данные» */
 .n-eye { cursor:default; border-bottom:0; padding-bottom:4px; } #eye-seg { margin:4px 0 14px; }
 .gx-h4 { margin:18px 0 2px; font-size:16px; }
+/* Слайды недели (v163) */
+.gx-links .wide { grid-column:1 / -1; } .gx-links .wide b { order:0; flex:1; flex-basis:auto; }
+#sl-send { width:100%; justify-content:center; text-align:center; margin-top:14px; }
+.gx-slides { display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; margin:0 0 14px; padding-bottom:6px; } .gx-slides img { width:min(78%, 330px); height:auto; flex:none; border-radius:18px; scroll-snap-align:center; background:#EFEEF8; }

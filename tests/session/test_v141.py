@@ -65,7 +65,7 @@ assert sent and sent[0][0] == "system" and "Вежливость 8/10" in sent[0
 assert not chat_review.due(), "already reviewed this week"
 chat_review.TODAY = today + timedelta(days=7)
 with database.get_conn() as c:
-    c.execute("UPDATE chat_reviews SET created_at = ?", ((datetime.now() - timedelta(days=7)).isoformat(timespec="seconds"),))
+    c.execute("UPDATE chat_reviews SET created_at = ?", (today.isoformat() + "T09:47:00",))
 assert chat_review.due(), "next Monday"
 crm.set_setting("chat_review_auto", "0")
 assert not chat_review.due(), "switched off"

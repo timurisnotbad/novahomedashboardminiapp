@@ -2026,6 +2026,50 @@ def review_export(days: int = 7, user: dict = Depends(admin_user)):  # noqa: B00
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
+class SlidesIn(BaseModel):
+    on: bool | None = None
+    chat: int | None = None
+
+
+@router.post("/reviews/slides")
+def slides_set(body: SlidesIn, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import talk_slides
+    if body.chat is not None:
+        if body.chat not in talk_slides.groups():
+            raise HTTPException(400, "Такой группы у бота нет")
+        crm.set_setting("talk_chat", str(body.chat))
+    if body.on is not None:
+        crm.set_setting("talk_slides", "1" if body.on else "0")
+    return {"on": talk_slides.enabled(), "chat": talk_slides.chat_id()}
+
+
+@router.get("/reviews/{review_id}/slides")
+def slides_state(review_id: int, user: dict = Depends(review_user)):  # noqa: B008
+    """«Слайды недели» (v163): how many pictures there are; for the admin also where they went and who has seen them."""
+    from .. import chat_review, talk_slides
+    n = len(talk_slides.slides(chat_review.get(review_id)))
+    return {"count": n, **(talk_slides.state(review_id) if user["role"] == "admin" else {})}
+
+
+@router.get("/reviews/{review_id}/slides/{n}.png")
+def slides_png(review_id: int, n: int, user: dict = Depends(review_user)):  # noqa: B008
+    from fastapi.responses import Response
+    from .. import chat_review, talk_slides
+    pics = talk_slides.slides(chat_review.get(review_id))
+    if not 1 <= n <= len(pics):
+        raise HTTPException(404, "Слайда нет")
+    return Response(pics[n - 1], media_type="image/png", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.post("/reviews/{review_id}/slides/send")
+def slides_send(review_id: int, again: bool = False, user: dict = Depends(admin_user)):  # noqa: B008
+    from .. import talk_slides
+    try:
+        return talk_slides.send(review_id, again)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/reviews/{review_id}")
 def review_one(review_id: int, user: dict = Depends(review_user)):  # noqa: B008
     from .. import chat_review
