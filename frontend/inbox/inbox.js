@@ -46,6 +46,7 @@
     more: false, loadingMore: false, needReply: null,  // chat list paging; «нужен ответ» = chats with unread>0 (server-wide when the poll says so)
     cache: new Map(),  // chat id → its last loaded messages: a chat opened again shows at once, the network only adds what is new
     seen: 0, loadingChat: false, ups: [],  // files being uploaded
+    trOff: new Set(),  // voice messages whose text is folded
   };
 
   // ---- helpers -------------------------------------------------------------
@@ -322,8 +323,8 @@
       body += url ? `<video class="ib-m__vid" src="${url}" controls preload="metadata" playsinline></video>` : `<div class="ib-m__doc">🎬 <span>Видео</span></div>`;
       media = !!url;
     } else if (m.kind === "audio") {
-      body += url ? `<audio src="${url}" controls preload="none"></audio>` : `<div class="ib-m__doc">🎤 <span>Голосовое</span></div>`;
-      body += m.transcript ? `<div class="ib-m__tr">🎙 ${esc(m.transcript)}</div>` : (S.ai && S.ai.transcribe && !out) ? `<button class="ib-m__trbtn" data-transcribe="${m.id}" title="Расшифровать голосовое в текст">🎙 Текст</button>` : "";
+      body += url ? NHvoice.html(m, url) : `<div class="ib-m__doc">🎤 <span>Голосовое</span></div>`;
+      if (m.transcript && !S.trOff.has(m.id)) body += `<div class="ib-m__tr">${esc(m.transcript)}</div>`;
     } else if (m.kind === "document") {
       const nm = m.file_name || "Файл";
       body += url ? `<a class="ib-m__doc" href="${url}" download="${esc(nm)}" target="_blank">📄 <span>${esc(nm)}</span></a>` : `<div class="ib-m__doc">📄 <span>${esc(nm)}</span></div>`;
@@ -341,7 +342,7 @@
     const err = m.status === "failed"
       ? `<div class="ib-m__err">Не отправлено${m.error ? ": " + esc(m.error) : ""} · <button data-retry="${m.id}">повторить</button></div>` : "";
     const meta = `<div class="ib-m__meta">${m.edited_at ? `<span class="ib-m__edited" title="Сообщение изменили ${esc(hm(m.edited_at))}">изменено</span>` : ""}${esc(hm(m.at))}${out ? tick(m.status) : ""}</div>`;
-    return `<div class="${rowCls(`${media ? "media" : noText ? "nt" : ""} ${m.edited_at ? "ed" : ""} ${m.reaction ? "has-react" : ""}`)}" data-d="${d}">
+    return `<div class="${rowCls(`${m.kind === "audio" && url && !caption ? "nt vo" : media ? "media" : noText ? "nt" : ""} ${m.edited_at ? "ed" : ""} ${m.reaction ? "has-react" : ""}`)}" data-d="${d}">
       <div class="ib-m" data-mid="${m.id}"><div class="ib-m__b">${name}${body}${meta}</div>
       ${m.reaction ? `<span class="ib-m__react">${esc(m.reaction)}</span>` : ""}
       <div class="ib-m__act"><button data-reply="${m.id}" title="Ответить">${ICON.reply}</button>${tools}</div><span class="ib-swr">${ICON.reply}</span></div>${err}</div>`;
@@ -377,6 +378,7 @@
     ups.forEach((u) => items.push({ k: "up" + u.id, h: upHtml(u) }));
     patch(el, items);
     ups.forEach(paintUp);
+    NHvoice.paintAll();
     progScroll = Date.now();
     if (keepScroll === "older") el.scrollTop = el.scrollHeight - prevH + prevTop;
     else if (keepScroll === "bottom" || atBottom) el.scrollTop = el.scrollHeight;
@@ -458,11 +460,13 @@
     setReply(null);
     $("empty").classList.add("hidden");
     $("conv").classList.remove("hidden");
+    NHvoice.place();
     $("ib").classList.add("show-conv");
     tellConv(true);
     renderHead();
     renderList();
     renderMsgs("bottom");
+    if (infoOpen()) { if (window.innerWidth >= 1120) openInfo(); else closeInfo(); }
     try {
       const st = history.state;
       if (st && st.chat) {  // already on a chat entry (reload, forward, chat → chat): reuse it
@@ -525,10 +529,12 @@
     }
     histPushed = false;
     S.open = null;
+    closeInfo();
     $("tools").classList.remove("open");
     $("ib").classList.remove("show-conv");
     tellConv(false);
     $("conv").classList.add("hidden");
+    NHvoice.place();
     $("empty").classList.remove("hidden");
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* ignore */ }
     renderList();
@@ -961,40 +967,115 @@
     $("modal-card").dataset.tpls = JSON.stringify(list);
   }
 
-  // ---- guest card right from the chat (pencil in the header) -------------------------
-  async function openGuestEdit() {
+  function copyText(t) {
+    const done = () => toast("Скопировано");
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => fallback());
+    else fallback();
+    function fallback() { const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) { /* ignore */ } ta.remove(); }
+  }
+
+  // ---- guest card: a panel beside the chat (a full screen on a phone), as «User Info» in Telegram -------------
+  let info = null;  // {id, g: CRM fields, files, tab}
+  const INFO = {
+    phone: ["Телефон", "#34C759", '<path d="M7 3.5h3l1.5 4-2 1.5a12 12 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2.5 2.5 0 0 1-2.7 2.5A17 17 0 0 1 4.5 6.2 2.5 2.5 0 0 1 7 3.5z"/>'],
+    phone2: ["Доп. телефон", "#34C759", ""],
+    telegram: ["Telegram", "#2AABEE", '<circle cx="12" cy="12" r="3.5"/><path d="M15.5 8.5v5a2.2 2.2 0 0 0 4.4 0V12a8 8 0 1 0-3 6.2"/>'],
+    instagram: ["Instagram", "#E1306C", '<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/><circle cx="12" cy="12" r="3.5"/><path d="M16.3 7.7v.01"/>'],
+    email: ["Почта", "#5B47E0", '<rect x="3.5" y="6" width="17" height="12.5" rx="2.5"/><path d="M4.5 8l7.5 5.5L19.5 8"/>'],
+    city: ["Город, страна", "#FF9500", '<path d="M12 20.5s6.5-5.8 6.5-10.5a6.5 6.5 0 1 0-13 0c0 4.7 6.5 10.5 6.5 10.5z"/><circle cx="12" cy="10" r="2.3"/>'],
+    lang: ["Язык", "#30B0C7", '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c4.5 5 4.5 11 0 16M12 4c-4.5 5-4.5 11 0 16"/>'],
+    notes: ["Особенности", "#8E8E93", '<rect x="5" y="4" width="14" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/>'],
+    status: ["Статус", "#AF52DE", '<path d="M4.5 5v6.5l8 8 7-7-8-8H5z"/><path d="M8.5 8.5v.01"/>'],
+    home: ["", "#5B47E0", '<path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M10 20v-5h4v5"/>'],
+  };
+  INFO.phone2[2] = INFO.phone[2];
+  const infoIc = (k) => `<span class="ib-gi__ic" style="background:${INFO[k][1]}"><svg viewBox="0 0 24 24">${INFO[k][2]}</svg></span>`;
+  const nights = (b) => Math.max(1, Math.round((new Date(b.end) - new Date(b.begin)) / 864e5));
+  const infoOpen = () => !!info && !$("info").classList.contains("hidden");
+  function closeInfo() { info = null; $("info").classList.add("hidden"); }
+  async function openInfo(toggle) {
     if (!S.open) return;
     const id = S.open.id;
-    $("modal").classList.remove("hidden");
-    $("modal-card").innerHTML = "<p>Загрузка…</p>";
-    let g;
-    try { g = await req(`/chats/${id}/client`); } catch (e) { toast(e.message); closeModal(); return; }
+    if (toggle && infoOpen() && info.id === id) { closeInfo(); return; }
+    const my = info = { id, g: null, files: null, tab: "" };
+    const l = $("msgs"), end = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
+    $("info").classList.remove("hidden");
+    if (end) l.scrollTop = l.scrollHeight;  // the thread became narrower, its last message stays in sight
+    drawInfo();
     loadStatuses();
-    const f = (k, label, ph, type) => `<div><label class="ib-lbl">${label}</label><input class="ib-field" id="ge-${k}" type="${type || "text"}" value="${esc(g[k] || "")}" placeholder="${ph || ""}" /></div>`;
-    $("modal-card").innerHTML = `<h3>Гость</h3>
-      <p>Карточка гостя в CRM. Всё, что вы впишете здесь, видно в «Клиентах», в карточке брони и в этом чате.</p>
-      <div class="ib-2col">${f("name", "Имя", "Имя Фамилия")}<div><label class="ib-lbl">Статус</label><select class="ib-field" id="ge-status"><option value="">— без статуса —</option>${(statuses || []).map((s) => `<option value="${esc(s.name)}" ${s.name === g.status ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div></div>
-      <div class="ib-2col">${f("phone", "Телефон", "+998 90 123 45 67", "tel")}${f("phone2", "Доп. телефон", "", "tel")}</div>
-      <div class="ib-2col">${f("email", "Email", "guest@example.com", "email")}${f("instagram", "Instagram", "@username")}</div>
-      <div class="ib-2col">${f("telegram", "Telegram", "@username")}${f("city", "Город / страна", "")}</div>
-      ${f("lang", "Язык общения", "RU / EN / UZ")}
-      <label class="ib-lbl">Особенности гостя</label><textarea class="ib-field" id="ge-notes" placeholder="Аллергии, предпочтения, во сколько обычно заезжает…">${esc(g.notes || "")}</textarea>
-      <div class="ib-row"><button class="ib-btn" data-close>Отмена</button><button class="ib-btn primary" id="ge-save">Сохранить</button></div>`;
+    const [g, files] = await Promise.all([req(`/chats/${id}/client`).catch((e) => { toast(e.message); return {}; }), req(`/chats/${id}/shared`).catch(() => null)]);
+    if (info !== my) return;
+    my.g = g; my.files = files;
+    if (!my.edit) drawInfo();
+  }
+  const infoHead = (title, right) => `<header class="ib-gi__h"><button class="ib-icon" data-gi="close" aria-label="Закрыть">${CROSS}</button><b>${title}</b>${right}</header>`;
+  function drawInfo() {
+    if (!info) return;
+    const c = S.chats.get(info.id) || S.open, g = info.g || {}, el = $("info"), top = el.scrollTop;
+    const phone = (g.phone || c.phone || "").replace(/^\+?(?=\d)/, "+"), at = (v) => (v ? "@" + String(v).replace(/^@/, "") : "");
+    const vals = { phone, phone2: g.phone2, telegram: at(g.telegram || c.username), instagram: at(g.instagram), email: g.email, city: g.city, lang: g.lang, notes: g.notes || c.client_notes };
+    const rows = Object.keys(vals).filter((k) => vals[k]).map((k) => `<div class="ib-gi__r"><button data-gi-copy="${esc(vals[k])}" title="Скопировать">${infoIc(k)}<span><b>${esc(vals[k])}</b><small>${INFO[k][0]}</small></span></button>${k === "phone" || k === "phone2" ? `<a class="ib-gi__call" href="tel:${esc(vals[k].replace(/[^\d+]/g, ""))}">Позвонить</a>` : ""}</div>`).join("");
+    const names = (statuses || []).map((s) => s.name); if (c.client_status && !names.includes(c.client_status)) names.push(c.client_status);
+    const stays = (c.stays || []).length ? c.stays : c.booking ? [c.booking] : [], when = { now: "живёт сейчас", next: "заезд впереди", past: "уже выехал(а)" };
+    const f = info.files, tabs = f ? [["media", "Фото"], ["files", "Файлы"], ["links", "Ссылки"], ["voice", "Голосовые"]].filter((t) => f[t[0]].length) : [];
+    if (tabs.length && !tabs.some((t) => t[0] === info.tab)) info.tab = tabs[0][0];
+    el.innerHTML = `${infoHead("Гость", `<button class="ib-icon" data-gi="edit" aria-label="Изменить" title="Изменить">${ICON.edit}</button>`)}
+      <div class="ib-gi__top">${avatar(c)}<b>${esc(c.title)}</b><small>${esc(c.channel_name || "WhatsApp")}</small></div>
+      <div class="ib-gi__card">${rows}<label class="ib-gi__r"><span class="ib-gi__l">${infoIc("status")}<span><select id="gi-status"><option value="">Без статуса</option>${names.map((n) => `<option ${n === c.client_status ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><small>Статус</small></span></span></label></div>
+      <div class="ib-gi__card">${stays.map((b) => `<div class="ib-gi__r"><button data-gi-bk="${b.id}">${infoIc("home")}<span><b>${esc(b.apartment)} · ${esc(dm(b.begin))}–${esc(dm(b.end))}</b><small>${NH.common.plural(nights(b), "ночь", "ночи", "ночей")} · ${when[b.when] || ""}</small></span></button></div>`).join("")}<div class="ib-gi__r"><button data-gi="pick" class="ib-gi__add">${stays.length ? "Изменить бронь" : "Привязать бронь"}</button></div></div>
+      ${tabs.length ? `<div class="ib-gi__card ib-gi__sh"><nav>${tabs.map((t) => `<button data-gi-tab="${t[0]}" class="${t[0] === info.tab ? "is-on" : ""}">${t[1]}</button>`).join("")}</nav>${sharedHtml(f, info.tab)}</div>` : ""}`;
+    el.scrollTop = top;
+    NHvoice.paintAll();
+  }
+  function sharedHtml(f, tab) {
+    const day = (m) => esc(dayLabel(m.at)), u = (m) => esc(m.media_url);
+    if (tab === "media") return `<div class="ib-gi__g">${f.media.map((m) => m.kind === "video" ? `<button data-gi-go="${m.id}" data-gi-video="${u(m)}"><video src="${u(m)}#t=0.1" preload="metadata" muted playsinline></video><i>▶</i></button>` : `<button data-gi-zoom="${u(m)}"><img src="${u(m)}" loading="lazy" alt="" /></button>`).join("")}</div>`;
+    if (tab === "files") return f.files.map((m) => `<a class="ib-gi__f" href="${u(m)}" target="_blank" download="${esc(m.file_name || "file")}"><span class="ib-up__pic">${esc(extOf({ name: m.file_name || "" }))}</span><span><b>${esc(m.file_name || "Файл")}</b><small>${day(m)}</small></span></a>`).join("");
+    if (tab === "links") return f.links.map((l) => { let h = l.url; try { h = new URL(l.url).hostname.replace(/^www\./, ""); } catch (e) { /* as it is */ } return `<a class="ib-gi__f" href="${esc(l.url)}" target="_blank" rel="noopener"><span class="ib-up__pic">${esc(h[0].toUpperCase())}</span><span><b>${esc(h)}</b><small>${esc(l.url)}</small></span></a>`; }).join("");
+    return f.voice.map((m) => `<div class="ib-gi__v">${NHvoice.html(Object.assign({}, m, { bare: true }), u(m))}<small>${m.direction === "in" ? "Гость" : esc(m.author || "Мы")} · ${day(m)}, ${esc(hm(m.at))}</small></div>`).join("");
+  }
+  function editInfo() {
+    const my = info, g = my.g || {}, id = my.id;
+    my.edit = true;
+    const f = (k, label, ph, type) => `<label class="ib-gi__e"><small>${label}</small><input id="ge-${k}" type="${type || "text"}" value="${esc(g[k] || "")}" placeholder="${ph || ""}" /></label>`;
+    $("info").innerHTML = `${infoHead("Изменить", '<button class="ib-gi__save" id="ge-save">Готово</button>')}
+      <div class="ib-gi__card">${f("name", "Имя", "Имя Фамилия")}${f("phone", "Телефон", "+998 90 123 45 67", "tel")}${f("phone2", "Доп. телефон", "", "tel")}${f("telegram", "Telegram", "@username")}${f("instagram", "Instagram", "@username")}${f("email", "Почта", "guest@example.com", "email")}${f("city", "Город, страна", "")}${f("lang", "Язык", "RU / EN / UZ")}
+      <label class="ib-gi__e"><small>Особенности</small><textarea id="ge-notes" rows="3" placeholder="Аллергии, предпочтения…">${esc(g.notes || "")}</textarea></label></div>`;
+    $("info").scrollTop = 0;
     $("ge-save").addEventListener("click", async (e) => {
       e.target.disabled = true;
       const body = {};
-      ["name", "phone", "phone2", "email", "instagram", "telegram", "city", "lang", "notes", "status"].forEach((k) => { body[k] = $("ge-" + k).value.trim(); });
+      ["name", "phone", "phone2", "email", "instagram", "telegram", "city", "lang", "notes"].forEach((k) => { body[k] = $("ge-" + k).value.trim(); });
       try {
         const c = await req(`/chats/${id}/client`, { method: "PATCH", json: body });
         S.chats.set(c.id, c); if (S.open && S.open.id === c.id) S.open = c;
-        renderHead(); renderList(); closeModal(); toast("Карточка гостя сохранена");
+        renderHead(); renderList(); toast("Сохранено");
+        if (info === my) { my.edit = false; Object.assign(my.g = g, body); drawInfo(); }
       } catch (err) { toast(err.message); e.target.disabled = false; }
     });
   }
+  function infoClick(e) {
+    const b = e.target.closest("[data-gi],[data-gi-copy],[data-gi-bk],[data-gi-tab],[data-gi-zoom],[data-gi-video]");
+    if (!b) return;
+    const d = b.dataset;
+    if (d.gi === "close") { if (info && info.edit) { info.edit = false; drawInfo(); } else closeInfo(); }
+    else if (d.gi === "edit") { if (info.g) editInfo(); }
+    else if (d.gi === "pick") openBookingPick();
+    else if (d.giCopy) copyText(d.giCopy);
+    else if (d.giBk) openBooking(parseInt(d.giBk, 10));
+    else if (d.giTab) { info.tab = d.giTab; drawInfo(); }
+    else if (d.giZoom) openLightbox(d.giZoom, info.files.media.filter((m) => m.kind === "image").map((m) => m.media_url));
+    else if (d.giVideo) window.open(d.giVideo, "_blank");
+  }
+  function openBooking(id) {
+    if (!id) return;
+    if (EMBED) { try { window.parent.postMessage({ nh: "booking", id }, location.origin); } catch (err) { /* ignore */ } }
+    else window.open(`/crm/#bookings/${id}`, "_blank");
+  }
 
   // ---- photo viewer: all photos of the chat, ← → / swipe, ✕, save ----------------------
-  function openLightbox(url) {
-    const urls = Array.from($("msgs").querySelectorAll("[data-zoom]")).map((i) => i.dataset.zoom);
+  function openLightbox(url, list) {
+    const urls = list || Array.from($("msgs").querySelectorAll("[data-zoom]")).map((i) => i.dataset.zoom);
     let i = Math.max(0, urls.indexOf(url));
     const lb = document.createElement("div");
     lb.className = "ib-lightbox";
@@ -1284,6 +1365,14 @@
     $("text").addEventListener("paste", pasteFiles);
     $("emo-btn").addEventListener("click", () => NHemoji.toggle($("emo-btn"), $("text")));
     bindDrop();
+    const thread = (id) => (S.open && S.open.id === id ? S.msgs : (S.cache.get(id) || { msgs: [] }).msgs);
+    const isVoice = (m) => m.kind === "audio" && m.media_url && !m.deleted_at;
+    NHvoice.init({
+      toast, msg: (id) => S.msgs.find((m) => m.id === id) || (info && info.files && info.files.voice.find((m) => m.id === id)), chat: () => S.open && S.open.id, title: (id) => (S.chats.get(id) || {}).title || "",
+      canText: () => !!(S.ai && S.ai.transcribe), voices: (id) => thread(id).filter(isVoice),
+      follows: (id, a, b) => { const l = thread(id), i = l.findIndex((m) => m.id === a); return i >= 0 && !!l[i + 1] && l[i + 1].id === b; },  // the next one plays by itself only when nothing stands between
+      open: async (id, mid) => { if (!S.open || S.open.id !== id) await openChat(id); const r = document.querySelector(`#msgs [data-k="m${mid}"]`); if (r) r.scrollIntoView({ block: "center", behavior: "smooth" }); },
+    });
     $("msgs").addEventListener("click", (e) => { if (upClick(e)) e.stopImmediatePropagation(); });
     window.addEventListener("beforeunload", (e) => { if (S.ups.some((u) => u.state !== "fail")) { e.preventDefault(); e.returnValue = ""; } });
     $("attach").addEventListener("click", () => $("file").click());
@@ -1300,14 +1389,16 @@
       if (b.dataset.draft === "redo") { aiDraft(); return; }
       if (b.dataset.draft === "drop") { c.ai_draft = null; renderDraft(c); try { await req(`/chats/${S.open.id}/ai/draft`, { method: "DELETE" }); } catch (err) { /* ignore */ } }
     });
-    $("cl-status").addEventListener("change", async (e) => {
+    async function setStatus(status) {
       if (!S.open) return;
       try {
-        const c = await req(`/chats/${S.open.id}/client`, { method: "PATCH", json: { status: e.target.value } });
+        const c = await req(`/chats/${S.open.id}/client`, { method: "PATCH", json: { status } });
         S.chats.set(c.id, c); S.open = c; renderHead();
+        if (infoOpen() && !info.edit) drawInfo();
         toast(c.client_status ? "Статус: " + c.client_status : "Статус снят");
       } catch (err) { toast(err.message); }
-    });
+    }
+    $("cl-status").addEventListener("change", (e) => setStatus(e.target.value));
     $("conv-booking").addEventListener("click", (e) => {
       if (e.target.id === "bk-pick") { openBookingPick(); return; }
       if (e.target.id === "bk-docs") { openDocsSheet(); return; }
@@ -1323,14 +1414,13 @@
       const a = e.target.closest("[data-bk-open]");
       if (a) {
         e.preventDefault();
-        const id = parseInt(a.dataset.bkOpen, 10);
-        if (!id) return;
-        if (EMBED) { try { window.parent.postMessage({ nh: "booking", id }, location.origin); } catch (err) { /* ignore */ } }
-        else window.open(`/crm/#bookings/${id}`, "_blank");
+        openBooking(parseInt(a.dataset.bkOpen, 10));
       }
     });
-    $("rename").addEventListener("click", () => { $("tools").classList.remove("open"); openGuestEdit(); });
-    $("who").addEventListener("click", () => openGuestEdit());
+    $("rename").addEventListener("click", () => { $("tools").classList.remove("open"); openInfo(); });
+    $("who").addEventListener("click", () => openInfo(true));
+    $("info").addEventListener("click", infoClick);
+    $("info").addEventListener("change", (e) => { if (e.target.id === "gi-status") setStatus(e.target.value); });
     $("m-pick").addEventListener("click", () => { $("tools").classList.remove("open"); openBookingPick(); });
     $("menu-btn").addEventListener("click", (e) => { e.stopPropagation(); $("tools").classList.toggle("open"); });
     document.addEventListener("click", (e) => {
@@ -1352,12 +1442,6 @@
       if (!confirm("Удалить это сообщение у гостя? В CRM останется пометка «удалено».")) return;
       if (btn) btn.disabled = true;
       try { const m = await req(`/messages/${id}`, { method: "DELETE" }); mergeMsgs([m]); renderMsgs(); toast("Удалено"); } catch (err) { if (btn) btn.disabled = false; toast(err.message); }
-    }
-    function copyText(t) {
-      const done = () => toast("Скопировано");
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => fallback());
-      else fallback();
-      function fallback() { const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) { /* ignore */ } ta.remove(); }
     }
     function closeCtx() { $("ctx").classList.add("hidden"); const b = document.querySelector(".ib-ctx-back"); if (b) b.remove(); }
     function openCtx(m, bubble, x, y) {
@@ -1388,7 +1472,7 @@
     });
     const touchUI = window.matchMedia ? window.matchMedia("(hover: none)") : { matches: false };
     $("msgs").addEventListener("contextmenu", (e) => {
-      const mb = e.target.closest(".ib-m"); if (!mb || e.target.closest("a, img, video, audio")) return;
+      const mb = e.target.closest(".ib-m"); if (!mb || e.target.closest("a, img, video")) return;
       const m = msgById(mb.dataset.mid); if (!m || m.kind === "call") return;
       e.preventDefault();
       openCtx(m, mb.querySelector(".ib-m__b"), touchUI.matches ? null : e.clientX, touchUI.matches ? null : e.clientY);
@@ -1396,7 +1480,15 @@
     $("msgs").addEventListener("click", async (e) => {
       if (e.target.id === "older") { loadOlder(); return; }
       const tb = e.target.closest("[data-transcribe]");
-      if (tb) { tb.disabled = true; tb.textContent = "…"; try { const r = await req(`/messages/${tb.dataset.transcribe}/transcribe`, { method: "POST" }); tb.outerHTML = `<div class="ib-m__tr">🎙 ${esc(r.text)}</div>`; } catch (err) { tb.disabled = false; tb.textContent = "🎙 Текст"; toast(err.message); } return; }
+      if (tb) {
+        const m = msgById(tb.dataset.transcribe);
+        if (m && m.transcript) { if (!S.trOff.delete(m.id)) S.trOff.add(m.id); renderMsgs(); return; }
+        tb.disabled = true; tb.textContent = "…";
+        try { const r = await req(`/messages/${tb.dataset.transcribe}/transcribe`, { method: "POST" }); if (m) { m.transcript = r.text; renderMsgs(); } }
+        catch (err) { toast(err.message); }
+        tb.disabled = false; tb.textContent = "→A";
+        return;
+      }
       const r = e.target.closest("[data-reply]");
       if (r) { setReply(msgById(r.dataset.reply)); return; }
       const ed = e.target.closest("[data-edit]");
@@ -1419,7 +1511,7 @@
       const z = e.target.closest("[data-zoom]");
       if (z) { openLightbox(z.dataset.zoom); return; }
       // a tap on a message on a phone opens its menu (reply, copy, edit, delete) — as in Telegram
-      if (touchUI.matches && !e.target.closest("a, button, video, audio, input")) {
+      if (touchUI.matches && !e.target.closest("a, button, video, input, .ib-vo__w")) {
         const mb = e.target.closest(".ib-m"); if (!mb) return;
         const m = msgById(mb.dataset.mid); if (m && m.kind !== "call") openCtx(m, mb.querySelector(".ib-m__b"));
       }
@@ -1428,7 +1520,7 @@
     let ms = null;
     $("msgs").addEventListener("touchstart", (e) => {
       const b = e.target.closest(".ib-m");
-      ms = b && e.touches.length === 1 && !e.target.closest("audio, video") ? { b, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false } : null;
+      ms = b && e.touches.length === 1 && !e.target.closest(".ib-vo__w, video") ? { b, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false } : null;
     }, { passive: true });
     $("msgs").addEventListener("touchmove", (e) => {
       if (!ms) return;

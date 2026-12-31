@@ -191,6 +191,12 @@ def get_chat_client(chat_id: int, user: dict = Depends(inbox_user)):  # noqa: B0
     return {k: c.get(k) or "" for k in ("id", "name", "phone", "email", "phone2", "instagram", "telegram", "notes", "city", "lang", "status")} | {"id": cid}
 
 
+@router.get("/chats/{chat_id}/shared")
+def chat_shared(chat_id: int, user: dict = Depends(inbox_user)):  # noqa: B008
+    """Photos, files, links and voice messages of the chat for the guest card."""
+    return inbox.chat_media(chat_id)
+
+
 @router.get("/chats/{chat_id}/bookings")
 def chat_bookings(chat_id: int, user: dict = Depends(inbox_user)):  # noqa: B008
     from .. import crm_ext

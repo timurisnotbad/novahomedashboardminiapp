@@ -673,6 +673,27 @@ def _msg_out(r) -> dict:
     return m
 
 
+def chat_media(chat_id: int, limit: int = 300) -> dict:
+    """Everything sent in one chat for the guest card: photos and videos, files, voice messages, links; newest first."""
+    cols = "id, chat_id, direction, author, kind, text, media, mime, file_name, voice, at, transcript"
+    with database.get_conn() as conn:
+        rows = conn.execute(f"SELECT {cols} FROM inbox_messages WHERE chat_id = ? AND deleted_at IS NULL AND media IS NOT NULL AND media != '' "
+                            "AND kind IN ('image', 'video', 'document', 'audio') ORDER BY at DESC, id DESC LIMIT ?", (chat_id, limit)).fetchall()
+        txt = conn.execute("SELECT id, text, at FROM inbox_messages WHERE chat_id = ? AND deleted_at IS NULL AND text LIKE '%http%' "
+                           "ORDER BY at DESC, id DESC LIMIT ?", (chat_id, limit)).fetchall()
+    out: dict = {"media": [], "files": [], "links": [], "voice": []}
+    for r in rows:
+        out[{"document": "files", "audio": "voice"}.get(r["kind"], "media")].append(_msg_out(r))
+    seen = set()
+    for r in txt:
+        for u in re.findall(r"https?://[^\s<>\"]+", r["text"] or ""):
+            u = u.rstrip(".,;:!?)»")
+            if u not in seen:
+                seen.add(u)
+                out["links"].append({"id": r["id"], "url": u, "at": r["at"]})
+    return out
+
+
 def chat_list(q: str = "", only: str = "all", me: str = "", limit: int = 300, before: str = "") -> list[dict]:
     """`before` = last_at cursor: the page of chats older than that (the list
     used to stop silently at 300)."""
