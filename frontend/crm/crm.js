@@ -196,6 +196,7 @@
   // the chats iframe asks to open a booking card
   window.addEventListener("message", (e) => {
     if (e.origin !== location.origin || !e.data) return;
+    if (e.data.nh === "wa-lines") location.hash = "#channels/wa";
     if (e.data.nh === "booking" && e.data.id) openBooking(parseInt(e.data.id, 10));
     if (e.data.nh === "conv") document.body.classList.toggle("conv-open", !!e.data.open && S.route === "messages");
   });
@@ -968,6 +969,9 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       const w = d.whatsapp, wc = d.whatsapp_cloud, ig = d.instagram, tg = d.telegram, gb = d.telegram_guest_bot, mw = d.meta_webhook;
       const ok = w.status === "connected";
       const num = (a) => a.me ? "+" + (a.me.id || "").split("@")[0].split(":")[0] : "";
+      const lineOf = (n) => (w.lines || {})[String(n || "").replace(/\D/g, "")] || {};
+      // a WhatsApp number: its name first, a tap opens the name and «можно писать первым»
+      const waRow = (n, title, sub, r) => { const l = lineOf(n); return nRow(nLogo("wa"), l.name ? esc(l.name) : n ? esc(n) : title, [l.name && n ? esc(n) : "", sub].filter(Boolean).join(" · "), (l.write === false && r.includes("работает") ? stc(true, "только ответы") : r) + (admin && n ? `<button class="n-lnk" style="padding:0" data-line="${esc(n)}">Изменить</button>` : "")); };
       const chats = (n) => n ? plural(n, "чат", "чата", "чатов") : "";
       const stc = (g, t) => nChip(esc(t), g === true ? "up" : g === false ? "dn" : g === "o" ? "mid" : "");
       const steps = (...l) => `<ol class="n-steps">${l.map((x) => `<li>${x}</li>`).join("")}</ol>`;
@@ -979,9 +983,8 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       if (key === "wa") {
         const wzOn = wz.configured, showQr = !ok && w.qr && admin && (w.direct || !wzOn);
         const mainSt = ok ? [true, "работает"] : w.status === "offline" ? [wzOn && !w.direct ? null : false, "мост выключен"] : w.status === "qr" || w.status === "logged_out" ? ["o", "ждёт QR"] : ["o", "подключается"];
-        html = nCard("Номера", nRow(nLogo("wa"), num(w) ? esc(num(w)) : "Основной номер", [ok && wzOn && !w.direct ? "ответы идут через Wazzup" : "", chats(w.chats)].filter(Boolean).join(" · "), stc(mainSt[0], mainSt[1]) )
-            + (ok && admin ? nOp("in", "re", "Отключить основной номер", "", `id="wa-off"`, "", "red") : "")
-            + (w.accounts || []).map((a) => { const on = a.status === "connected"; return nRow(nLogo("wa"), num(a) ? esc(num(a)) : esc(a.label || "WhatsApp №" + a.id), [esc(a.label || ""), chats(a.chats)].filter(Boolean).join(" · "), `${stc(on ? true : a.linked ? "o" : null, on ? "работает" : a.linked ? "подключается" : "ждёт QR")}${admin ? `<button class="n-lnk" style="color:var(--red);padding:0" data-wa-off="${esc(a.id)}">${on || a.linked ? "Отключить" : "Отменить"}</button>` : ""}`); }).join(""))
+        html = nCard("Номера", waRow(num(w), "Основной номер", [ok && wzOn && !w.direct ? "ответы идут через Wazzup" : "", chats(w.chats)].filter(Boolean).join(" · "), stc(mainSt[0], mainSt[1]) )
+            + (w.accounts || []).map((a) => { const on = a.status === "connected"; return waRow(num(a), esc(a.label || "WhatsApp №" + a.id), chats(a.chats), `${stc(on ? true : a.linked ? "o" : null, on ? "работает" : a.linked ? "подключается" : "ждёт QR")}${admin && !num(a) ? `<button class="n-lnk" style="color:var(--red);padding:0" data-wa-off="${esc(a.id)}">${on || a.linked ? "Отключить" : "Отменить"}</button>` : ""}`); }).join(""))
           + (showQr ? gCard("Отсканируйте код", qrBox({ ...w, id: "main" }) + evs({ ...w, id: "main" })) : !ok && admin && w.events && w.events.length ? gCard("", evs({ ...w, id: "main" })) : "")
           + (w.accounts || []).filter((a) => admin && a.status !== "connected" && !a.linked).map((a) => gCard(esc(a.label || "WhatsApp №" + a.id), qrBox(a) + evs(a))).join("")
           + (!ok && w.status === "offline" && !wzOn ? `<div class="gx-note tip">Мост WhatsApp на сервере не запущен. Обычно он поднимается сам за минуту.</div>` : "")
@@ -1040,13 +1043,22 @@ document.querySelectorAll("[data-rvopen]").forEach((b) => b.addEventListener("cl
       on("wz-hook", async (e) => { e.target.disabled = true; try { const r = await post("/channels/wazzup/webhook"); toast("Вебхук подключён: " + r.url); render(); } catch (err) { toast(err.message); e.target.disabled = false; } });
       $("main").querySelectorAll("[data-meta]").forEach((b) => b.addEventListener("click", () => metaWizard()));
       on("fb-sub", (e) => busy(e.target, async () => { const r = await post("/channels/facebook/subscribe"); toast(r.subscribed ? "Страница подписана: сообщения Messenger будут приходить в CRM" : "Запрос отправлен, но подписка не подтверждена — проверьте права токена"); render(); }));
-      on("wa-off", async () => { if (!confirm("Выйти из основного WhatsApp? Устройство пропадёт из «Связанных устройств» на телефоне, для возврата нужно снова сканировать QR. Чаты останутся.")) return; try { await post("/channels/whatsapp/logout", { account: "main" }); toast("Вышли — появится новый QR-код"); render(); } catch (err) { toast(err.message); } });
-      on("wa-add", (e) => busy(e.target, async () => { const r = await post("/channels/whatsapp/accounts"); toast(r.existing ? "QR-код для нового номера уже ждёт сканирования" : "Готовлю QR-код для нового номера…"); render(); }));
-      $("main").querySelectorAll("[data-wa-off]").forEach((b) => b.addEventListener("click", async () => {
-        const id = b.dataset.waOff, a = (w.accounts || []).find((x) => x.id === id) || {};
-        if ((a.status === "connected" || a.linked) && !confirm(`Выйти из WhatsApp №${id}? Номер отключится от CRM и пропадёт из «Связанных устройств» на телефоне. Чаты останутся, ответы в них пойдут с основного номера.`)) return;
-        busy(b, async () => { await post("/channels/whatsapp/logout", { account: id }); toast(a.status === "connected" || a.linked ? `WhatsApp №${id} отключён` : "Отменено"); render(); });
+      const offMain = async () => { if (!confirm("Выйти из основного WhatsApp? Устройство пропадёт из «Связанных устройств» на телефоне, для возврата нужно снова сканировать QR. Чаты останутся.")) return; try { await post("/channels/whatsapp/logout", { account: "main" }); toast("Вышли — появится новый QR-код"); render(); } catch (err) { toast(err.message); } };
+      $("main").querySelectorAll("[data-line]").forEach((b) => b.addEventListener("click", () => {
+        const n = b.dataset.line, l = lineOf(n), pick = ["Рабочий", "Личный"];
+        openSheet("Номер WhatsApp", esc(n), nFs(nIn("Название", "ln-name", l.name || "", `maxlength="30" placeholder="Например, Рабочий"`), nBts(...pick.map((p) => nBt(p, `data-ln="${p}"`, "g"))),
+          nLine("Можно писать первым", "Ответить гостю можно всегда", nSw(l.write !== false, `id="ln-write"`)), nBt("Сохранить", `id="ln-save"`), nBt("Отключить номер от CRM", `id="ln-off" style="color:var(--red)"`, "g")));
+        $("ln-off").addEventListener("click", () => { closeModal(); const a = (w.accounts || []).find((x) => num(x) === n); if (a) offAcc(a.id); else offMain(); });
+        $("modal-card").querySelectorAll("[data-ln]").forEach((x) => x.addEventListener("click", () => { $("ln-name").value = x.dataset.ln; $("ln-write").checked = x.dataset.ln !== "Личный"; }));
+        $("ln-save").addEventListener("click", (e) => busy(e.currentTarget, async () => { await post("/channels/whatsapp/line", { number: n, name: val("ln-name"), write: $("ln-write").checked }); closeModal(); toast("Сохранено"); render(); }));
       }));
+      on("wa-add", (e) => busy(e.target, async () => { const r = await post("/channels/whatsapp/accounts"); toast(r.existing ? "QR-код для нового номера уже ждёт сканирования" : "Готовлю QR-код для нового номера…"); render(); }));
+      const offAcc = async (id) => {
+        const a = (w.accounts || []).find((x) => x.id === id) || {};
+        if ((a.status === "connected" || a.linked) && !confirm(`Выйти из «${a.label || "WhatsApp №" + id}»? Номер отключится от CRM и пропадёт из «Связанных устройств» на телефоне. Чаты останутся, ответы в них пойдут с основного номера.`)) return;
+        try { await post("/channels/whatsapp/logout", { account: id }); toast(a.status === "connected" || a.linked ? "Номер отключён" : "Отменено"); render(); } catch (err) { toast(err.message); }
+      };
+      $("main").querySelectorAll("[data-wa-off]").forEach((b) => b.addEventListener("click", () => offAcc(b.dataset.waOff)));
       on("tg-keys", (e) => busy(e.target, async () => { const r = await post("/channels/telegram/keys", { api_id: val("tg-api-id"), api_hash: val("tg-api-hash") }); toast(r.authorized ? "Telegram подключён" : "Ключи сохранены — теперь войдите номером"); navigate(); }));
       $("main").querySelectorAll("[data-tg]").forEach((b) => b.addEventListener("click", () => busy(b, async () => {
         const act = b.dataset.tg, id = b.dataset.acc, account = id === "main" ? "" : id, u = "/channels/telegram/";

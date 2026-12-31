@@ -1021,8 +1021,9 @@
     try { chans = await req("/new/channels"); } catch (e) { chans = [{ code: "wa", name: "WhatsApp", ready: true, check: true }]; }
     const first = (chans.find((c) => c.ready) || chans[0] || {}).code;
     $("modal-card").innerHTML = `<h3>Новый чат</h3>
-      <p>Написать гостю первым. Номер — с кодом страны. Выберите канал: гость может быть в WhatsApp, но не в Telegram, и наоборот — кнопка «Проверить» покажет, есть ли он там.</p>
-      <div class="ib-chans">${chans.map((c) => `<label class="ib-chan-opt ${c.ready ? "" : "off"}"><input type="radio" name="nc-ch" value="${c.code}" ${c.code === first ? "checked" : ""} ${c.ready ? "" : "disabled"} /><span class="ch-dot ch-${c.code === "wz" ? "wa" : c.code.split(":")[0]}"></span>${esc(c.name)}${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</label>`).join("")}</div>
+      <p>Откуда написать</p>
+      <div class="ib-chans">${chans.map((c) => `<label class="ib-chan-opt ${c.ready ? "" : "off"}"><input type="radio" name="nc-ch" value="${c.code}" ${c.code === first ? "checked" : ""} ${c.ready ? "" : "disabled"} /><span class="ch-dot ch-${c.code === "wz" ? "wa" : c.code.split(":")[0]}"></span><span>${esc(c.name)}${c.number ? `<small>+${esc(c.number)}</small>` : ""}</span>${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</label>`).join("")}</div>
+      ${EMBED && S.me && S.me.owner && chans.some((c) => c.number) ? `<button class="ib-lines" id="nc-lines">Изменить названия номеров</button>` : ""}
       <div class="ib-check"><input class="ib-field" id="nc-phone" type="tel" placeholder="+998 90 123 45 67" style="margin:0" /><button class="ib-btn" id="nc-check">Проверить</button></div>
       <div id="nc-res" class="ib-muted" style="font-size:13px;margin:4px 0 8px"></div>
       <input class="ib-field" id="nc-name" placeholder="Имя (необязательно)" maxlength="80" />
@@ -1040,6 +1041,7 @@
       } catch (e) { $("nc-res").textContent = "✕ " + e.message; $("nc-res").className = "ib-bad"; }
     };
     $("nc-check").addEventListener("click", check);
+    if ($("nc-lines")) $("nc-lines").addEventListener("click", () => { $("modal").classList.add("hidden"); window.parent.postMessage({ nh: "wa-lines" }, location.origin); });
     $("nc-phone").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); check(); } });
     document.querySelectorAll("input[name=nc-ch]").forEach((r) => r.addEventListener("change", () => { $("nc-res").textContent = ""; }));
     setTimeout(() => $("nc-phone").focus(), 50);

@@ -66,7 +66,7 @@ def unsorted_count() -> int:
 
 
 def _client_for_chat(chat: dict) -> int:
-    src = chat.get("channel_name") or "WhatsApp"
+    src = (chat.get("channel_name") or "WhatsApp").split(" · ")[0]  # without the name of our number
     if chat.get("phone"):
         return crm.ensure_client(chat["phone"], chat.get("name") or chat.get("push_name") or "", src, chat["id"])
     return crm.ensure_client_for_chat(chat["id"], chat.get("name") or chat.get("push_name") or "", src)

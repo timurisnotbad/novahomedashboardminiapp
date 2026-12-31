@@ -119,7 +119,7 @@ chans = inbox.new_chat_channels()
 assert any(c["code"] == "wa:3" for c in chans) is False  # number 3 is not connected yet
 ACC["3"].update(status="connected", me={"id": "998900000003@s.whatsapp.net"}, linked=True)
 inbox._bridge_cache.update(at=0.0, st=None)
-assert any(c["code"] == "wa:3" and "+998900000003" in c["name"] for c in inbox.new_chat_channels())
+assert any(c["code"] == "wa:3" and "998900000003" == c.get("number") for c in inbox.new_chat_channels())
 c = inbox.start_chat("+998 90 555 55 55", "Новый", "wa:3")
 assert c["wa_account"] == "3" and c["channel_name"] == "WhatsApp №3", c
 assert [p for path, p in CALLS if path == "/check"][-1]["account"] == "3"

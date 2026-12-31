@@ -1370,7 +1370,7 @@ def channels(user: dict = Depends(current_user)):  # noqa: B008
     return _strip_secrets({
         "wazzup": safe("wazzup", wazzup.status),
         "booking_ext": safe("booking_ext", booking_ext.status),
-        "whatsapp": {**st, "chats": counts.get("wa", 0), "direct": inbox.wa_direct(), "accounts": _wa_accounts(), "multi": "accounts" in st},
+        "whatsapp": {**st, "chats": counts.get("wa", 0), "direct": inbox.wa_direct(), "accounts": _wa_accounts(), "multi": "accounts" in st, "lines": inbox.wa_lines()},
         "whatsapp_cloud": {**safe("wa_cloud", meta_api.wa_status), "chats": counts.get("wac", 0)},
         "instagram": {**safe("instagram", meta_api.ig_status), "chats": counts.get("ig", 0)},
         "facebook": {**safe("facebook", meta_api.fb_status), "chats": counts.get("fb", 0)},
@@ -1475,6 +1475,21 @@ def wa_logout(body: WaAccountIn | None = None, user: dict = Depends(admin_user))
     except inbox.BridgeError as exc:
         raise HTTPException(status_code=424, detail=str(exc)) from exc
     return {"ok": True, "removed": bool(res.get("removed"))}
+
+
+class WaLineIn(BaseModel):
+    number: str
+    name: str = ""
+    write: bool = True
+
+
+@router.post("/channels/whatsapp/line")
+def wa_line_save(body: WaLineIn, user: dict = Depends(admin_user)):  # noqa: B008
+    """The name of a WhatsApp number («Рабочий», «Личный») and whether new chats may be started from it (v164)."""
+    try:
+        return inbox.save_wa_line(body.number, body.name, body.write)
+    except inbox.BridgeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/channels/whatsapp/accounts")

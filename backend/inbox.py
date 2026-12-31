@@ -16,6 +16,7 @@ link from the bot (/chats), so every reply is signed with their name.
 """
 import hashlib
 import hmac
+import json
 import logging
 import re
 import time
@@ -497,8 +498,61 @@ def wa_acc(account) -> str:
 MULTI = {"wa": "WhatsApp", "tg": "Telegram"}  # channels with several accounts; inbox_chats.wa_account = which one
 
 
+def wa_lines() -> dict:
+    """{number: {name, write, acc}}: the names the owner gave to the WhatsApp numbers and whether a new chat may be
+    started from them (v164). Kept by number: another phone scanned in the same place must not inherit the name."""
+    from . import crm
+    try:
+        d = json.loads(crm.get_setting("wa_lines", "") or "{}")
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def wa_line(account) -> dict:
+    """The saved line of a bridge account. Uses the last known state only: it is called for every chat in the list."""
+    lines, acc = wa_lines(), wa_acc(account)
+    if not lines:
+        return {}
+    st = _bridge_cache["st"] or {}
+    a = next((x for x in st.get("accounts") or [{**st, "id": "main"}] if wa_acc(x.get("id")) == acc), {})
+    num = _bridge_number(a)
+    if num:
+        return lines.get(num) or {}
+    return next((x for x in lines.values() if x.get("acc") == (acc or "main")), {})  # not connected now
+
+
+def wa_can_write(number: str) -> bool:
+    return (wa_lines().get(number) or {}).get("write", True) is not False
+
+
+def save_wa_line(number: str, name: str, write: bool) -> dict:
+    from . import crm
+    num = digits(number)
+    if not num:
+        raise BridgeError("Номер ещё не подключён")
+    name = re.sub(r"\s+", " ", name or "").strip()[:30]
+    lines = wa_lines()
+    if name and any(n != num and (x.get("name") or "").lower() == name.lower() for n, x in lines.items()):
+        raise BridgeError("Так уже назван другой номер")
+    acc = next((wa_acc(a.get("id")) or "main" for a in bridge_accounts() if _bridge_number(a) == num), (lines.get(num) or {}).get("acc", ""))
+    if acc:  # this place on the bridge has one number at a time
+        for x in lines.values():
+            if x.get("acc") == acc:
+                x["acc"] = ""
+    lines[num] = {"name": name, "write": bool(write), "acc": acc}
+    crm.set_setting("wa_lines", json.dumps(lines, ensure_ascii=False))
+    with database.get_conn() as conn:  # open chat lists show the new name
+        conn.execute("UPDATE inbox_chats SET rev = ? WHERE channel = 'wa'", (_bump(conn),))
+    return lines[num]
+
+
 def acc_label(channel: str, account) -> str:
     a = wa_acc(account)
+    if channel == "wa":
+        name = wa_line(a).get("name")
+        if name:
+            return f"WhatsApp · {name}"
     return f"{MULTI[channel]} №{a}" if a else MULTI[channel]
 
 
@@ -510,7 +564,7 @@ def _chat_out(r) -> dict:
     c = dict(r)
     c["channel"] = c.get("channel") or "wa"
     c["channel_name"] = CHANNELS.get(c["channel"], c["channel"])
-    if c["channel"] in MULTI and wa_acc(c.get("wa_account")):
+    if c["channel"] in MULTI and (c["channel"] == "wa" or wa_acc(c.get("wa_account"))):
         c["channel_name"] = acc_label(c["channel"], c["wa_account"])
     c["title"] = c.get("name") or c.get("push_name") or (("+" + c["phone"]) if c.get("phone") else c["channel_name"])
     pb = _pinned_booking(c["id"])
@@ -1300,11 +1354,25 @@ def wa_direct() -> bool:
         return False
 
 
-def _to_direct(jid: str) -> None:
+def _direct_account(channel: str, jid: str) -> str:
+    """Which bridge number answers a Wazzup / Cloud chat: the one the guest wrote to when it is linked, else the main one."""
+    if channel == "wz" and len(bridge_accounts()) > 1:
+        try:
+            from . import wazzup
+            num = wazzup.number_for_jid(jid)
+        except Exception:  # noqa: BLE001
+            num = ""
+        for a in bridge_accounts():
+            if num and a.get("status") == "connected" and _bridge_number(a) == num:
+                return str(a.get("id") or "main")
+    return "main"
+
+
+def _to_direct(jid: str, account: str = "main") -> None:
     """A Wazzup / Cloud chat answered through the bridge becomes a bridge chat (edit/delete work there)."""
     with database.get_conn() as conn:
         if conn.execute("SELECT 1 FROM inbox_chats WHERE jid = ? AND channel IN ('wz', 'wac')", (jid,)).fetchone():
-            conn.execute("UPDATE inbox_chats SET channel = 'wa', rev = ? WHERE jid = ? AND channel IN ('wz', 'wac')", (_bump(conn), jid))
+            conn.execute("UPDATE inbox_chats SET channel = 'wa', wa_account = ?, rev = ? WHERE jid = ? AND channel IN ('wz', 'wac')", (wa_acc(account) or None, _bump(conn), jid))
 
 
 BRIDGE_STATUS_RU = {"offline": "окно «Nova WhatsApp» на компьютере-сервере не запущено", "qr": "телефон не привязан — отсканируйте QR-код",
@@ -1347,7 +1415,7 @@ def _dispatch_send(channel: str, payload: dict) -> dict:
             if via is not None:
                 logger.warning("send via %s failed (%s): sent through the direct WhatsApp connection %s", channel, exc, via.get("id"))
                 res = _bridge("POST", "/send", {**payload, "account": via.get("id") or "main"}, timeout=60)
-                _to_direct(jid)
+                _to_direct(jid, str(via.get("id") or "main"))
                 return res
         if direct and st.get("status") != "connected":
             why = BRIDGE_STATUS_RU.get(st.get("status") or "", st.get("error") or st.get("status") or "нет связи")
@@ -1357,9 +1425,10 @@ def _dispatch_send(channel: str, payload: dict) -> dict:
 
 def _dispatch_send_once(channel: str, payload: dict) -> dict:
     if channel in ("wz", "wac") and str(payload.get("jid") or "").endswith("@s.whatsapp.net") and wa_direct():
-        if bridge_status().get("status") == "connected":
-            res = _bridge("POST", "/send", {**payload, "account": "main"}, timeout=60)
-            _to_direct(payload["jid"])
+        acc = _direct_account(channel, payload["jid"])
+        if acc != "main" or bridge_status().get("status") == "connected":
+            res = _bridge("POST", "/send", {**payload, "account": acc}, timeout=60)
+            _to_direct(payload["jid"], acc)
             return res
         # the direct connection is down: Wazzup / Cloud stay the fallback while they are configured
     if channel == "wa" and wa_acc(payload.get("account")):
@@ -1573,21 +1642,27 @@ def _norm_phone(phone: str) -> str:
 def new_chat_channels() -> list[dict]:
     """Which channels can start a conversation by phone number right now."""
     out = []
-    st = bridge_status()
-    if config.WAZZUP_API_KEY:
+    lines, on = wa_lines(), set()
+    for a in bridge_accounts():
+        acc, num, ready = wa_acc(a.get("id")), _bridge_number(a), a.get("status") == "connected"
+        if ready:
+            on.add(num)
+            if wa_can_write(num):
+                out.append({"code": f"wa:{acc or 'main'}", "name": wa_label(acc), "number": num, "ready": True, "check": True, "hint": ""})
+        elif not acc and not config.WAZZUP_API_KEY:
+            out.append({"code": "wa:main", "name": wa_label(acc), "ready": False, "check": True, "hint": "Телефон не привязан (нужен QR)"})
+    if config.WAZZUP_API_KEY and not (wa_direct() and on):  # «напрямую» = everything goes through the numbers above
         from . import wazzup
+        num = ""
         try:
-            ok, hint = bool(wazzup.default_channel("whatsapp")), "В Wazzup нет активного WhatsApp-канала"
+            cid = wazzup.default_channel("whatsapp")
+            ok, hint = bool(cid), "В Wazzup нет активного WhatsApp-канала"
+            num = digits(next((c.get("plainId") for c in wazzup.channels() if c.get("channelId") == cid), "") or "")
         except BridgeError as exc:
             ok, hint = False, str(exc)
-        out.append({"code": "wz", "name": "WhatsApp (Wazzup)", "ready": ok, "check": False, "hint": "" if ok else hint})
-    out.append({"code": "wa", "name": "WhatsApp (QR)", "ready": st.get("status") == "connected", "check": True,
-                "hint": "" if st.get("status") == "connected" else "Телефон не привязан (нужен QR)"})
-    for a in bridge_accounts():
-        acc = wa_acc(a.get("id"))
-        if acc and a.get("status") == "connected":
-            num = _bridge_number(a)
-            out.append({"code": f"wa:{acc}", "name": f"{wa_label(acc)} (+{num})" if num else wa_label(acc), "ready": True, "check": True, "hint": ""})
+        if num not in on and wa_can_write(num):  # the same number by QR is listed already
+            name = (lines.get(num) or {}).get("name")
+            out.append({"code": "wz", "name": f"WhatsApp · {name}" if name else "WhatsApp (Wazzup)", "number": num, "ready": ok, "check": False, "hint": "" if ok else hint})
     if config.TG_API_ID and config.TG_API_HASH:
         from . import tg_channels
         ts = tg_channels.user_status()
@@ -1624,6 +1699,14 @@ def start_chat(phone: str, name: str = "", channel: str = "wa") -> dict:
     d = _norm_phone(phone)
     channel = channel or "wa"
     acc = None
+    if channel == "wa" and any(x.get("write") is False for x in wa_lines().values()):
+        # «Написать» from a client or a booking: the first number the owner allows
+        ok = [c["code"] for c in new_chat_channels() if c["ready"] and c["code"].startswith(("wa:", "wz"))]
+        if not ok:
+            raise BridgeError("Нет подключённого WhatsApp, с которого разрешено писать первым — CRM → Подключения → WhatsApp")
+        channel = ok[0]
+    elif channel.startswith("wa:") and not wa_can_write(_bridge_number(account_state(channel[3:]) or {})):
+        raise BridgeError(f"С номера «{wa_label(channel[3:])}» нельзя писать первым — выберите другой")
     if channel.startswith("wa:"):  # an added number
         acc, channel = wa_acc(channel[3:]), "wa"
         res = _bridge("POST", "/check", {"phone": d, "account": acc or "main"}, timeout=20)

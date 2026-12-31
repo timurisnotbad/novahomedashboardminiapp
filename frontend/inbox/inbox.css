@@ -419,3 +419,6 @@ textarea.ib-field { resize:vertical; min-height:80px; }
 .ib-msgwrap { overflow:hidden; }
 .ib-msgs { overflow-x:hidden; overscroll-behavior-x:none; touch-action:pan-y; }
 .ib-m:not(.swiping) .ib-swr { display:none; }  /* the reply icon exists only while swiping: otherwise it sat past the right edge and made the pane scroll sideways */
+/* Новый чат: names of the WhatsApp numbers (v164) */
+.ib-chan-opt > span:not(.ch-dot) small { display:block; font-size:12px; }
+.ib-lines { background:none; border:0; padding:2px 0 12px; color:var(--tint-text); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }

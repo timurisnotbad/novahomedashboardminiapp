@@ -867,9 +867,9 @@ def _run_tool(name: str, inp: dict, ctx: dict, state: dict) -> str:
             if ctx["client"]:
                 cid = ctx["client"]["id"]
             elif inp.get("phone") and len(util.digits(inp["phone"])) >= 7:
-                cid = crm.ensure_client(inp["phone"], inp.get("name") or chat.get("title") or "", chat.get("channel_name") or "", chat["id"])
+                cid = crm.ensure_client(inp["phone"], inp.get("name") or chat.get("title") or "", (chat.get("channel_name") or "").split(" · ")[0], chat["id"])
             else:
-                cid = crm.ensure_client_for_chat(chat["id"], inp.get("name") or chat.get("title") or "", chat.get("channel_name") or "")
+                cid = crm.ensure_client_for_chat(chat["id"], inp.get("name") or chat.get("title") or "", (chat.get("channel_name") or "").split(" · ")[0])
             summary = (f"Заявка от ИИ: {inp.get('checkin')} → {inp.get('checkout')}, гостей {inp.get('guests')}, квартира: {inp.get('apartment') or 'любая'}, "
                        f"{inp.get('name') or ''} {inp.get('phone') or ''}. {inp.get('notes') or ''}").strip()
             admins = [u for u in crm.list_users() if u["role"] == "admin" and u["active"]]
