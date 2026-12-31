@@ -566,7 +566,7 @@ def _chat_out(r) -> dict:
     c["channel_name"] = CHANNELS.get(c["channel"], c["channel"])
     if c["channel"] in MULTI and (c["channel"] == "wa" or wa_acc(c.get("wa_account"))):
         c["channel_name"] = acc_label(c["channel"], c["wa_account"])
-    c["title"] = c.get("name") or c.get("push_name") or (("+" + c["phone"]) if c.get("phone") else c["channel_name"])
+    c["title"] = c.get("name") or c.get("push_name") or (("+" + c["phone"]) if c.get("phone") else c["channel_name"].split(" · ")[0])
     pb = _pinned_booking(c["id"])
     b = pb or booking_for(c.get("phone") or "") or booking_by_name(c)
     c["booking"] = ({"id": b["id"], "apartment": b["apartment_name"], "begin": b["begin_date"], "end": b["end_date"],

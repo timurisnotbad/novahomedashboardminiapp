@@ -45,7 +45,7 @@
     open: null, msgs: [], reply: null, wa: "…", loadingOlder: false, noOlder: false,
     more: false, loadingMore: false, needReply: null,  // chat list paging; «нужен ответ» = chats with unread>0 (server-wide when the poll says so)
     cache: new Map(),  // chat id → its last loaded messages: a chat opened again shows at once, the network only adds what is new
-    seen: 0, loadingChat: false,
+    seen: 0, loadingChat: false, ups: [],  // files being uploaded
   };
 
   // ---- helpers -------------------------------------------------------------
@@ -63,7 +63,7 @@
     el.textContent = t;
     el.classList.remove("hidden");
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => el.classList.add("hidden"), 3200);
+    toast.t = setTimeout(() => el.classList.add("hidden"), Math.max(3200, t.length * 55));
   }
   const pad = NH.common.pad;
   const hm = (iso) => (iso ? iso.slice(11, 16) : "");
@@ -372,8 +372,11 @@
       const showName = m.direction === "out" && !!m.author && !(p && p.direction === "out" && (p.author || "") === (m.author || "") && (p.at || "").slice(0, 10) === d);
       items.push({ k: "m" + m.id, h: msgHtml(m, { cont: sameGroup(p, m), nxt: sameGroup(m, L[i + 1]), showName }) });
     });
-    if (!L.length) items.push({ k: "none", h: `<div class="ib-day">${S.loadingChat ? "Загрузка…" : "Сообщений пока нет"}</div>` });
+    if (!L.length && !S.ups.some((u) => S.open && u.chatId === S.open.id)) items.push({ k: "none", h: `<div class="ib-day">${S.loadingChat ? "Загрузка…" : "Сообщений пока нет"}</div>` });
+    const ups = S.ups.filter((u) => S.open && u.chatId === S.open.id && !upStored(u));
+    ups.forEach((u) => items.push({ k: "up" + u.id, h: upHtml(u) }));
     patch(el, items);
+    ups.forEach(paintUp);
     progScroll = Date.now();
     if (keepScroll === "older") el.scrollTop = el.scrollHeight - prevH + prevTop;
     else if (keepScroll === "bottom" || atBottom) el.scrollTop = el.scrollHeight;
@@ -621,32 +624,175 @@
     }
   }
 
-  async function sendFile(file) {
-    if (!file || !S.open) return;
-    if (file.size > 30 * 1024 * 1024) { toast("Файл больше 30 МБ"); return; }
-    const caption = $("text").value.trim();
-    if (!confirmUnfilled(caption)) return;
-    const chatId = S.open.id;
-    $("text").value = "";
-    autosize();
-    toast("Отправляю файл…");
-    try {
-      const m = await req(`/chats/${chatId}/file`, {
-        method: "POST",
-        headers: {
-          "Content-Type": file.type || "application/octet-stream",
-          "X-File-Name": encodeURIComponent(file.name || "file"),
-          "X-Caption": encodeURIComponent(caption),
-        },
-        body: file,
-      });
-      if (m && S.open && S.open.id === chatId) { mergeMsgs([m]); renderMsgs("bottom"); }
-      toast("Отправлено");
-    } catch (e) {
-      toast(e.message);
-      restoreDraft(caption, null, chatId);
-      pollNow();
+  // ---- files: the paperclip, paste and drag & drop all go through one window «Отправить файлы» (v165)
+  const FILE_MAX = 30 * 1024 * 1024, FILES_N = 10;
+  let up = null;  // {chatId, title, files, caption}: what the open window will send
+  const sizeOf = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " МБ" : Math.max(1, Math.round(n / 1024)) + " КБ";
+  const CROSS = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  const extOf = (f) => ((f.name || "").includes(".") ? f.name.split(".").pop() : "файл").slice(0, 4).toUpperCase();
+  const filesOpen = () => !!up && !$("modal").classList.contains("hidden") && !!$("up-list");
+  function askFiles(list, dirs) {
+    let files = Array.from(list || []);
+    const big = files.filter((f) => f.size > FILE_MAX), empty = files.filter((f) => !f.size);
+    files = files.filter((f) => f.size && f.size <= FILE_MAX);
+    if (dirs) toast("Папку отправить нельзя, выберите файлы внутри неё");
+    else if (big.length) toast(`Больше 30 МБ, не отправить: ${big.map((f) => f.name).join(", ")}`);
+    else if (empty.length) toast(`Пустой файл: ${empty.map((f) => f.name).join(", ")}`);
+    if (!files.length) return;
+    if (filesOpen()) { up.caption = $("up-cap").value; up.files.push(...files); }
+    else {
+      if (!S.open) return;
+      const c = S.chats.get(S.open.id) || S.open;
+      up = { chatId: S.open.id, title: c.title || "", files, caption: S.editing ? "" : $("text").value.trim(), draft: S.editing ? "" : $("text").value };
     }
+    if (up.files.length > FILES_N) { up.files.length = FILES_N; toast(`За один раз до ${FILES_N} файлов`); }
+    drawFiles();
+  }
+  function drawFiles() {
+    const n = up.files.length, u = up;
+    $("modal").classList.remove("hidden");
+    $("modal-card").innerHTML = `<div class="ib-up__h"><button class="ib-icon" data-close aria-label="Отмена">${CROSS}</button><div><b>${NH.common.plural(n, "файл", "файла", "файлов")}</b><small>${esc(u.title)}</small></div><button class="ib-icon" data-up-add aria-label="Добавить файл" title="Добавить файл"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="ib-up ${n === 1 ? "one" : ""}" id="up-list">${u.files.map((f, i) => `<div class="ib-up__f"><span class="ib-up__pic" data-pic="${i}">${esc(extOf(f))}</span><span class="ib-up__n"><b>${esc(f.name || "Фото")}</b><small>${sizeOf(f.size)}</small></span>${n > 1 ? `<button class="ib-icon" data-up-del="${i}" aria-label="Убрать">${CROSS}</button>` : ""}</div>`).join("")}</div>
+      <div class="ib-up__c"><textarea id="up-cap" rows="1" maxlength="1000" placeholder="Добавить подпись…"></textarea><button class="ib-icon ib-emobtn" id="up-emo" title="Эмодзи" aria-label="Эмодзи">${$("emo-btn").innerHTML}</button><button class="ib-send" id="up-go" aria-label="Отправить" title="Отправить"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></div>`;
+    u.files.forEach((f, i) => {
+      if (!/^image\//.test(f.type)) return;
+      const img = new Image(), url = URL.createObjectURL(f);
+      img.onload = () => { URL.revokeObjectURL(url); const p = document.querySelector(`[data-pic="${i}"]`); if (p && up === u && u.files[i] === f) { p.textContent = ""; p.appendChild(img); p.classList.add("img"); } };
+      img.onerror = () => URL.revokeObjectURL(url);  // HEIC on a computer: the type stays in place of the picture
+      img.src = url;
+    });
+    const cap = $("up-cap");
+    const grow = () => { cap.style.height = "auto"; cap.style.height = Math.min(cap.scrollHeight, 130) + "px"; };
+    cap.value = u.caption; grow();
+    cap.addEventListener("input", () => { u.caption = cap.value; grow(); });
+    cap.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.innerWidth > 760) { e.preventDefault(); sendFiles(); } });
+    cap.addEventListener("paste", pasteFiles);
+    $("up-emo").addEventListener("click", () => NHemoji.toggle($("up-emo"), cap));
+    $("up-go").addEventListener("click", sendFiles);
+    $("modal-card").onclick = (e) => {
+      if (e.target.closest("[data-up-add]")) { $("file").click(); return; }
+      const d = e.target.closest("[data-up-del]");
+      if (!d) return;
+      u.files.splice(parseInt(d.dataset.upDel, 10), 1);
+      if (u.files.length) drawFiles(); else closeModal();
+    };
+    if (!matchMedia("(pointer:coarse)").matches) { cap.focus(); cap.setSelectionRange(cap.value.length, cap.value.length); }
+  }
+  function pasteFiles(e) {
+    const f = e.clipboardData && e.clipboardData.files;
+    if (f && f.length) { e.preventDefault(); askFiles(f); }
+  }
+  function sendFiles() {
+    if (!filesOpen()) return;
+    const u = up;
+    u.caption = $("up-cap").value.trim();
+    if (u.caption.length > 1000) { toast("Подпись длиннее 1000 знаков. Отправьте её отдельным сообщением"); return; }
+    if (!confirmUnfilled(u.caption)) return;
+    up = null;
+    closeModal();
+    if (u.draft && S.open && S.open.id === u.chatId && $("text").value === u.draft) { $("text").value = ""; autosize(); }  // it became the caption
+    u.files.forEach((f, i) => S.ups.push({ id: ++upN, chatId: u.chatId, title: u.title, file: f, name: f.name || "file", caption: i ? "" : u.caption, state: "wait", sent: 0, after: 0, url: /^image\//.test(f.type) ? URL.createObjectURL(f) : "" }));
+    renderUps(u.chatId, "bottom");
+    nextUp();
+  }
+  // ---- files on their way: a bubble at the end of the chat with percent, megabytes and «отменить»; one file at a time, in order
+  let upN = 0;
+  const lastId = (chatId) => S.open && S.open.id === chatId && S.msgs.length ? S.msgs[S.msgs.length - 1].id : 0;
+  const renderUps = (chatId, how) => { if (S.open && S.open.id === chatId) renderMsgs(how); };
+  function dropUp(u) { S.ups = S.ups.filter((x) => x !== u); if (u.url) URL.revokeObjectURL(u.url); }
+  // the server stores the message before the messenger takes it: from that moment its own bubble is the one to show
+  const upStored = (u) => (u.state === "guest" || u.state === "fail") && S.msgs.some((m) => m.direction === "out" && m.id > u.after && m.file_name && u.name.startsWith(m.file_name));
+  function upHtml(u) {
+    const bad = u.state === "fail";
+    const cancel = u.state === "wait" || u.state === "up";
+    return `<div class="ib-row out tail ib-upb ${esc(u.state)}" data-up="${u.id}"><div class="ib-m"><div class="ib-m__b"><div class="ib-upb__f"><span class="ib-upb__pic">${u.url ? `<img src="${u.url}" alt="" onerror="this.remove()">` : ""}<button ${cancel ? `data-up-stop="${u.id}" aria-label="Отменить отправку" title="Отменить"` : "disabled"}><svg class="ring" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle class="v" cx="22" cy="22" r="19" pathLength="100"/></svg>${cancel ? CROSS : bad ? WARN : TICK1}</button></span><span class="ib-up__n"><b>${esc(u.name)}</b><small data-up-t></small></span></div>${u.caption ? `<div class="ib-m__t">${esc(u.caption)}</div>` : ""}${bad ? `<div class="ib-upb__b"><button data-up-again="${u.id}">Повторить</button><button data-up-rm="${u.id}">Убрать</button></div>` : ""}</div></div></div>`;
+  }
+  function paintUp(u) {
+    const el = document.querySelector(`[data-up="${u.id}"]`);
+    if (!el) return;
+    const pct = Math.min(100, Math.floor(u.sent / u.file.size * 100));
+    el.querySelector(".v").style.strokeDashoffset = 100 - (u.state === "wait" ? 0 : Math.max(pct, 3));
+    el.querySelector("[data-up-t]").textContent = u.state === "wait" ? `В очереди · ${sizeOf(u.file.size)}` : u.state === "up" ? `${pct}% · ${mb(u.sent)} из ${sizeOf(u.file.size)}`
+      : u.state === "guest" ? "Загружен, отправляем гостю…" : u.err;
+  }
+  const mb = (n) => n ? sizeOf(n) : "0";
+  function nextUp() {
+    if (S.ups.some((x) => x.state === "up" || x.state === "guest")) return;
+    const u = S.ups.find((x) => x.state === "wait");
+    if (!u) return;
+    u.state = "up"; u.sent = 0; u.after = Math.max(u.after, lastId(u.chatId));
+    renderUps(u.chatId);
+    const x = u.xhr = new XMLHttpRequest();
+    let quiet = null;
+    const alive = (ms) => { clearTimeout(quiet); quiet = setTimeout(() => { u.quiet = true; x.abort(); }, ms); };  // no limit for the whole file, only for silence
+    const done = (err) => {
+      clearTimeout(quiet);
+      if (!S.ups.includes(u)) { nextUp(); return; }  // cancelled
+      if (!err) dropUp(u);
+      else if (x.status === 424) { dropUp(u); toast(`${u.title}: файл не отправлен. ${err}`); }  // stored as a failed message with its own «повторить»
+      else { u.state = "fail"; u.err = err; if (!S.open || S.open.id !== u.chatId) toast(`${u.title}: ${u.name} не отправлен. ${err}`); }
+      renderUps(u.chatId, err ? undefined : "bottom");
+      if (err) pollNow();
+      nextUp();
+    };
+    x.open("POST", `${API}/chats/${u.chatId}/file`);
+    const h = Object.assign({}, headers(), { "Content-Type": u.file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(u.name), "X-Caption": encodeURIComponent(u.caption) });
+    Object.keys(h).forEach((k) => x.setRequestHeader(k, h[k]));
+    x.upload.onprogress = (e) => { u.sent = Math.min(e.loaded, u.file.size); alive(60000); paintUp(u); };
+    x.upload.onload = () => { u.sent = u.file.size; u.state = "guest"; alive(240000); renderUps(u.chatId); };
+    x.onload = () => {
+      let d = null;
+      try { d = JSON.parse(x.responseText); } catch (e) { /* a gateway page */ }
+      if (x.status >= 200 && x.status < 300) {
+        S.ups.forEach((o) => { if (o.chatId === u.chatId && d) o.after = Math.max(o.after, d.id || 0); });
+        if (d && S.open && S.open.id === u.chatId) mergeMsgs([d]);
+        done("");
+      } else done((d && typeof d.detail === "string" && d.detail) || `Сервер не ответил (ошибка ${x.status}).`);
+    };
+    const lost = () => done(u.state === "guest" ? "Нет ответа сервера. Проверьте чат перед повтором" : u.quiet ? "Связь пропала" : "Нет связи с сервером");
+    x.onerror = lost; x.onabort = lost;
+    alive(60000);
+    x.send(u.file);
+  }
+  function upClick(e) {
+    const b = e.target.closest("[data-up-stop],[data-up-again],[data-up-rm]");
+    if (!b) return false;
+    const u = S.ups.find((q) => q.id === parseInt(b.dataset.upStop || b.dataset.upAgain || b.dataset.upRm, 10));
+    if (!u) return true;
+    if (b.dataset.upAgain) { u.state = "wait"; u.quiet = false; renderUps(u.chatId); nextUp(); return true; }
+    if (u.state === "guest") return true;
+    const live = u.state === "up";
+    dropUp(u); renderUps(u.chatId);
+    if (live) u.xhr.abort();
+    return true;
+  }
+  // drag & drop from any app or folder onto the open chat
+  function bindDrop() {
+    let own = false, t = null;
+    const hasFiles = (e) => !own && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    const hide = () => { clearTimeout(t); $("drop").classList.add("hidden"); };
+    document.addEventListener("dragstart", () => { own = true; });  // a picture of the chat itself is not a new file
+    document.addEventListener("dragend", () => { own = false; });
+    document.addEventListener("dragover", (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();  // otherwise the browser leaves the page and opens the file
+      const busy = !$("modal").classList.contains("hidden") && !filesOpen();
+      const ok = !busy && (filesOpen() || (S.open && e.target.closest && e.target.closest("#conv")));
+      e.dataTransfer.dropEffect = ok ? "copy" : "none";
+      if (!ok) { hide(); return; }
+      if (!filesOpen()) { $("drop-to").textContent = (S.chats.get(S.open.id) || S.open).title || ""; $("drop").classList.remove("hidden"); }
+      clearTimeout(t); t = setTimeout(hide, 700);  // the file was carried out of the window
+    });
+    document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) hide(); });
+    document.addEventListener("drop", (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); hide();
+      if (!filesOpen() && (!$("modal").classList.contains("hidden") || !S.open || !e.target.closest("#conv"))) return;
+      const ent = Array.from(e.dataTransfer.items || []).filter((x) => x.kind === "file").map((x) => x.webkitGetAsEntry && x.webkitGetAsEntry());
+      const files = Array.from(e.dataTransfer.files), dirs = ent.some((x) => x && x.isDirectory);
+      window.focus();
+      askFiles(ent.length === files.length ? files.filter((f, i) => !(ent[i] && ent[i].isDirectory)) : files, dirs);
+    });
   }
 
   // ---- quick commands: «/wifi» in the composer → template with variables ----
@@ -792,6 +938,7 @@
   }
 
   function closeModal() {
+    NHemoji.close();
     $("modal").classList.add("hidden");
     $("modal-card").onclick = null;
   }
@@ -1134,12 +1281,13 @@
       }
       if (e.key === "Escape") setReply(null);
     });
-    $("text").addEventListener("paste", (e) => {
-      const f = e.clipboardData && e.clipboardData.files && e.clipboardData.files[0];
-      if (f) { e.preventDefault(); sendFile(f); }
-    });
+    $("text").addEventListener("paste", pasteFiles);
+    $("emo-btn").addEventListener("click", () => NHemoji.toggle($("emo-btn"), $("text")));
+    bindDrop();
+    $("msgs").addEventListener("click", (e) => { if (upClick(e)) e.stopImmediatePropagation(); });
+    window.addEventListener("beforeunload", (e) => { if (S.ups.some((u) => u.state !== "fail")) { e.preventDefault(); e.returnValue = ""; } });
     $("attach").addEventListener("click", () => $("file").click());
-    $("file").addEventListener("change", (e) => { sendFile(e.target.files[0]); e.target.value = ""; });
+    $("file").addEventListener("change", (e) => { askFiles(e.target.files); e.target.value = ""; });
     $("tpl-btn").addEventListener("click", openTemplates);
     $("reply-cancel").addEventListener("click", () => { if (S.editing) setEdit(null); else setReply(null); });
     $("new-chat").addEventListener("click", openNewChat);

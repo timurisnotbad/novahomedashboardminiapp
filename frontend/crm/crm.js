@@ -193,6 +193,11 @@
     });
   }
   window.addEventListener("hashchange", navigate);
+  // a file dropped past the chat must not replace the CRM page with itself
+  ["dragover", "drop"].forEach((n) => window.addEventListener(n, (e) => {
+    if (e.defaultPrevented || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files") || e.target.closest("input[type=file]")) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = "none";
+  }));
   // the chats iframe asks to open a booking card
   window.addEventListener("message", (e) => {
     if (e.origin !== location.origin || !e.data) return;
