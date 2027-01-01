@@ -44,6 +44,7 @@
     me: null, agents: [], rev: 0, chats: new Map(), only: "all", q: "",
     open: null, msgs: [], reply: null, wa: "…", loadingOlder: false, noOlder: false,
     more: false, loadingMore: false, needReply: null,  // chat list paging; «нужен ответ» = chats with unread>0 (server-wide when the poll says so)
+    phone: new Map(),  // chat id → "wait" | "end": older messages asked from the phone
     cache: new Map(),  // chat id → its last loaded messages: a chat opened again shows at once, the network only adds what is new
     seen: 0, loadingChat: false, ups: [],  // files being uploaded
     trOff: new Set(),  // voice messages whose text is folded
@@ -335,7 +336,7 @@
     }
     const caption = m.kind === "document" && m.text === m.file_name ? "" : m.text;
     if (caption) { body += `<div class="ib-m__t">${linkify(caption)}</div>`; media = false; }
-    if (!body) body = `<div class="ib-m__t" style="color:var(--label-2)">${esc(kindLabel(m.kind))}</div>`;
+    if (!body) body = `<div class="ib-m__t" style="color:var(--label-2)">${esc(m.kind === "other" ? "Это сообщение можно открыть только в телефоне" : kindLabel(m.kind))}</div>`;
     const noText = !caption && !!body && !/ib-m__t/.test(body);
     if (media && (name || m.quoted_wa_id)) media = false;
     const tools = canEdit(m) ? `${["text", "image", "video", "document"].includes(m.kind) && (m.text || m.kind === "text") ? `<button data-edit="${m.id}" title="Изменить">${ICON.edit}</button>` : ""}<button data-del="${m.id}" title="Удалить у гостя">${ICON.del}</button>` : "";
@@ -365,6 +366,11 @@
     const L = S.msgs;
     const items = [];
     if (!S.noOlder && L.length) items.push({ k: "older", h: `<button class="ib-more" id="older">Загрузить раньше</button>` });
+    else if (L.length && S.open && S.open.channel === "wa" && !S.loadingChat) {  // ours are over: the phone may have more
+      const st = S.phone.get(S.open.id);
+      items.push({ k: "older", h: st === "end" ? '<span class="ib-more">Раньше на телефоне ничего нет</span>'
+        : `<button class="ib-more" id="older-phone" ${st ? "disabled" : ""}>${st ? "Спрашиваю у телефона…" : "Загрузить раньше с телефона"}</button>` });
+    }
     let day = "";
     L.forEach((m, i) => {
       const d = (m.at || "").slice(0, 10);
@@ -520,6 +526,20 @@
     } finally {
       S.loadingOlder = false;
     }
+  }
+
+  async function loadFromPhone() {
+    const id = S.open && S.open.id;
+    if (!id || S.phone.get(id)) return;
+    const again = () => { if (S.open && S.open.id === id) renderMsgs(); };
+    S.phone.set(id, "wait"); again();
+    try {
+      const d = await req(`/chats/${id}/phone-history`, { method: "POST" });
+      if (d.count || !d.answered) S.phone.delete(id); else S.phone.set(id, "end");
+      if (!d.answered) toast("Телефон не ответил. Проверьте, что он включён и в сети, и попробуйте ещё раз");
+      else if (d.count) toast(`Загружено: ${NH.common.plural(d.count, "сообщение", "сообщения", "сообщений")}`);  // they arrive with the next poll
+    } catch (e) { S.phone.delete(id); toast(e.message); }
+    again();
   }
 
   function closeChat(fromHistory) {
@@ -1479,6 +1499,7 @@
     });
     $("msgs").addEventListener("click", async (e) => {
       if (e.target.id === "older") { loadOlder(); return; }
+      if (e.target.id === "older-phone") { loadFromPhone(); return; }
       const tb = e.target.closest("[data-transcribe]");
       if (tb) {
         const m = msgById(tb.dataset.transcribe);

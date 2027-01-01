@@ -747,7 +747,8 @@ def messages(chat_id: int, before_id: int | None = None, limit: int = 60) -> lis
     sql = "SELECT * FROM inbox_messages WHERE chat_id = ?"
     args: list = [chat_id]
     if before_id:
-        sql += " AND id < ?"
+        # by time, not by id: history loaded from the phone later has larger ids than the newer live messages
+        sql += " AND (at, id) < (SELECT at, id FROM inbox_messages WHERE id = ?)"
         args.append(before_id)
     sql += " ORDER BY at DESC, id DESC LIMIT ?"
     args.append(limit)
@@ -862,7 +863,7 @@ def _touch_chat(conn, chat_id: int, at: str, direction: str, kind: str, text: st
                      (unread_inc, rev, chat_id))
     if direction == "in" and unread_inc:
         conn.execute("UPDATE inbox_chats SET receipt_pending = 1, notify_stage = CASE WHEN notify_stage = 9 THEN 0 ELSE notify_stage END WHERE id = ?", (chat_id,))
-    elif direction == "out":
+    elif direction == "out" and newer:  # an old answer from the history does not cancel the alert about a new question
         conn.execute("UPDATE inbox_chats SET notify_stage = 9 WHERE id = ?", (chat_id,))
 
 
@@ -1172,6 +1173,32 @@ def account_state(account) -> dict | None:
         if str(a.get("id")) == acc:
             return a
     return None if acc != "main" else {"status": bridge_status().get("status")}
+
+
+def phone_history(chat_id: int) -> dict:
+    """«Загрузить раньше» past our oldest message: the phone is asked for ~50 earlier ones. They arrive through the
+    hook as history (not unread, no alerts). → {count, answered}"""
+    with database.get_conn() as conn:
+        c = conn.execute("SELECT jid, lid, channel, wa_account FROM inbox_chats WHERE id = ?", (chat_id,)).fetchone()
+        if not c:
+            raise BridgeError("Чат не найден")
+        if (c["channel"] or "wa") != "wa":
+            raise BridgeError("Старые сообщения можно запросить только у номера WhatsApp, подключённого по QR-коду")
+        rows = conn.execute("SELECT wa_id, direction, at FROM inbox_messages WHERE chat_id = ? AND COALESCE(wa_account, '') = ? "
+                            "AND kind != 'call' ORDER BY at, id LIMIT 200", (chat_id, wa_acc(c["wa_account"]))).fetchall()
+    # ids of Wazzup, of calls and of unsent messages mean nothing to the phone
+    first = next((r for r in rows if re.fullmatch(r"[0-9A-Za-z]{12,40}", r["wa_id"] or "")), None)
+    if not first:
+        raise BridgeError("В этом чате нет сообщения WhatsApp, от которого искать")
+    st = account_state(c["wa_account"])
+    if not st or st.get("status") != "connected":
+        raise BridgeError("Этот номер WhatsApp сейчас не подключён")
+    at = datetime.fromisoformat(first["at"]).astimezone().isoformat()
+    try:
+        return _bridge("POST", "/history", {"account": wa_acc(c["wa_account"]) or "main", "jid": c["jid"], "lid": c["lid"],
+                                            "id": first["wa_id"], "from_me": first["direction"] == "out", "at": at}, timeout=40)
+    except BridgeError as exc:
+        raise BridgeError("Мост WhatsApp ещё старой версии, попробуйте через пару минут" if "not found" in str(exc) else str(exc)) from exc
 
 
 def mark_read(chat_id: int) -> None:

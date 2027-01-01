@@ -191,6 +191,15 @@ def get_chat_client(chat_id: int, user: dict = Depends(inbox_user)):  # noqa: B0
     return {k: c.get(k) or "" for k in ("id", "name", "phone", "email", "phone2", "instagram", "telegram", "notes", "city", "lang", "status")} | {"id": cid}
 
 
+@router.post("/chats/{chat_id}/phone-history")
+def chat_phone_history(chat_id: int, user: dict = Depends(inbox_user)):  # noqa: B008
+    """Ask the linked phone for messages older than the ones we have."""
+    try:
+        return inbox.phone_history(chat_id)
+    except inbox.BridgeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.get("/chats/{chat_id}/shared")
 def chat_shared(chat_id: int, user: dict = Depends(inbox_user)):  # noqa: B008
     """Photos, files, links and voice messages of the chat for the guest card."""

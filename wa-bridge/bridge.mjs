@@ -115,7 +115,7 @@ const accounts = new Map();
 function newAccount(id, dir) {
   const acc = {
     id, dir, sock: null, reconnectTimer: null, versionTurn: 0, lastStatus: null, removed: false,
-    createdAt: Date.now(), linked: false,
+    createdAt: Date.now(), linked: false, waits: new Set(),
     state: { status: "starting", qr: null, qrAt: null, me: null, error: null, code: null, since: Date.now(), events: [] },
   };
   accounts.set(id, acc);
@@ -200,12 +200,37 @@ const EXT = {
 };
 const KIND = {
   conversation: "text", extendedTextMessage: "text", imageMessage: "image",
-  videoMessage: "video", audioMessage: "audio", documentMessage: "document",
+  videoMessage: "video", ptvMessage: "video", audioMessage: "audio", documentMessage: "document",
   documentWithCaptionMessage: "document", stickerMessage: "sticker",
   locationMessage: "location", liveLocationMessage: "location",
   contactMessage: "contact", contactsArrayMessage: "contact",
   reactionMessage: "reaction", protocolMessage: "protocol",
 };
+
+// service traffic inside a chat: nothing a person wrote, so nothing to show
+const SERVICE = new Set(["albumMessage", "pinInChatMessage", "keepInChatMessage", "pollUpdateMessage", "encReactionMessage",
+  "encEventResponseMessage", "encCommentMessage", "secretEncryptedMessage", "deviceSentMessage", "messageHistoryBundle", "messageHistoryNotice"]);
+
+// the words of the message kinds the chat has no bubble for (business templates with buttons, lists, polls, orders…)
+function wordsOf(type, b) {
+  const lines = (...a) => a.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()).join("\n");
+  if (/^pollCreationMessage/.test(type)) return lines("📊 " + (b.name || "Опрос"), ...(b.options || []).map((o) => "• " + (o.optionName || "")));
+  if (type === "templateMessage") {
+    const t = b.hydratedTemplate || b.hydratedFourRowTemplate || {};
+    const i = b.interactiveMessageTemplate || {};
+    return lines(t.hydratedTitleText, t.hydratedContentText, t.hydratedFooterText, i.body && i.body.text);
+  }
+  if (type === "interactiveMessage" || type === "interactiveResponseMessage") return lines(b.header && b.header.title, b.body && b.body.text, b.footer && b.footer.text);
+  if (type === "buttonsMessage") return lines(b.text, b.contentText, b.footerText);
+  if (type === "listMessage") return lines(b.title, b.description, b.footerText);
+  if (type === "buttonsResponseMessage" || type === "templateButtonReplyMessage") return lines(b.selectedDisplayText);
+  if (type === "listResponseMessage") return lines(b.title, b.description);
+  if (type === "groupInviteMessage") return lines("Приглашение в группу: " + (b.groupName || ""), b.caption);
+  if (type === "eventMessage") return lines("📅 " + (b.name || "Событие"), b.description);
+  if (type === "productMessage") return lines("🛍 " + ((b.product && b.product.title) || "Товар"), b.body);
+  if (type === "orderMessage") return lines("🛍 " + (b.orderTitle || "Заказ"), b.message);
+  return "";
+}
 
 async function phoneJid(acc, jid, alt) {
   // WhatsApp increasingly addresses people by a private "LID" instead of the
@@ -234,10 +259,14 @@ async function parse(acc, m, { download }) {
   const content = normalizeMessageContent(m.message);
   if (!content) return null;
   const type = getContentType(content);
-  const kind = KIND[type] || "other";
+  if (!type || SERVICE.has(type)) return null;
+  let kind = KIND[type] || "other";
   if (type === "senderKeyDistributionMessage") return null;
   if (kind === "protocol" && type !== "protocolMessage") return null;
   const body = content[type] || {};
+  const words = kind === "other" ? wordsOf(type, body) : "";
+  if (words) kind = "text";
+  else if (kind === "other") log("message kind without a text:", type);  // the kind only, never the content
   if (type === "protocolMessage") {
     // an edit: the new text travels inside editedMessage with the key of the original
     const ed = body.editedMessage && normalizeMessageContent(body.editedMessage);
@@ -266,7 +295,8 @@ async function parse(acc, m, { download }) {
     out.reaction_to = body.key && body.key.id;
     return out;
   }
-  if (type === "conversation") out.text = content.conversation || "";
+  if (words) out.text = words;
+  else if (type === "conversation") out.text = content.conversation || "";
   else if (type === "extendedTextMessage") out.text = body.text || "";
   else if (kind === "location") {
     out.text = body.name || body.address || "";
@@ -446,7 +476,8 @@ async function connect(acc) {
   });
 
   // the phone's recent chats on first link, so the inbox doesn't start empty
-  me.ev.on("messaging-history.set", async ({ messages, contacts }) => {
+  me.ev.on("messaging-history.set", async ({ messages, contacts, syncType }) => {
+    if (syncType === ON_DEMAND) { await earlier(acc, messages || []); return; }
     const cutoff = Date.now() - HISTORY_DAYS * 86400000;
     const batch = [];
     for (const m of messages || []) {
@@ -494,6 +525,57 @@ function failed(acc, e) {
 
 function start(acc) {
   connect(acc).catch((e) => failed(acc, e));
+}
+
+// ---- older messages of one chat, asked from the phone --------------------------------
+// The phone sends only the last weeks when the number is linked. WhatsApp Web asks it for more, chat by chat:
+// «N messages before this one»; the answer comes later as a history event. The phone has to be online.
+const ON_DEMAND = 6;  // HistorySyncType.ON_DEMAND
+async function earlier(acc, messages) {
+  let n = 0;
+  const files = [];
+  const plain = [];
+  const jids = new Set();
+  for (const m of messages) {
+    try {
+      const msg = await parse(acc, m, { download: false });
+      if (!msg || msg.edit) continue;
+      jids.add(msg.jid);
+      if (msg.kind !== "reaction") n += 1;
+      if (["image", "video", "audio", "document", "sticker"].includes(msg.kind)) files.push(m); else plain.push(msg);
+    } catch (e) { /* skip */ }
+  }
+  if (plain.length) post(acc, { event: "history", messages: plain });
+  for (const w of [...acc.waits]) if (!jids.size || jids.has(w.jid)) w.got(n);
+  // each file on its own, a few at a time: an old one may have to be uploaded by the phone again
+  const next = async () => {
+    for (let m = files.shift(); m; m = files.shift()) {
+      let msg = null;
+      try { msg = await within(parse(acc, m, { download: true }), 30000); } catch (e) { msg = await parse(acc, m, { download: false }).catch(() => null); }
+      if (msg) post(acc, { event: "history", messages: [msg] });
+    }
+  };
+  await Promise.all([next(), next(), next(), next()]);
+  log(`[${acc.id}] earlier messages from the phone:`, n);
+}
+
+async function askEarlier(acc, b) {
+  const jid = toJid(b.jid);
+  const at = Date.parse(b.at);
+  if (!b.id || !at) throw new Error("нет сообщения, от которого искать");
+  let lid = b.lid || null;
+  try { lid = lid || (await acc.sock.signalRepository.lidMapping.getLIDForPN(jid)); } catch (e) { /* unknown */ }
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    const w = { jid, got: (n) => { if (n) end(n); else { clearTimeout(timer); timer = setTimeout(() => end(0), 4000); } } };
+    const end = (n) => { clearTimeout(timer); acc.waits.delete(w); resolve(n); };
+    acc.waits.add(w);
+    timer = setTimeout(() => end(null), 25000);  // null: the phone did not answer
+    // the phone may keep the chat under the number or under the private LID: both are asked, the one it knows answers
+    const chats = [...new Set([lid && jidNormalizedUser(lid), jid].filter(Boolean))];
+    Promise.allSettled(chats.map((remoteJid) => acc.sock.fetchMessageHistory(50, { remoteJid, id: String(b.id), fromMe: !!b.from_me }, at)))
+      .then((r) => { if (r.every((x) => x.status === "rejected")) { clearTimeout(timer); acc.waits.delete(w); reject(r[0].reason); } });
+  });
 }
 
 // ---- HTTP API for the backend ---------------------------------------------------
@@ -603,6 +685,11 @@ const server = http.createServer(async (req, res) => {
         await acc.sock.sendMessage(jid, { delete: key });
       }
       return reply(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && req.url === "/history") {
+      requireOpen(acc);
+      const count = await askEarlier(acc, b);
+      return reply(res, 200, { count: count || 0, answered: count != null });
     }
     if (req.method === "POST" && req.url === "/read") {
       if (acc.state.status !== "connected") return reply(res, 200, { ok: false });
