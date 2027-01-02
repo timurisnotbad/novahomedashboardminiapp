@@ -172,7 +172,7 @@ def chats(days: int = 31, part: int = 1) -> dict:
     days = max(1, min(int(days), 366))
     d1 = chat_review._today() - timedelta(days=1)  # noqa: SLF001
     d0 = d1 - timedelta(days=days - 1)
-    data = chat_review.collect(d0.isoformat(), d1.isoformat(), max_chats=10 ** 6, chat_chars=12000, total_chars=10 ** 9, silent_max=10 ** 6)
+    data = chat_review.collect(d0.isoformat(), d1.isoformat(), max_chats=10 ** 6, chat_chars=12000, total_chars=10 ** 9, silent_max=10 ** 6, with_ids=True)
     parts: list[list[str]] = [[]]
     size = 0
     for block in re.split(r"\n\n(?==== Чат \d+ ·)", data["text"]):

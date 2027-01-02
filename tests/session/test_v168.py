@@ -18,6 +18,6 @@ with TestClient(app) as c:
     with database.get_conn() as q: chat_review._ensure(q); before = q.execute("SELECT COUNT(*) FROM chat_reviews").fetchone()[0]
     d = c.get(U, headers=H, params={"days": 31}).json(); assert d["parts"] > 1 and d["chats"] == d["guests"] == 200, {k: d[k] for k in ("parts", "chats", "guests")}
     text = "\n\n".join(c.get(U, headers=H, params={"days": 31, "part": n}).json()["text"] for n in range(1, d["parts"] + 1))
-    assert sorted(int(x) for x in re.findall(r"=== Чат (\d+) ·", text)) == list(range(1, 201)) and "123 45 67" not in text
+    assert sorted(int(x) for x in re.findall(r"=== Чат (\d+) ·", text)) == list(range(1, 201)) and "123 45 67" not in text and "· CRM " in text
     with database.get_conn() as q: assert q.execute("SELECT COUNT(*) FROM chat_reviews").fetchone()[0] == before
 print("v168 OK")
