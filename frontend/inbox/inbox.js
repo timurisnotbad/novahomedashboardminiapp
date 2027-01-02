@@ -889,6 +889,7 @@
     const p = $("denied-text");
     if (p && EMBED) p.textContent = "Сессия истекла — войдите в CRM заново";
     $("denied").classList.remove("hidden");
+    if (EMBED) { try { window.parent.postMessage({ nh: "denied" }, location.origin); } catch (e) { /* ignore */ } }
   }
   function repoll() { if (pollCtl) { try { pollCtl.abort(); } catch (e) { /* ignore */ } } else pollNow(); }
   async function pollNow() {

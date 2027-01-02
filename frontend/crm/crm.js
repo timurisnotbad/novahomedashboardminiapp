@@ -97,11 +97,28 @@
   function readFields(root) { const out = {}; root.querySelectorAll("[data-field]").forEach((el) => { out[el.dataset.field] = el.type === "checkbox" ? el.checked : el.value; }); return out; }
 
   // ---- auth ---------------------------------------------------------------
+  function dropFrames() {
+    if (inboxFrame) { inboxFrame.remove(); inboxFrame = null; }
+    if (cashFrame) { cashFrame.remove(); cashFrame = null; }
+  }
+  // the chats or payments page was refused: either the session is over (login form) or the page is older than the
+  // present session (it is opened again)
+  let deniedAt = 0;
+  window.addEventListener("message", async (e) => {
+    if (e.origin !== location.origin || !e.data || e.data.nh !== "denied" || !S.me) return;
+    if (![inboxFrame, cashFrame].some((f) => f && f.contentWindow === e.source) || Date.now() - deniedAt < 15000) return;
+    deniedAt = Date.now();
+    let s; try { s = await get("/session"); } catch (err) { return; }
+    if (!S.me) return;
+    if (!s.user) { S.me = null; showAuth(false); return; }
+    dropFrames();
+    if (S.route === "messages" || S.route === "cash") navigate();
+  });
   let setupMode = false;
   let setupCode = false;
   function showAuth(setup) {
     setupMode = !!setup;
-    if (inboxFrame) { inboxFrame.remove(); inboxFrame = null; } // no chats behind the login form
+    dropFrames(); // no chats and no payments behind the login form
     $("tabbar").classList.add("hidden");
     $("app").classList.add("hidden");
     $("auth").classList.remove("hidden");
@@ -163,6 +180,7 @@
   const SUBT = { "integrations/ai": "ИИ-ассистент", "integrations/req": "Реквизиты", "integrations/flow": "Сценарий заезда", "integrations/notif": "Уведомления", "integrations/rc": "RealtyCalendar", "integrations/mail": "Почта", "integrations/server": "Сервер", "channels/wa": "WhatsApp", "channels/tg": "Telegram", "channels/bk": "Booking.com", "channels/meta": "Instagram и Facebook", "channels/bots": "Боты", "channels/cloud": "WhatsApp Cloud API" };
   // navigate(after): «after» runs once the page has painted (and only if no newer navigation happened meanwhile)
   function navigate(after) {
+    if (!S.me) return;  // the login form is on the screen (a tapped notification changes the address): boot() opens the page after the login
     const h = (location.hash || "#home").slice(1);
     const [name, arg] = h.split("/");
     if (!ROUTES[name]) { toast("Раздел не найден"); location.hash = "#home"; return; } // the hashchange re-enters navigate()

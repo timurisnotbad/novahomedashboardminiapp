@@ -38,4 +38,13 @@ with TestClient(app, base_url="https://testserver") as c:
     with database.get_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM crm_app_devices WHERE uid = 777").fetchone()[0] == 0
     c.post("/api/crm/logout"); c.cookies.clear(); assert c.get(U, params={"after": 0}).status_code == 401
+    # v168: a phone whose session is over hears «войдите» once, then only slow refusals; after a new login all starts again
+    def login():
+        c.post("/api/crm/login", json={"email": "admin@novahome.uz", "password": "secret123"})
+    login(); dead = c.cookies.get(crm.COOKIE); crm.bump_tver(uid)
+    q = {"device": "p9", "after": 0, "wait": 1}
+    assert [c.get(U, params=q).status_code for _ in range(3)] == [401, 503, 503]
+    assert c.get(U, params={**q, "device": "p10"}).status_code == 401              # another phone is told too
+    c.cookies.clear(); login(); assert c.cookies.get(crm.COOKIE) != dead and c.get(U, params=q).status_code == 200
+    crm.bump_tver(uid); assert c.get(U, params=q).status_code == 401
 print("OK v158")

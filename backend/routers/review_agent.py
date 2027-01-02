@@ -21,6 +21,11 @@ def status():
     return {"ok": True, "version": config.APP_VERSION, "last": {k: last[k] for k in ("id", "created_at", "period_from", "period_to", "source")} if last else None}
 
 
+@router.get("/chats")
+def chats(days: int = 31, part: int = 1):
+    return review_agent.chats(days, part)
+
+
 @router.post("/start")
 def start(days: int = 7):
     return review_agent.start(days)

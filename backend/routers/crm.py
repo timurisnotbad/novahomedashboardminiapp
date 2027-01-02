@@ -727,11 +727,21 @@ def push_test(user: dict = Depends(current_user)):  # noqa: B008
 
 
 @router.get("/app/news")
-async def app_news_wait(request: Request, after: int = -1, wait: int = 0, device: str = "", user: dict = Depends(current_user)):  # noqa: B008
+async def app_news_wait(request: Request, after: int = -1, wait: int = 0, device: str = ""):
     """The Android app: news newer than `after`, held for up to `wait` seconds while there is none. The first call
     (after = -1) only says where to begin."""
     from .. import app_news
     loop = asyncio.get_event_loop()
+    cookie = request.cookies.get(crm.COOKIE, "")
+    user = await loop.run_in_executor(None, crm.user_from_token, cookie)
+    if not user:
+        if not cookie or app_news.say_login(device or cookie):
+            raise HTTPException(status_code=401, detail="Войдите в систему")
+        # the app rings «войдите в CRM» on every 401 and asks again in seconds: once told, it gets a slow refusal it is silent about
+        until = time.monotonic() + max(0, min(wait, 90))
+        while time.monotonic() < until and not await request.is_disconnected():
+            await asyncio.sleep(1)
+        raise HTTPException(status_code=503, detail="Войдите в систему")
     await loop.run_in_executor(None, app_news.touch, user["id"], device)
     if after < 0 or after > app_news.last:
         return {"last": app_news.last, "items": []}

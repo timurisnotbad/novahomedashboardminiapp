@@ -164,6 +164,28 @@ def start(days: int = 7) -> dict:
             "text": data["text"]}
 
 
+PART_CHARS = 300000
+
+
+def chats(days: int = 31, part: int = 1) -> dict:
+    """Every conversation of the period in parts, only to read: no draft, no review. Phones and e-mails are hidden as in start()."""
+    days = max(1, min(int(days), 366))
+    d1 = chat_review._today() - timedelta(days=1)  # noqa: SLF001
+    d0 = d1 - timedelta(days=days - 1)
+    data = chat_review.collect(d0.isoformat(), d1.isoformat(), max_chats=10 ** 6, chat_chars=12000, total_chars=10 ** 9, silent_max=10 ** 6)
+    parts: list[list[str]] = [[]]
+    size = 0
+    for block in re.split(r"\n\n(?==== Чат \d+ ·)", data["text"]):
+        if parts[-1] and size + len(block) > PART_CHARS:
+            parts.append([])
+            size = 0
+        parts[-1].append(block)
+        size += len(block)
+    part = max(1, min(int(part), len(parts)))
+    return {"from": d0.isoformat(), "to": d1.isoformat(), "chats": data["chats"], "guests": data["guests"], "unanswered": data["unanswered"],
+            "managers": data["stats"], "part": part, "parts": len(parts), "text": "\n\n".join(parts[part - 1])}
+
+
 def _norm(t: str) -> str:
     return re.sub(r"[\s«»\"“”']+", " ", t).strip().lower()
 
